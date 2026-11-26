@@ -1,15 +1,16 @@
-//! Top toolbar and revision sub-header bar for [`super::diff_view::DiffView`].
+//! Top toolbar, hover tooltip pill, and revision sub-header bar for [`super::diff_view::DiffView`].
 
 use std::path::Path;
 use std::rc::Rc;
 
 use aimer::input::button::Button;
+use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
 };
 use aimer::{
     AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight,
-    Icons, ProviderHandle, Row, SizedBox, StaticSvg, Text, Widget, list,
+    Icons, Positioned, ProviderHandle, Row, SizedBox, StaticSvg, Text, Widget, list,
 };
 
 use crate::model::workspace::Workspace;
@@ -23,6 +24,113 @@ use crate::ui::theme::CodeTheme;
 
 pub const TOOLBAR_HEIGHT: u32 = 36;
 pub const SUBHEADER_HEIGHT: u32 = 28;
+const BTN_HEIGHT: u32 = 26;
+
+/// Which toolbar button is currently hovered, for displaying its tooltip pill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarButtonId {
+    PrevHunk,
+    NextHunk,
+    JumpToSource,
+    PrevFile,
+    NextFile,
+    ToggleCollapse,
+    SideBySide,
+    Unified,
+}
+
+impl ToolbarButtonId {
+    /// All toolbar buttons in left-to-right display order.
+    pub const ALL: [Self; 8] = [
+        Self::PrevHunk,
+        Self::NextHunk,
+        Self::JumpToSource,
+        Self::PrevFile,
+        Self::NextFile,
+        Self::ToggleCollapse,
+        Self::SideBySide,
+        Self::Unified,
+    ];
+
+    pub fn tooltip(self, collapse_active: bool) -> &'static str {
+        match self {
+            Self::PrevHunk => "Previous difference",
+            Self::NextHunk => "Next difference",
+            Self::JumpToSource => "Jump to source",
+            Self::PrevFile => "Previous changed file",
+            Self::NextFile => "Next changed file",
+            Self::ToggleCollapse => {
+                if collapse_active {
+                    "Expand unchanged lines"
+                } else {
+                    "Collapse unchanged lines"
+                }
+            }
+            Self::SideBySide => "Side-by-side viewer",
+            Self::Unified => "Unified viewer",
+        }
+    }
+
+    /// Keybinding chord passed to [`aimer::Shortcuts::bind_str`].
+    pub fn shortcut_chord(self) -> &'static str {
+        match self {
+            Self::PrevHunk => "Alt+Up",
+            Self::NextHunk => "Alt+Down",
+            Self::JumpToSource => "CmdOrCtrl+Down",
+            Self::PrevFile => "Alt+Left",
+            Self::NextFile => "Alt+Right",
+            Self::ToggleCollapse => "Alt+C",
+            Self::SideBySide => "Alt+1",
+            Self::Unified => "Alt+2",
+        }
+    }
+
+    /// Compact platform-formatted shortcut hint shown inside the hover tooltip pill.
+    pub fn shortcut_hint(self) -> &'static str {
+        if cfg!(target_os = "macos") {
+            match self {
+                Self::PrevHunk => "\u{2325}\u{2191}",
+                Self::NextHunk => "\u{2325}\u{2193}",
+                Self::JumpToSource => "\u{2318}\u{2193}",
+                Self::PrevFile => "\u{2325}\u{2190}",
+                Self::NextFile => "\u{2325}\u{2192}",
+                Self::ToggleCollapse => "\u{2325}C",
+                Self::SideBySide => "\u{2325}1",
+                Self::Unified => "\u{2325}2",
+            }
+        } else {
+            match self {
+                Self::PrevHunk => "Alt+Up",
+                Self::NextHunk => "Alt+Down",
+                Self::JumpToSource => "Ctrl+Down",
+                Self::PrevFile => "Alt+Left",
+                Self::NextFile => "Alt+Right",
+                Self::ToggleCollapse => "Alt+C",
+                Self::SideBySide => "Alt+1",
+                Self::Unified => "Alt+2",
+            }
+        }
+    }
+
+    /// Horizontal anchor for the floating tooltip pill: `Left(x)` or `Right(x)`.
+    fn anchor(self) -> TooltipAnchor {
+        match self {
+            Self::PrevHunk => TooltipAnchor::Left(8.0),
+            Self::NextHunk => TooltipAnchor::Left(38.0),
+            Self::JumpToSource => TooltipAnchor::Left(68.0),
+            Self::PrevFile => TooltipAnchor::Left(102.0),
+            Self::NextFile => TooltipAnchor::Left(182.0),
+            Self::ToggleCollapse => TooltipAnchor::Left(216.0),
+            Self::SideBySide => TooltipAnchor::Right(10.0),
+            Self::Unified => TooltipAnchor::Right(10.0),
+        }
+    }
+}
+
+enum TooltipAnchor {
+    Left(f32),
+    Right(f32),
+}
 
 /// Callbacks wired from [`super::diff_view::DiffView`] into the toolbar controls.
 #[derive(Clone)]
@@ -30,6 +138,54 @@ pub struct DiffToolbarActions {
     pub on_prev_hunk: Rc<dyn Fn()>,
     pub on_next_hunk: Rc<dyn Fn()>,
     pub on_jump_to_source: Rc<dyn Fn()>,
+    pub on_hover: Rc<dyn Fn(Option<ToolbarButtonId>)>,
+}
+
+/// Builds the floating hover tooltip pill (matching [`super::lsp_badge`]'s tooltip style) anchored
+/// cleanly below the diff toolbar.
+pub fn diff_toolbar_tooltip(
+    button: ToolbarButtonId,
+    collapse_active: bool,
+    theme: CodeTheme,
+) -> AnyWidget {
+    let label = button.tooltip(collapse_active);
+    let hint = button.shortcut_hint();
+    let total_chars = label.chars().count() + hint.chars().count();
+    let width = (total_chars as u32 * 6 + 34).max(80);
+    let pill = SizedBox::new().width(width).height(24).box_child(
+        Container::new()
+            .width(Dimension::Percent(100.0))
+            .height(Dimension::Percent(100.0))
+            .padding(pad(0, 8, 0, 8))
+            .decoration(
+                BoxDecoration::new()
+                    .background_color(theme.bar)
+                    .border_radius(6.0)
+                    .border(BoxBorder::all(
+                        BorderSlice::new()
+                            .color(theme.divider)
+                            .style(BorderStyle::Solid)
+                            .stroke(1.0),
+                    )),
+            )
+            .child(
+                Row::new()
+                    .vertical_alignment(BoxAlignment::Center)
+                    .gaps(LayoutSpacing::all(8))
+                    .children(list![
+                        Text::new(label)
+                            .text_style(fonts::ui().font_size(11).color(theme.text)),
+                        Text::new(hint)
+                            .text_style(fonts::ui().font_size(11).color(theme.muted)),
+                    ]),
+            ),
+    );
+
+    let top = (TOOLBAR_HEIGHT + 4) as f32;
+    match button.anchor() {
+        TooltipAnchor::Left(left) => Positioned::new().top(top).left(left).child(pill).boxed(),
+        TooltipAnchor::Right(right) => Positioned::new().top(top).right(right).child(pill).boxed(),
+    }
 }
 
 /// Builds the top diff toolbar: diff navigation, jump-to-source, file pager, collapse toggle,
@@ -46,39 +202,63 @@ pub fn diff_toolbar(
     collapse_unchanged: bool,
     actions: DiffToolbarActions,
 ) -> impl Widget {
+    let on_hover = Rc::clone(&actions.on_hover);
+
     let prev_hunk_btn = toolbar_icon_btn(
+        ToolbarButtonId::PrevHunk,
         Icons::ARROW_UP,
         theme,
         false,
         diff_count > 0,
+        Rc::clone(&on_hover),
         move || (actions.on_prev_hunk)(),
     );
     let next_hunk_btn = toolbar_icon_btn(
+        ToolbarButtonId::NextHunk,
         Icons::ARROW_DOWN,
         theme,
         false,
         diff_count > 0,
+        Rc::clone(&on_hover),
         move || (actions.on_next_hunk)(),
     );
     let jump_btn = toolbar_icon_btn(
+        ToolbarButtonId::JumpToSource,
         Icons::ARROW_UP_RIGHT,
         theme,
         false,
         file_count > 0,
+        Rc::clone(&on_hover),
         move || (actions.on_jump_to_source)(),
     );
 
     let prev_file_btn = {
         let store = store.clone();
-        toolbar_icon_btn(Icons::ARROW_LEFT, theme, false, file_count > 1, move || {
-            store.update(|space| space.diff_step_file(-1));
-        })
+        toolbar_icon_btn(
+            ToolbarButtonId::PrevFile,
+            Icons::ARROW_LEFT,
+            theme,
+            false,
+            file_count > 1,
+            Rc::clone(&on_hover),
+            move || {
+                store.update(|space| space.diff_step_file(-1));
+            },
+        )
     };
     let next_file_btn = {
         let store = store.clone();
-        toolbar_icon_btn(Icons::ARROW_RIGHT, theme, false, file_count > 1, move || {
-            store.update(|space| space.diff_step_file(1));
-        })
+        toolbar_icon_btn(
+            ToolbarButtonId::NextFile,
+            Icons::ARROW_RIGHT,
+            theme,
+            false,
+            file_count > 1,
+            Rc::clone(&on_hover),
+            move || {
+                store.update(|space| space.diff_step_file(1));
+            },
+        )
     };
 
     let files_label = if file_count == 0 {
@@ -90,10 +270,12 @@ pub fn diff_toolbar(
     let collapse_btn = {
         let store = store.clone();
         toolbar_icon_btn(
+            ToolbarButtonId::ToggleCollapse,
             Icons::CHEVRONS_DOWN_UP,
             theme,
             collapse_unchanged,
             true,
+            Rc::clone(&on_hover),
             move || {
                 store.update(|space| space.diff_toggle_collapse());
             },
@@ -111,38 +293,47 @@ pub fn diff_toolbar(
     let side_btn = {
         let store = store.clone();
         mode_toggle_btn(
+            ToolbarButtonId::SideBySide,
             Icons::COLUMNS_2,
             theme,
             mode == DiffViewMode::SideBySide,
+            Rc::clone(&on_hover),
             move || store.update(|space| space.diff_set_mode(DiffViewMode::SideBySide)),
         )
     };
     let unified_btn = {
         let store = store.clone();
         mode_toggle_btn(
+            ToolbarButtonId::Unified,
             Icons::SQUARE,
             theme,
             mode == DiffViewMode::Unified,
+            on_hover,
             move || store.update(|space| space.diff_set_mode(DiffViewMode::Unified)),
         )
     };
 
-    let mode_group = Container::new()
-        .decoration(
-            BoxDecoration::new()
-                .background_color(theme.editor)
-                .border_radius(BorderRadius::all(5))
-                .border(BoxBorder::all(
-                    BorderSlice::new()
-                        .style(BorderStyle::Solid)
-                        .stroke(1)
-                        .color(theme.divider),
-                )),
-        )
-        .child(
-            Row::new()
-                .vertical_alignment(BoxAlignment::Center)
-                .children(list![side_btn, unified_btn]),
+    let mode_group = SizedBox::new()
+        .height(BTN_HEIGHT)
+        .box_child(
+            Container::new()
+                .height(Dimension::Percent(100.0))
+                .decoration(
+                    BoxDecoration::new()
+                        .background_color(theme.editor)
+                        .border_radius(BorderRadius::all(5))
+                        .border(BoxBorder::all(
+                            BorderSlice::new()
+                                .style(BorderStyle::Solid)
+                                .stroke(1)
+                                .color(theme.divider),
+                        )),
+                )
+                .child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .children(list![side_btn, unified_btn]),
+                ),
         );
 
     let bar = SizedBox::new()
@@ -263,61 +454,71 @@ fn revision_cell(theme: CodeTheme, rev: &str, path: Option<&str>) -> impl Widget
 }
 
 fn toolbar_icon_btn(
+    id: ToolbarButtonId,
     glyph: &'static StaticSvg,
     theme: CodeTheme,
     active: bool,
     enabled: bool,
+    on_hover: Rc<dyn Fn(Option<ToolbarButtonId>)>,
     on_press: impl Fn() + 'static,
 ) -> impl Widget {
-    Button::new()
-        .no_decor()
-        .on_press(move || {
-            if enabled {
-                on_press();
-            }
-        })
-        .build(move |state| {
-            let bg = if active {
-                theme.marker.with_alpha(0.20)
-            } else if enabled && state.is_hovered {
-                theme.hover
-            } else {
-                Color::Transparent
-            };
-            let fg = if active {
-                theme.marker
-            } else if enabled {
-                theme.text
-            } else {
-                theme.muted.with_alpha(0.45)
-            };
-            SizedBox::new()
-                .width(26)
-                .height(26)
-                .box_child(
-                    Container::new()
-                        .width(Dimension::Percent(100.0))
-                        .height(Dimension::Percent(100.0))
-                        .decoration(
-                            BoxDecoration::new()
-                                .background_color(bg)
-                                .border_radius(BorderRadius::all(4)),
-                        )
-                        .child(Center::new().child(icon(glyph, 14, fg))),
-                )
-        })
+    let enter = Rc::clone(&on_hover);
+    let exit = on_hover;
+    MouseRegion::new()
+        .on_hover_enter(move || enter(Some(id)))
+        .on_hover_exit(move || exit(None))
+        .child(
+            Button::new()
+                .no_decor()
+                .on_press(move || {
+                    if enabled {
+                        on_press();
+                    }
+                })
+                .build(move |state| {
+                    let bg = if active {
+                        theme.marker.with_alpha(0.20)
+                    } else if enabled && state.is_hovered {
+                        theme.hover
+                    } else {
+                        Color::Transparent
+                    };
+                    let fg = if active {
+                        theme.marker
+                    } else if enabled {
+                        theme.text
+                    } else {
+                        theme.muted.with_alpha(0.45)
+                    };
+                    SizedBox::new().width(26).height(BTN_HEIGHT).box_child(
+                        Container::new()
+                            .width(Dimension::Percent(100.0))
+                            .height(Dimension::Percent(100.0))
+                            .decoration(
+                                BoxDecoration::new()
+                                    .background_color(bg)
+                                    .border_radius(BorderRadius::all(4)),
+                            )
+                            .child(Center::new().child(icon(glyph, 14, fg))),
+                    )
+                }),
+        )
 }
 
 fn mode_toggle_btn(
+    id: ToolbarButtonId,
     glyph: &'static StaticSvg,
     theme: CodeTheme,
     active: bool,
+    on_hover: Rc<dyn Fn(Option<ToolbarButtonId>)>,
     on_press: impl Fn() + 'static,
 ) -> impl Widget {
-    Button::new()
-        .no_decor()
-        .on_press(on_press)
-        .build(move |state| {
+    let enter = Rc::clone(&on_hover);
+    let exit = on_hover;
+    MouseRegion::new()
+        .on_hover_enter(move || enter(Some(id)))
+        .on_hover_exit(move || exit(None))
+        .child(Button::new().no_decor().on_press(on_press).build(move |state| {
             let bg = if active {
                 theme.marker.with_alpha(0.22)
             } else if state.is_hovered {
@@ -326,13 +527,37 @@ fn mode_toggle_btn(
                 Color::Transparent
             };
             let fg = if active { theme.marker } else { theme.muted };
-            Container::new()
-                .padding(pad(4, 10, 4, 10))
-                .decoration(
-                    BoxDecoration::new()
-                        .background_color(bg)
-                        .border_radius(BorderRadius::all(4)),
-                )
-                .child(icon(glyph, 14, fg))
-        })
+            SizedBox::new().width(32).height(BTN_HEIGHT - 2).box_child(
+                Container::new()
+                    .width(Dimension::Percent(100.0))
+                    .height(Dimension::Percent(100.0))
+                    .decoration(
+                        BoxDecoration::new()
+                            .background_color(bg)
+                            .border_radius(BorderRadius::all(4)),
+                    )
+                    .child(Center::new().child(icon(glyph, 14, fg))),
+            )
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_toolbar_button_has_unique_chord_tooltip_and_hint() {
+        let mut chords = HashSet::new();
+        for btn in ToolbarButtonId::ALL {
+            assert!(!btn.tooltip(false).is_empty());
+            assert!(!btn.tooltip(true).is_empty());
+            assert!(!btn.shortcut_hint().is_empty());
+            assert!(
+                chords.insert(btn.shortcut_chord()),
+                "duplicate diff toolbar shortcut chord: {}",
+                btn.shortcut_chord()
+            );
+        }
+    }
 }

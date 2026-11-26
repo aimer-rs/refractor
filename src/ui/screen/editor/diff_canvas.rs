@@ -31,6 +31,8 @@ pub const UNIFIED_GUTTER_WIDTH: f32 = 96.0;
 pub(crate) const CODE_PAD_LEFT: f32 = 10.0;
 /// JetBrains Mono advance width per em (600 / 1000).
 pub(crate) const MONO_ADVANCE_RATIO: f32 = 0.6;
+/// Corner radius for text selection rectangles, matching [`super::pane::EditorPane`].
+const SELECTION_RADIUS: f32 = 4.0;
 
 #[inline]
 fn pt(x: f32, y: f32) -> Vec2d {
@@ -76,7 +78,7 @@ impl DiffColors {
                 deleted_line: Color::Rgba(200, 76, 96, 56),
                 deleted_inline: Color::Rgba(234, 98, 120, 102),
                 deleted_band: Color::Rgba(200, 76, 96, 56),
-                gutter_bg: theme.bar.blend(theme.editor, 0.35),
+                gutter_bg: theme.editor.blend(theme.bar, 0.12),
                 collapsed_bg: theme.divider.with_alpha(0.45),
             },
             ThemeMode::Light => Self {
@@ -89,7 +91,7 @@ impl DiffColors {
                 deleted_line: Color::Rgba(206, 56, 74, 38),
                 deleted_inline: Color::Rgba(206, 56, 74, 80),
                 deleted_band: Color::Rgba(206, 56, 74, 38),
-                gutter_bg: theme.bar.blend(theme.editor, 0.35),
+                gutter_bg: theme.editor.blend(theme.bar, 0.12),
                 collapsed_bg: theme.divider.with_alpha(0.6),
             },
         }
@@ -159,6 +161,8 @@ pub struct DiffCanvasPainter {
     pub left_scroll_x: f32,
     pub right_scroll_x: f32,
     pub current_hunk: Option<usize>,
+    /// Normalized `[0.0, 1.0]` pulse highlight intensity when navigating between differences.
+    pub pulse_alpha: f32,
     pub selection: Option<DiffSelection>,
 }
 
@@ -197,9 +201,10 @@ impl DiffCanvasPainter {
         ui_family: FontFamily,
         char_w: f32,
     ) {
-        let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5).max(1.0);
+        let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5).floor().max(1.0);
         let gutter_x = pane_w;
         let right_x = pane_w + SIDE_GUTTER_WIDTH;
+        let right_w = (size.width - right_x).max(1.0);
         let line_h = self.line_height;
 
         let layout = &self.data.side_by_side;
@@ -223,15 +228,19 @@ impl DiffCanvasPainter {
             self.theme.divider,
         );
 
-        // 2. Curved cubic bezier connector bands across the center gutter (clipped to gutter rect).
-        canvas.push_clip(
-            Rect::new(gutter_x, 0.0, SIDE_GUTTER_WIDTH, size.height),
-            [0.0; 4],
+        // 2. Unified full-width hunk bands (left pane + center gutter bezier + right pane) drawn as
+        // one continuous SVG path per hunk so there is mathematically zero seam or thickness jump
+        // at the gutter boundaries.
+        self.paint_side_hunk_bands(
+            canvas,
+            gutter_x,
+            size.width,
+            size.height,
+            left_top,
+            right_top,
         );
-        self.paint_gutter_connectors(canvas, gutter_x, size.height, left_top, right_top);
-        canvas.pop_clip();
 
-        // 3. Left pane code lines + insertion hairlines.
+        // 3. Left pane code lines.
         canvas.push_clip(Rect::new(0.0, 0.0, pane_w, size.height), [0.0; 4]);
         self.paint_side_pane(
             canvas,
@@ -246,17 +255,16 @@ impl DiffCanvasPainter {
             ui_family,
             char_w,
         );
-        self.paint_opposite_hairlines(canvas, true, 0.0, pane_w, size.height, left_top);
         canvas.pop_clip();
 
-        // 4. Right pane code lines + deletion hairlines.
-        canvas.push_clip(Rect::new(right_x, 0.0, pane_w, size.height), [0.0; 4]);
+        // 4. Right pane code lines.
+        canvas.push_clip(Rect::new(right_x, 0.0, right_w, size.height), [0.0; 4]);
         self.paint_side_pane(
             canvas,
             &layout.right_rows,
             false,
             right_x,
-            pane_w,
+            right_w,
             size.height,
             right_top,
             self.right_scroll_x,
@@ -264,7 +272,6 @@ impl DiffCanvasPainter {
             ui_family,
             char_w,
         );
-        self.paint_opposite_hairlines(canvas, false, right_x, pane_w, size.height, right_top);
         canvas.pop_clip();
 
         // 5. Left & right line numbers on top of the gutter connector bands (clipped to gutter).
@@ -295,10 +302,14 @@ impl DiffCanvasPainter {
         canvas.pop_clip();
     }
 
-    fn paint_gutter_connectors(
+    /// Paints every visible side-by-side hunk (left pane block/hairline, center gutter bezier
+    /// bridge, and right pane block/hairline) as a single continuous full-width SVG path so
+    /// pane-to-gutter transitions are 100% seamless with zero subpixel step.
+    fn paint_side_hunk_bands(
         &self,
         canvas: &Canvas,
         gutter_x: f32,
+        viewport_w: f32,
         viewport_h: f32,
         left_top: f32,
         right_top: f32,
@@ -306,99 +317,71 @@ impl DiffCanvasPainter {
         let layout = &self.data.side_by_side;
         let line_h = self.line_height;
         let mut svg_paths = String::new();
-        let w = SIDE_GUTTER_WIDTH;
-        let x1 = SIDE_LEFT_NUM_WIDTH;
-        let x2 = SIDE_RIGHT_NUM_X;
+        let vw = viewport_w.round().max(1.0);
+        let vh = viewport_h.round().max(1.0);
+        let x1 = gutter_x + SIDE_LEFT_NUM_WIDTH;
+        let x2 = gutter_x + SIDE_RIGHT_NUM_X;
         let mx = (x1 + x2) * 0.5;
 
         for disp in &layout.hunks {
             let hunk = &self.data.diff.hunks[disp.hunk_idx];
             let (ly0, ly1) = if disp.left.is_empty() {
-                let y = (disp.left.start as f32 - left_top) * line_h;
-                (y - 0.75, y + 0.75)
+                let y = ((disp.left.start as f32 - left_top) * line_h).round();
+                (y, y + 2.0)
             } else {
                 (
-                    (disp.left.start as f32 - left_top) * line_h,
-                    (disp.left.end as f32 - left_top) * line_h,
+                    ((disp.left.start as f32 - left_top) * line_h).round(),
+                    ((disp.left.end as f32 - left_top) * line_h).round(),
                 )
             };
             let (ry0, ry1) = if disp.right.is_empty() {
-                let y = (disp.right.start as f32 - right_top) * line_h;
-                (y - 0.75, y + 0.75)
+                let y = ((disp.right.start as f32 - right_top) * line_h).round();
+                (y, y + 2.0)
             } else {
                 (
-                    (disp.right.start as f32 - right_top) * line_h,
-                    (disp.right.end as f32 - right_top) * line_h,
+                    ((disp.right.start as f32 - right_top) * line_h).round(),
+                    ((disp.right.end as f32 - right_top) * line_h).round(),
                 )
             };
 
             if ly1 < -4.0 && ry1 < -4.0 {
                 continue;
             }
-            if ly0 > viewport_h + 4.0 && ry0 > viewport_h + 4.0 {
+            if ly0 > vh + 4.0 && ry0 > vh + 4.0 {
                 break;
             }
+
+            let d = format!(
+                "M 0,{ly0:.2} L {x1:.2},{ly0:.2} C {mx:.2},{ly0:.2} {mx:.2},{ry0:.2} {x2:.2},{ry0:.2} L {vw:.2},{ry0:.2} L {vw:.2},{ry1:.2} L {x2:.2},{ry1:.2} C {mx:.2},{ry1:.2} {mx:.2},{ly1:.2} {x1:.2},{ly1:.2} L 0,{ly1:.2} Z"
+            );
 
             let color = self.colors.band_bg(hunk.kind);
             let (r, g, b, a) = color.to_rgba();
             let alpha = f32::from(a) / 255.0;
             svg_paths.push_str(&format!(
-                "<path d=\"M 0,{ly0:.2} L {x1:.2},{ly0:.2} C {mx:.2},{ly0:.2} {mx:.2},{ry0:.2} {x2:.2},{ry0:.2} L {w:.2},{ry0:.2} L {w:.2},{ry1:.2} L {x2:.2},{ry1:.2} C {mx:.2},{ry1:.2} {mx:.2},{ly1:.2} {x1:.2},{ly1:.2} L 0,{ly1:.2} Z\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{alpha:.3}\"/>"
+                "<path d=\"{d}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{alpha:.3}\"/>"
             ));
 
-            if self.current_hunk == Some(disp.hunk_idx) {
+            if self.current_hunk == Some(disp.hunk_idx) && self.pulse_alpha > 0.01 {
                 let (mr, mg, mb, _) = self.theme.marker.to_rgba();
+                let pulse_op = (self.pulse_alpha * 0.28).min(0.35);
                 svg_paths.push_str(&format!(
-                    "<path d=\"M 0,{ly0:.2} L {x1:.2},{ly0:.2} C {mx:.2},{ly0:.2} {mx:.2},{ry0:.2} {x2:.2},{ry0:.2} L {w:.2},{ry0:.2}\" fill=\"none\" stroke=\"#{mr:02x}{mg:02x}{mb:02x}\" stroke-width=\"1.5\"/>"
+                    "<path d=\"{d}\" fill=\"#{mr:02x}{mg:02x}{mb:02x}\" fill-opacity=\"{pulse_op:.3}\"/>"
                 ));
             }
         }
 
         if !svg_paths.is_empty() {
             let svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.2} {viewport_h:.2}\">{svg_paths}</svg>"
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{vw}\" height=\"{vh}\" viewBox=\"0 0 {vw} {vh}\" preserveAspectRatio=\"none\">{svg_paths}</svg>"
             );
             if let Ok(doc) = SvgDocument::from_svg(svg.as_bytes()) {
                 canvas.draw_svg(
                     Arc::clone(doc.scene()),
-                    Rect::new(gutter_x, 0.0, w, viewport_h),
+                    Rect::new(0.0, 0.0, vw, vh),
                     Arc::from([]),
                 );
             }
-        }
-    }
-
-    /// Draws a crisp horizontal hairline across the opposite pane at the exact gap where a pure
-    /// insertion (`Added` on left) or pure deletion (`Deleted` on right) sits.
-    fn paint_opposite_hairlines(
-        &self,
-        canvas: &Canvas,
-        is_left: bool,
-        pane_x: f32,
-        pane_w: f32,
-        viewport_h: f32,
-        top_row: f32,
-    ) {
-        let line_h = self.line_height;
-        for disp in &self.data.side_by_side.hunks {
-            let range = if is_left { &disp.left } else { &disp.right };
-            if !range.is_empty() {
-                continue;
-            }
-            let y = (range.start as f32 - top_row) * line_h;
-            if y < -2.0 {
-                continue;
-            }
-            if y > viewport_h + 2.0 {
-                break;
-            }
-            let hunk = &self.data.diff.hunks[disp.hunk_idx];
-            let color = if self.current_hunk == Some(disp.hunk_idx) {
-                self.theme.marker
-            } else {
-                self.colors.band_bg(hunk.kind)
-            };
-            canvas.fill_color_rect(pt(pane_x, y - 0.75), sz(pane_w, 1.5), color);
         }
     }
 
@@ -445,31 +428,19 @@ impl DiffCanvasPainter {
                         )
                     };
 
-                    if let Some(hunk_idx) = hunk_opt {
+                    if let Some(hunk_idx) = hunk_opt
+                        && !inline_ranges.is_empty()
+                    {
                         let kind = self.data.diff.hunks[hunk_idx].kind;
-                        canvas.fill_color_rect(
-                            pt(pane_x, y),
-                            sz(pane_w, line_h),
-                            self.colors.line_bg(kind),
+                        self.paint_inline_highlights(
+                            canvas,
+                            line_text,
+                            inline_ranges,
+                            pane_x + CODE_PAD_LEFT - scroll_x,
+                            y,
+                            self.colors.inline_bg(kind),
+                            char_w,
                         );
-                        if self.current_hunk == Some(hunk_idx) {
-                            canvas.fill_color_rect(
-                                pt(pane_x, y),
-                                sz(2.5, line_h),
-                                self.theme.marker,
-                            );
-                        }
-                        if !inline_ranges.is_empty() {
-                            self.paint_inline_highlights(
-                                canvas,
-                                line_text,
-                                inline_ranges,
-                                pane_x + CODE_PAD_LEFT - scroll_x,
-                                y,
-                                self.colors.inline_bg(kind),
-                                char_w,
-                            );
-                        }
                     }
 
                     let side = if is_left {
@@ -601,7 +572,45 @@ impl DiffCanvasPainter {
         let num_size = (self.font_size - 1.5).max(10.0);
         let num_y_pad = (line_h + num_size * 0.72) * 0.5;
 
-        // Pass 1: row backgrounds, gutter numbers/signs, and collapsed banners.
+        // Pass 1a: coalesced contiguous Deleted / Added background blocks (zero 1px seams).
+        let mut r = first;
+        while r < last {
+            let run_kind = match rows[r] {
+                UnifiedRow::Deleted { hunk_idx, .. } => Some((HunkKind::Deleted, hunk_idx)),
+                UnifiedRow::Added { hunk_idx, .. } => Some((HunkKind::Added, hunk_idx)),
+                _ => None,
+            };
+            let Some((kind, hunk_idx)) = run_kind else {
+                r += 1;
+                continue;
+            };
+            let start = r;
+            r += 1;
+            while r < last {
+                let same = match (kind, rows[r]) {
+                    (HunkKind::Deleted, UnifiedRow::Deleted { hunk_idx: h, .. }) => h == hunk_idx,
+                    (HunkKind::Added, UnifiedRow::Added { hunk_idx: h, .. }) => h == hunk_idx,
+                    _ => false,
+                };
+                if same {
+                    r += 1;
+                } else {
+                    break;
+                }
+            }
+            let y0 = (start as f32 - top_row) * line_h;
+            let y1 = (r as f32 - top_row) * line_h;
+            canvas.fill_color_rect(pt(0.0, y0), sz(size.width, y1 - y0), self.colors.line_bg(kind));
+            if self.current_hunk == Some(hunk_idx) && self.pulse_alpha > 0.01 {
+                canvas.fill_color_rect(
+                    pt(0.0, y0),
+                    sz(size.width, y1 - y0),
+                    self.theme.marker.with_alpha(self.pulse_alpha * 0.28),
+                );
+            }
+        }
+
+        // Pass 1b: gutter numbers, signs, and collapsed banners.
         for (row_idx, row) in rows.iter().enumerate().take(last).skip(first) {
             let y = (row_idx as f32 - top_row) * line_h;
             match *row {
@@ -612,41 +621,11 @@ impl DiffCanvasPainter {
                     draw_unified_num(canvas, 4.0, 34.0, y + num_y_pad, line_h, num_size, left_line + 1, self.theme.line_number, code_family);
                     draw_unified_num(canvas, 40.0, 34.0, y + num_y_pad, line_h, num_size, right_line + 1, self.theme.line_number, code_family);
                 }
-                UnifiedRow::Deleted {
-                    left_line,
-                    hunk_idx,
-                } => {
-                    canvas.fill_color_rect(
-                        pt(0.0, y),
-                        sz(size.width, line_h),
-                        self.colors.deleted_line,
-                    );
-                    if self.current_hunk == Some(hunk_idx) {
-                        canvas.fill_color_rect(
-                            pt(0.0, y),
-                            sz(2.5, line_h),
-                            self.theme.marker,
-                        );
-                    }
+                UnifiedRow::Deleted { left_line, .. } => {
                     draw_unified_num(canvas, 4.0, 34.0, y + num_y_pad, line_h, num_size, left_line + 1, self.theme.line_number_active, code_family);
                     draw_unified_sign(canvas, 78.0, y + num_y_pad, line_h, num_size, "-", self.theme.deleted, code_family);
                 }
-                UnifiedRow::Added {
-                    right_line,
-                    hunk_idx,
-                } => {
-                    canvas.fill_color_rect(
-                        pt(0.0, y),
-                        sz(size.width, line_h),
-                        self.colors.added_line,
-                    );
-                    if self.current_hunk == Some(hunk_idx) {
-                        canvas.fill_color_rect(
-                            pt(0.0, y),
-                            sz(2.5, line_h),
-                            self.theme.marker,
-                        );
-                    }
+                UnifiedRow::Added { right_line, .. } => {
                     draw_unified_num(canvas, 40.0, 34.0, y + num_y_pad, line_h, num_size, right_line + 1, self.theme.line_number_active, code_family);
                     draw_unified_sign(canvas, 78.0, y + num_y_pad, line_h, num_size, "+", self.theme.success, code_family);
                 }
@@ -762,7 +741,8 @@ impl DiffCanvasPainter {
         canvas.pop_clip();
     }
 
-    /// Paints the active text selection rectangle (or collapsed caret bar) for `row_idx`.
+    /// Paints the active text selection rectangle with rounded outer corners (matching
+    /// `EditorPane::SELECTION_RADIUS`), or a collapsed caret bar on single click.
     #[allow(clippy::too_many_arguments)]
     fn paint_row_selection(
         &self,
@@ -794,6 +774,69 @@ impl DiffCanvasPainter {
             );
             return;
         }
+        let Some((x0, x1)) = self.selection_span_x(side, row_idx, line, base_x, char_w, start, end)
+        else {
+            return;
+        };
+
+        let r = SELECTION_RADIUS;
+        let prev_span = row_idx.checked_sub(1).and_then(|prev| {
+            let prev_line = crate::ui::screen::editor::diff_selection::row_text(&self.data, side, prev)?;
+            self.selection_span_x(side, prev, prev_line, base_x, char_w, start, end)
+        });
+        let next_span = crate::ui::screen::editor::diff_selection::row_text(&self.data, side, row_idx + 1)
+            .and_then(|next_line| {
+                self.selection_span_x(side, row_idx + 1, next_line, base_x, char_w, start, end)
+            });
+
+        let tl = match prev_span {
+            None => r,
+            Some((px0, _)) if x0 < px0 - 0.5 => r,
+            _ => 0.0,
+        };
+        let tr = match prev_span {
+            None => r,
+            Some((_, px1)) if x1 > px1 + 0.5 => r,
+            _ => 0.0,
+        };
+        let bl = match next_span {
+            None => r,
+            Some((nx0, _)) if x0 < nx0 - 0.5 => r,
+            _ => 0.0,
+        };
+        let br = match next_span {
+            None => r,
+            Some((_, nx1)) if x1 > nx1 + 0.5 => r,
+            _ => 0.0,
+        };
+
+        let y0 = y.round();
+        let y1 = (y + self.line_height).round();
+        canvas.fill_rect_styled(
+            Rect::new(x0, y0, x1 - x0, (y1 - y0).max(1.0)),
+            self.theme.selection.with_alpha(0.13).into(),
+            [tl, tr, br, bl],
+            [0.0; 4],
+            Color::Transparent.into(),
+            [0.0; 4],
+            Color::Transparent.into(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn selection_span_x(
+        &self,
+        _side: DiffSide,
+        row_idx: usize,
+        line: &str,
+        base_x: f32,
+        char_w: f32,
+        start: crate::ui::screen::editor::diff_selection::DiffPos,
+        end: crate::ui::screen::editor::diff_selection::DiffPos,
+    ) -> Option<(f32, f32)> {
+        if row_idx < start.row || row_idx > end.row {
+            return None;
+        }
         let s_byte = if row_idx == start.row {
             start.byte.min(line.len())
         } else {
@@ -806,14 +849,10 @@ impl DiffCanvasPainter {
         };
         let x0 = base_x + measure_prefix(line, s_byte, char_w);
         let mut x1 = base_x + measure_prefix(line, e_byte, char_w);
-        // For lines that span past the end of the line (including empty lines), extend by one
-        // character cell so the newline selection is clearly visible.
         if row_idx < end.row {
             x1 += char_w;
         }
-        if x1 > x0 {
-            canvas.fill_color_rect(pt(x0, y), sz(x1 - x0, self.line_height), self.theme.selection);
-        }
+        (x1 > x0).then_some((x0, x1))
     }
 
     #[allow(clippy::too_many_arguments)]

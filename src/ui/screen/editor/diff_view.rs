@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
+use aimer::time::{Duration, Instant};
 use aimer::{
     AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
     CustomPaint, Dimension, Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row,
     ScrollAxis, ScrollBehavior, ScrollController, Scrollable, Shortcuts, SizedBox, Stack, State,
-    StateUpdater, StateView, StatefulWidget, Text, Vec2d, Widget, list,
+    StateUpdater, StateView, StatefulWidget, Text, Vec2d, Venus, Widget, ZeroSizedBox, list,
 };
 
 use super::context_menu;
@@ -30,7 +31,7 @@ use crate::ui::screen::editor::diff_selection::{
     HitContext, row_text, word_range_at,
 };
 use crate::ui::screen::editor::diff_toolbar::{
-    DiffToolbarActions, diff_subheader, diff_toolbar,
+    DiffToolbarActions, ToolbarButtonId, diff_subheader, diff_toolbar, diff_toolbar_tooltip,
 };
 use crate::ui::theme::CodeTheme;
 
@@ -38,6 +39,26 @@ use crate::ui::theme::CodeTheme;
 const LINE_HEIGHT_RATIO: f32 = 1.55;
 /// Extra blank rows below the last line so the bottom of the file breathes.
 const BOTTOM_PAD_ROWS: f32 = 6.0;
+/// Duration of the pink highlight pulse when jumping to the next or previous difference.
+const HUNK_PULSE_DURATION: Duration = Duration::from_millis(520);
+/// Frame interval for the hunk jump pulse animation (~60 fps).
+const HUNK_PULSE_FRAME: Duration = Duration::from_millis(16);
+
+/// Smooth pulse curve for difference navigation: fast ramp up, ease-out fade to 0.
+pub(crate) fn pulse_intensity(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 || t >= 1.0 {
+        return 0.0;
+    }
+    const PEAK: f32 = 0.18;
+    if t < PEAK {
+        let u = t / PEAK;
+        u * (2.0 - u)
+    } else {
+        let u = 1.0 - (t - PEAK) / (1.0 - PEAK);
+        u * u
+    }
+}
 
 #[derive(Clone)]
 struct CacheKey {
@@ -89,6 +110,7 @@ pub struct DiffView;
 struct DiffViewState {
     focus: FocusNode,
     pointer_state: Rc<DiffPointerState>,
+    updater: Rc<RefCell<Option<StateUpdater<Self>>>>,
     scroll: ScrollController,
     scroll_left_x: ScrollController,
     scroll_right_x: ScrollController,
@@ -97,6 +119,9 @@ struct DiffViewState {
     scroll_y: f32,
     scroll_x: f32,
     current_hunk: Option<usize>,
+    pulse_alpha: f32,
+    pulse_gen: Rc<Cell<u64>>,
+    hovered_tool: Option<ToolbarButtonId>,
     selection: Option<DiffSelection>,
     last_revision: u64,
     last_collapse: bool,
@@ -111,6 +136,7 @@ impl State<DiffView> for DiffViewState {
         Self {
             focus: FocusNode::new(),
             pointer_state: Rc::default(),
+            updater: Rc::default(),
             scroll: ScrollController::new(),
             scroll_left_x: ScrollController::new(),
             scroll_right_x: ScrollController::new(),
@@ -118,6 +144,9 @@ impl State<DiffView> for DiffViewState {
             scroll_y: 0.0,
             scroll_x: 0.0,
             current_hunk: None,
+            pulse_alpha: 0.0,
+            pulse_gen: Rc::new(Cell::new(0)),
+            hovered_tool: None,
             selection: None,
             last_revision: 0,
             last_collapse: false,
@@ -132,6 +161,8 @@ impl State<DiffView> for DiffViewState {
     }
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
+        *self.updater.borrow_mut() = Some(updater.clone());
+        self.focus.request_focus();
         let up_v = updater.clone();
         self.scroll.on_scroll(move |offset: Vec2d| {
             let y = offset.y.max(0.0);
@@ -221,6 +252,7 @@ impl State<DiffView> for DiffViewState {
         let mut effective_scroll_y = this.scroll_y;
         let mut effective_scroll_x = this.scroll_x;
         if this.last_revision != revision {
+            this.focus.request_focus();
             expanded_blocks.clear();
             expand_gen = expand_gen.wrapping_add(1);
             current_hunk = None;
@@ -371,10 +403,12 @@ impl State<DiffView> for DiffViewState {
             };
         drop(cache_ref);
 
-        // Hunk navigation callbacks.
+        // Hunk navigation callbacks with smooth highlight pulse.
         let make_step_hunk = |delta: isize| {
             let render = render_opt.clone();
             let scroll = this.scroll.clone();
+            let pulse_gen = Rc::clone(&this.pulse_gen);
+            let updater_cell = Rc::clone(&this.updater);
             Rc::new(move || {
                 let Some(render) = render.as_ref() else {
                     return;
@@ -398,10 +432,39 @@ impl State<DiffView> for DiffViewState {
                 };
                 let target_y = ((target_row - 3.0).max(0.0)) * line_height;
                 scroll.jump_to(Vec2d { x: 0.0, y: target_y });
+
+                let pulse_id = pulse_gen.get().wrapping_add(1);
+                pulse_gen.set(pulse_id);
                 this.set_state(move |state| {
                     state.current_hunk = Some(next);
                     state.scroll_y = target_y;
+                    state.pulse_alpha = pulse_intensity(0.05);
                 });
+
+                if let (Some(venus), Some(updater)) =
+                    (Venus::current(), updater_cell.borrow().clone())
+                {
+                    let pulse_gen = Rc::clone(&pulse_gen);
+                    let sleeper = venus.clone();
+                    venus.spawn(async move {
+                        let started = Instant::now();
+                        loop {
+                            let _ = sleeper.sleep(HUNK_PULSE_FRAME).await;
+                            if pulse_gen.get() != pulse_id {
+                                break;
+                            }
+                            let elapsed = started.elapsed().as_secs_f32();
+                            let t = elapsed / HUNK_PULSE_DURATION.as_secs_f32();
+                            let alpha = pulse_intensity(t);
+                            updater.set_state(move |state| {
+                                state.pulse_alpha = alpha;
+                            });
+                            if t >= 1.0 {
+                                break;
+                            }
+                        }
+                    });
+                }
             }) as Rc<dyn Fn()>
         };
 
@@ -468,9 +531,12 @@ impl State<DiffView> for DiffViewState {
             })
         };
 
+        let prev_hunk = make_step_hunk(-1);
+        let next_hunk = make_step_hunk(1);
+
         let toolbar = diff_toolbar(
             theme,
-            store,
+            store.clone(),
             file_index,
             file_count,
             diff_count,
@@ -478,9 +544,16 @@ impl State<DiffView> for DiffViewState {
             mode,
             collapse_unchanged,
             DiffToolbarActions {
-                on_prev_hunk: make_step_hunk(-1),
-                on_next_hunk: make_step_hunk(1),
+                on_prev_hunk: Rc::clone(&prev_hunk),
+                on_next_hunk: Rc::clone(&next_hunk),
                 on_jump_to_source: Rc::clone(&on_jump_to_source),
+                on_hover: Rc::new(move |hovered| {
+                    this.set_state(move |state| {
+                        if state.hovered_tool != hovered {
+                            state.hovered_tool = hovered;
+                        }
+                    });
+                }),
             },
         );
 
@@ -508,6 +581,7 @@ impl State<DiffView> for DiffViewState {
                 left_scroll_x: effective_scroll_x,
                 right_scroll_x: effective_scroll_x,
                 current_hunk,
+                pulse_alpha: this.pulse_alpha,
                 selection,
             };
 
@@ -731,8 +805,40 @@ impl State<DiffView> for DiffViewState {
 
         rows.push(Expanded::new().child(body).boxed());
 
+        // Keep `Focusable` as a zero-sized sibling beside the `Scrollable`s (not wrapping them),
+        // matching `FileTree`, so `Scrollable::on_key_press` never swallows arrow-key shortcuts
+        // (`Alt+Up/Down/Left/Right`, `CmdOrCtrl+Down`) before `Shortcuts` handles them.
+        let mut root_stack = Stack::new()
+            .add_child(
+                Focusable::new()
+                    .node(this.focus.clone())
+                    .child(ZeroSizedBox::new()),
+            )
+            .add_child(
+                Container::new()
+                    .width(Dimension::Percent(100.0))
+                    .height(Dimension::Percent(100.0))
+                    .color(theme.editor)
+                    .child(Column::new().children(rows)),
+            );
+        if let Some(button) = this.hovered_tool {
+            root_stack = root_stack.add_child(diff_toolbar_tooltip(button, collapse_unchanged, theme));
+        }
+
         let copy_cmd = Rc::clone(&copy_selection);
         let all_cmd = Rc::clone(&select_all_action);
+        let prev_hunk_key = Rc::clone(&prev_hunk);
+        let prev_hunk_f7 = prev_hunk;
+        let next_hunk_key = Rc::clone(&next_hunk);
+        let next_hunk_f7 = next_hunk;
+        let jump_key = Rc::clone(&on_jump_to_source);
+        let jump_f4 = on_jump_to_source;
+        let prev_file_store = store.clone();
+        let next_file_store = store.clone();
+        let collapse_store = store.clone();
+        let side_store = store.clone();
+        let unified_store = store;
+
         let shortcuts = Shortcuts::new()
             .bind_str("CmdOrCtrl+C", move || copy_cmd())
             .bind_str("CmdOrCtrl+A", move || all_cmd())
@@ -741,15 +847,34 @@ impl State<DiffView> for DiffViewState {
                     state.selection = None;
                 });
             })
-            .child(
-                Focusable::new().node(this.focus.clone()).child(
-                    Container::new()
-                        .width(Dimension::Percent(100.0))
-                        .height(Dimension::Percent(100.0))
-                        .color(theme.editor)
-                        .child(Column::new().children(rows)),
-                ),
-            );
+            .bind_str(ToolbarButtonId::PrevHunk.shortcut_chord(), move || {
+                prev_hunk_key();
+            })
+            .bind_str("Shift+F7", move || prev_hunk_f7())
+            .bind_str(ToolbarButtonId::NextHunk.shortcut_chord(), move || {
+                next_hunk_key();
+            })
+            .bind_str("F7", move || next_hunk_f7())
+            .bind_str(ToolbarButtonId::JumpToSource.shortcut_chord(), move || {
+                jump_key();
+            })
+            .bind_str("F4", move || jump_f4())
+            .bind_str(ToolbarButtonId::PrevFile.shortcut_chord(), move || {
+                prev_file_store.update(|space| space.diff_step_file(-1));
+            })
+            .bind_str(ToolbarButtonId::NextFile.shortcut_chord(), move || {
+                next_file_store.update(|space| space.diff_step_file(1));
+            })
+            .bind_str(ToolbarButtonId::ToggleCollapse.shortcut_chord(), move || {
+                collapse_store.update(|space| space.diff_toggle_collapse());
+            })
+            .bind_str(ToolbarButtonId::SideBySide.shortcut_chord(), move || {
+                side_store.update(|space| space.diff_set_mode(DiffViewMode::SideBySide));
+            })
+            .bind_str(ToolbarButtonId::Unified.shortcut_chord(), move || {
+                unified_store.update(|space| space.diff_set_mode(DiffViewMode::Unified));
+            })
+            .child(root_stack);
 
         shortcuts.boxed()
     }
@@ -768,4 +893,18 @@ fn empty_notice(message: &str, theme: CodeTheme) -> impl Widget + use<> {
                         .text_style(fonts::ui().font_size(14).color(theme.muted)),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pulse_intensity_starts_and_ends_at_zero_and_peaks_smoothly() {
+        assert_eq!(pulse_intensity(0.0), 0.0);
+        assert_eq!(pulse_intensity(1.0), 0.0);
+        assert!((pulse_intensity(0.18) - 1.0).abs() < 1e-4);
+        assert!(pulse_intensity(0.09) > 0.5 && pulse_intensity(0.09) < 1.0);
+        assert!(pulse_intensity(0.5) > 0.0 && pulse_intensity(0.5) < 1.0);
+    }
 }
