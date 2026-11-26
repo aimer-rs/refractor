@@ -25,43 +25,55 @@ impl Workspace {
         self.tree_focus.clone()
     }
 
-    /// Toggles keyboard focus between the file tree sidebar and the active editor (`CmdOrCtrl+1`).
-    pub fn toggle_tree_focus(&mut self) {
-        if self.side_panel_tab == SidePanelTab::Files && self.tree_focus.has_focus() {
-            if let Some(doc) = self.active_document() {
-                doc.focus.request_focus();
-            } else {
-                self.tree_focus.unfocus();
-            }
-        } else {
-            self.side_panel_tab = SidePanelTab::Files;
-            if self.tree_cursor.is_none() && !self.rows.is_empty() {
-                let target_idx = self
-                    .active_document()
-                    .and_then(|doc| {
-                        self.rows
-                            .iter()
-                            .position(|row| row.path == doc.path)
-                    })
-                    .unwrap_or(0);
-                let (path, is_dir) = (
-                    self.rows[target_idx].path.clone(),
-                    self.rows[target_idx].is_dir,
-                );
-                self.select_entry(path, is_dir);
-            }
-            self.tree_focus.request_focus();
+    /// Moves keyboard focus to the active editor document (`CmdOrCtrl+0`).
+    pub fn focus_editor(&mut self) {
+        if let Some(doc) = self.active_document() {
+            doc.focus.request_focus();
         }
         aimer::events::window::request_animation_frame();
     }
 
+    /// Moves keyboard focus to the file tree sidebar (`CmdOrCtrl+1`), switching the sidebar to
+    /// `Files` if needed. Does not toggle back to the editor when the file tree is already focused.
+    pub fn focus_file_tree(&mut self) {
+        self.side_panel_tab = SidePanelTab::Files;
+        if self.tree_cursor.is_none() && !self.rows.is_empty() {
+            let target_idx = self
+                .active_document()
+                .and_then(|doc| {
+                    self.rows
+                        .iter()
+                        .position(|row| row.path == doc.path)
+                })
+                .unwrap_or(0);
+            let (path, is_dir) = (
+                self.rows[target_idx].path.clone(),
+                self.rows[target_idx].is_dir,
+            );
+            self.select_entry(path, is_dir);
+        }
+        self.tree_focus.request_focus();
+        aimer::events::window::request_animation_frame();
+    }
+
     /// Moves to the previous (`delta < 0`) or next (`delta > 0`) open tab, wrapping around the ends.
+    /// Navigates terminal tabs when the terminal viewport has focus, and editor tabs otherwise.
     pub fn step_tab(&mut self, delta: isize) {
+        if self.terminal_open && self.terminal_focus.has_focus() {
+            if self.terminals.step(delta) {
+                self.terminal_focus.request_focus();
+                aimer::events::window::request_animation_frame();
+            }
+            return;
+        }
         let mut tabs: Vec<u64> = self
             .documents
             .iter()
             .map(|doc| doc.id)
             .collect();
+        if self.diff_open {
+            tabs.push(Self::DIFF_TAB);
+        }
         if self.settings_open {
             tabs.push(Self::SETTINGS_TAB);
         }
@@ -83,8 +95,26 @@ impl Workspace {
         aimer::events::window::request_animation_frame();
     }
 
-    /// Requests closing the currently active tab (`CmdOrCtrl+W`).
+    /// Spawns a new terminal tab when the terminal panel currently has keyboard focus (`CmdOrCtrl+T`).
+    pub fn new_terminal_if_focused(&mut self) {
+        if self.terminal_open && self.terminal_focus.has_focus() {
+            self.new_terminal();
+        }
+    }
+
+    /// Requests closing the currently active tab (`CmdOrCtrl+W`). Closes (or prompts to confirm
+    /// closing when a foreground process is running) the active terminal tab when the terminal
+    /// panel has focus, and the active editor tab otherwise.
     pub fn close_active_tab(&mut self) {
+        if self.pending_terminal_close.is_some() {
+            return;
+        }
+        if self.terminal_open && self.terminal_focus.has_focus() {
+            if let Some(id) = self.active_terminal_id() {
+                self.request_close_terminal(id);
+            }
+            return;
+        }
         if let Some(id) = self.active {
             self.request_close(id);
         }
@@ -625,8 +655,12 @@ impl Workspace {
                 self.lsp
                     .open(&remapped, &doc.controller, Rc::clone(&notify));
                 doc.set_completions(LspSource::new(self.lsp.clone(), remapped.clone()));
-            } else if doc.is_cargo_manifest() {
-                doc.set_completions(ManifestSource::new(doc.controller.clone()));
+            } else if let Some(kind) = doc.manifest_kind() {
+                doc.set_completions(ManifestSource::for_file(
+                    kind,
+                    doc.path.clone(),
+                    doc.controller.clone(),
+                ));
             }
             self.documents[index] = doc;
             if was_active {
@@ -1045,5 +1079,103 @@ mod tests {
         space.close_active_tab();
         assert_eq!(space.documents.len(), 1);
         assert_eq!(space.active, Some(id_a));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn step_tab_navigates_terminal_tabs_when_terminal_has_focus_and_editor_tabs_otherwise() {
+        let scratch = Scratch::new("ws-step-term-tabs");
+        let a = scratch.file("a.rs", "a");
+        let b = scratch.file("b.rs", "b");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.open(&a, notify()).unwrap();
+        space.open(&b, notify()).unwrap();
+        let doc_a = space.documents[0].id;
+        let doc_b = space.documents[1].id;
+        assert_eq!(space.active, Some(doc_b));
+
+        space.new_terminal();
+        let term_1 = space.active_terminal_id().expect("first terminal");
+        space.new_terminal();
+        let term_2 = space.active_terminal_id().expect("second terminal");
+        assert_eq!(space.active_terminal_id(), Some(term_2));
+
+        // While terminal is focused, step_tab navigates terminal tabs without touching editor tabs.
+        space.terminal_focus.set_focused(true);
+        space.step_tab(-1);
+        assert_eq!(space.active_terminal_id(), Some(term_1));
+        assert_eq!(space.active, Some(doc_b));
+        space.step_tab(1);
+        assert_eq!(space.active_terminal_id(), Some(term_2));
+        assert_eq!(space.active, Some(doc_b));
+
+        // Once terminal loses focus, step_tab navigates editor tabs without touching terminal tabs.
+        space.terminal_focus.set_focused(false);
+        space.step_tab(-1);
+        assert_eq!(space.active, Some(doc_a));
+        assert_eq!(space.active_terminal_id(), Some(term_2));
+    }
+
+    #[test]
+    fn focus_file_tree_stays_on_tree_when_already_focused_and_focus_editor_moves_to_document() {
+        let scratch = Scratch::new("ws-focus-tree-editor");
+        let a = scratch.file("a.rs", "a");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.open(&a, notify()).unwrap();
+
+        space.tree_focus.set_focused(true);
+        space.focus_file_tree();
+        assert!(
+            space.tree_focus.has_focus(),
+            "Cmd+1 must not jump back to editor when file tree is already focused"
+        );
+        assert!(
+            !space.documents[0].focus.has_focus(),
+            "editor must not steal focus on repeated Cmd+1"
+        );
+
+        space.focus_editor();
+        assert!(
+            space.documents[0].focus.request().is_some(),
+            "Cmd+0 must request focus on the active editor document"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn cmd_t_and_cmd_w_create_and_close_terminal_tabs_only_when_terminal_has_focus() {
+        let scratch = Scratch::new("ws-term-cmd-tw");
+        let a = scratch.file("a.rs", "a");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.open(&a, notify()).unwrap();
+        let doc_a = space.documents[0].id;
+
+        // When terminal is closed or unfocused, Cmd+T does nothing.
+        space.new_terminal_if_focused();
+        assert!(space.terminals().is_empty());
+
+        space.toggle_terminal();
+        assert_eq!(space.terminals().len(), 1);
+        space.terminal_focus.set_focused(false);
+        space.new_terminal_if_focused();
+        assert_eq!(space.terminals().len(), 1, "unfocused terminal ignores Cmd+T");
+
+        // When terminal has focus, Cmd+T creates a new terminal tab.
+        space.terminal_focus.set_focused(true);
+        space.new_terminal_if_focused();
+        assert_eq!(space.terminals().len(), 2);
+
+        // Cmd+W closes the active terminal tab without touching the open editor document.
+        space.close_active_tab();
+        assert_eq!(space.terminals().len(), 1);
+        assert!(space.terminal_open);
+        assert_eq!(space.active, Some(doc_a));
+        assert_eq!(space.documents.len(), 1);
+
+        // Closing the last terminal tab hides the terminal panel and leaves the editor intact.
+        space.close_active_tab();
+        assert!(space.terminals().is_empty());
+        assert!(!space.terminal_open);
+        assert_eq!(space.documents.len(), 1);
     }
 }
