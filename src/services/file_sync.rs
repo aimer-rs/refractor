@@ -6,7 +6,7 @@
 
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::Venus;
 

@@ -1,5 +1,6 @@
 //! The branch the project is on, read from the repository's own files.
 
+pub mod diff;
 pub mod operations;
 pub mod prompt;
 

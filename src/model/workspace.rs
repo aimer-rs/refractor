@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::{FocusNode, ProviderHandle, Venus};
 
@@ -12,10 +12,14 @@ use crate::services::auto_save::AutoSave;
 use crate::services::cargo::source::ManifestSource;
 use crate::model::completion::LspSource;
 use crate::model::document::{Document, Language};
+use crate::model::find::FindState;
 use crate::services::file_sync::FileSync;
 use crate::services::git::{self, Change};
 use crate::model::go_to_line::GoToLinePrompt;
 use crate::services::lsp::{Lsp, Place, Problem, Summary};
+use crate::services::recent_workspaces::RecentWorkspaces;
+use crate::services::run_anything::{self, MAX_RECENT_COMMANDS};
+use crate::services::terminal::{TerminalStore, TerminalTab};
 use crate::model::tree;
 use crate::services::tree_ops::FileClipboard;
 use crate::ui::tree_prompt::TreePrompt;
@@ -40,6 +44,14 @@ pub struct FileActivity {
     pub seq: u64,
 }
 
+/// A pending confirmation to close a terminal tab that has a running foreground process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingTerminalClose {
+    pub request_id: u64,
+    pub tab_id: u64,
+    pub process_name: Option<String>,
+}
+
 /// Which view is shown in the left side panel (`CmdOrCtrl+1` for Files, `CmdOrCtrl+2` for Git).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SidePanelTab {
@@ -52,6 +64,8 @@ pub enum SidePanelTab {
 /// the documents are shared.
 #[derive(Clone)]
 pub struct Workspace {
+    /// Whether a folder workspace is currently open; when `false`, the `Workspaces` welcome screen is shown.
+    pub has_workspace: bool,
     pub root: PathBuf,
     /// The branch the folder is on, if it is in a repository.
     pub branch: Option<String>,
@@ -64,6 +78,10 @@ pub struct Workspace {
     pinned: HashSet<u64>,
     /// Whether the settings are open in a tab, which is the last of the row.
     pub settings_open: bool,
+    /// Whether the diff viewer is open in a tab.
+    pub diff_open: bool,
+    /// State of the diff viewer tab, when open.
+    pub diff_session: Option<diff::DiffSession>,
     /// The folders that are open in the file tree.
     expanded: HashSet<PathBuf>,
     /// What the status bar says about the last thing that went wrong, if anything.
@@ -81,6 +99,15 @@ pub struct Workspace {
     lsp: Lsp,
     /// Whether the panel of problems is open under the editor.
     pub problems_open: bool,
+    /// Whether the embedded terminal panel is open under the editor.
+    pub terminal_open: bool,
+    /// Embedded terminal sessions owned by this workspace so shells survive hiding the panel.
+    terminals: TerminalStore,
+    /// Pending confirmation dialog when closing a terminal tab with a running foreground process.
+    pending_terminal_close: Option<PendingTerminalClose>,
+    next_terminal_close_seq: u64,
+    /// Recently executed commands in Run Anything for this workspace, most recent first.
+    recent_commands: Vec<String>,
     /// Counts the times the documents' changes were reported, so what watches the workspace is told
     /// when a document becomes changed or unchanged, which the list of documents does not show.
     pub changes: u64,
@@ -102,24 +129,34 @@ pub struct Workspace {
     tree_prompt: Rc<TreePrompt>,
     /// Modal prompt state for Go to Line / Column (`CmdOrCtrl+L`). Shared by the copies of the workspace.
     go_to_line: Rc<GoToLinePrompt>,
+    /// In-editor Find bar state (`CmdOrCtrl+F`). Shared by the copies of the workspace.
+    find: Rc<FindState>,
     /// Modal prompt state for Git Commit (`CmdOrCtrl+K`) and Git Push (`CmdOrCtrl+Shift+K`).
     git_prompt: Rc<git::GitPrompt>,
-    /// Focus node of the file tree sidebar, shared so `CmdOrCtrl+1` can toggle focus between the tree and the editor.
+    /// Focus node of the file tree sidebar, shared so `CmdOrCtrl+1` focuses the tree.
     tree_focus: FocusNode,
+    /// Focus node of the embedded terminal viewport, shared so `CmdOrCtrl+[` / `CmdOrCtrl+]`
+    /// navigate terminal tabs while the terminal is focused.
+    terminal_focus: FocusNode,
     /// Active save or external file-sync notification shown in the top-right LSP badge.
     file_activity: Option<FileActivity>,
     next_activity_seq: u64,
+    /// Whether a `Cargo.toml` manifest was saved or updated externally since the last LSP reload.
+    manifest_dirty: bool,
 }
 
 impl Workspace {
     /// The identity of the settings tab. Documents are numbered from 1, so no document has it.
     pub const SETTINGS_TAB: u64 = 0;
+    /// The identity of the diff tab. Never collides with documents or [`Self::SETTINGS_TAB`].
+    pub const DIFF_TAB: u64 = u64::MAX;
 
     /// A workspace on the folder `root`, with nothing open.
     pub fn new(root: PathBuf) -> Self {
         let branch = git::branch_of(&root);
         let lsp = Lsp::new(root.clone());
         let mut space = Self {
+            has_workspace: true,
             root,
             branch,
             side_panel_tab: SidePanelTab::Files,
@@ -127,6 +164,8 @@ impl Workspace {
             active: None,
             pinned: HashSet::new(),
             settings_open: false,
+            diff_open: false,
+            diff_session: None,
             expanded: HashSet::new(),
             message: None,
             closing: None,
@@ -135,6 +174,11 @@ impl Workspace {
             next_id: 1,
             lsp,
             problems_open: false,
+            terminal_open: false,
+            terminals: TerminalStore::new(),
+            pending_terminal_close: None,
+            next_terminal_close_seq: 1,
+            recent_commands: Vec::new(),
             changes: 0,
             auto_save: AutoSave::new(),
             file_sync: FileSync::new(),
@@ -145,24 +189,102 @@ impl Workspace {
             clipboard: None,
             tree_prompt: Rc::default(),
             go_to_line: Rc::default(),
+            find: Rc::default(),
             git_prompt: Rc::default(),
             tree_focus: FocusNode::new(),
+            terminal_focus: FocusNode::new(),
             file_activity: None,
             next_activity_seq: 1,
+            manifest_dirty: false,
         };
         space.refresh();
         space
     }
 
-    /// The workspace the app starts with, on the folder [`choose_root`] picks.
+    /// An empty workspace with no folder open yet: shows the `Workspaces` welcome screen without
+    /// walking any directory or starting a language server.
+    pub fn empty() -> Self {
+        let placeholder = PathBuf::new();
+        let lsp = Lsp::new(placeholder.clone());
+        Self {
+            has_workspace: false,
+            root: placeholder,
+            branch: None,
+            side_panel_tab: SidePanelTab::Files,
+            documents: Vec::new(),
+            active: None,
+            pinned: HashSet::new(),
+            settings_open: false,
+            diff_open: false,
+            diff_session: None,
+            expanded: HashSet::new(),
+            message: None,
+            closing: None,
+            rows: Rc::new(Vec::new()),
+            status: Rc::default(),
+            next_id: 1,
+            lsp,
+            problems_open: false,
+            terminal_open: false,
+            terminals: TerminalStore::new(),
+            pending_terminal_close: None,
+            next_terminal_close_seq: 1,
+            recent_commands: Vec::new(),
+            changes: 0,
+            auto_save: AutoSave::new(),
+            file_sync: FileSync::new(),
+            selected_entry: None,
+            tree_cursor: None,
+            selected_entries: HashSet::new(),
+            dragging_paths: HashSet::new(),
+            clipboard: None,
+            tree_prompt: Rc::default(),
+            go_to_line: Rc::default(),
+            find: Rc::default(),
+            git_prompt: Rc::default(),
+            tree_focus: FocusNode::new(),
+            terminal_focus: FocusNode::new(),
+            file_activity: None,
+            next_activity_seq: 1,
+            manifest_dirty: false,
+        }
+    }
+
+    /// The workspace the app starts with: opens an explicit CLI argument or `REFRACTOR_ROOT`
+    /// folder directly, or starts on the `Workspaces` welcome screen when no workspace is passed.
     pub fn initial() -> Self {
         let first_argument = std::env::args_os().nth(1).map(PathBuf::from);
-        Self::new(choose_root(
-            first_argument,
-            std::env::var_os("REFRACTOR_ROOT").map(PathBuf::from),
-            std::env::current_dir().ok(),
-            std::env::var_os("HOME").map(PathBuf::from),
-        ))
+        let from_env = std::env::var_os("REFRACTOR_ROOT").map(PathBuf::from);
+        if let Some(root) = explicit_root(first_argument, from_env) {
+            RecentWorkspaces::record_and_save(&root);
+            Self::new(root)
+        } else {
+            Self::empty()
+        }
+    }
+
+    /// Returns to the `Workspaces` welcome screen, closing open documents and panels.
+    pub fn close_workspace(&mut self) {
+        self.has_workspace = false;
+        self.documents.clear();
+        self.active = None;
+        self.pinned.clear();
+        self.settings_open = false;
+        self.diff_open = false;
+        self.diff_session = None;
+        self.problems_open = false;
+        self.terminal_open = false;
+        self.pending_terminal_close = None;
+        self.terminals = TerminalStore::new();
+        self.expanded.clear();
+        self.rows = Rc::new(Vec::new());
+        self.branch = None;
+        self.status = Rc::default();
+        self.message = None;
+        self.tree_prompt.close();
+        self.go_to_line.close();
+        self.find.close(None);
+        self.git_prompt.close();
     }
 
     /// Reads the folders that are open again, for what changed on disk.
@@ -180,6 +302,7 @@ impl Workspace {
 
     /// Makes `root` the folder, and closes nothing: the files stay open.
     pub fn set_root(&mut self, root: PathBuf) {
+        self.has_workspace = true;
         self.branch = git::branch_of(&root);
         // The server is run on the folder, so it follows: an app opened by a folder dropped on its icon starts on
         // the folder it was run from, and is given the dropped one after.
@@ -193,8 +316,10 @@ impl Workspace {
         self.clipboard = None;
         self.tree_prompt.close();
         self.go_to_line.close();
+        self.find.close(None);
         self.git_prompt.close();
         self.status = Rc::default();
+        self.manifest_dirty = false;
         self.refresh();
     }
 
@@ -214,6 +339,24 @@ impl Workspace {
         if self.active_document().is_some() {
             self.go_to_line.open();
         }
+    }
+
+    /// The in-editor Find bar state shared by the editor pane and floating find bar.
+    pub fn find_state(&self) -> Rc<FindState> {
+        Rc::clone(&self.find)
+    }
+
+    /// Opens the in-editor Find bar for the active document, if any.
+    pub fn open_find(&self) {
+        if let Some(document) = self.active_document() {
+            self.find.open_for(document);
+        }
+    }
+
+    /// Closes the in-editor Find bar and returns focus to the active document.
+    pub fn close_find(&self) {
+        self.find
+            .close(self.active_document().map(Rc::as_ref));
     }
 
     /// The Git Commit / Push sidebar state.
@@ -317,9 +460,13 @@ impl Workspace {
             self.lsp.open(path, &document.controller, told);
             // And the items it offers to complete a word are asked of it.
             document.set_completions(LspSource::new(self.lsp.clone(), path.to_path_buf()));
-        } else if document.is_cargo_manifest() {
-            // A manifest has no server: the schema says what could be written, and is read as it is asked.
-            document.set_completions(ManifestSource::new(document.controller.clone()));
+        } else if let Some(kind) = document.manifest_kind() {
+            // A Cargo/Aimer/Rust config manifest has no server: the schema says what could be written, and is read as it is asked.
+            document.set_completions(ManifestSource::for_file(
+                kind,
+                document.path.clone(),
+                document.controller.clone(),
+            ));
         }
         self.documents.push(document);
         Ok(())
@@ -412,6 +559,7 @@ impl Workspace {
             .iter()
             .any(|document| document.id == id)
             || (id == Self::SETTINGS_TAB && self.settings_open)
+            || (id == Self::DIFF_TAB && self.diff_open)
         {
             self.active = Some(id);
             self.selected_entries.clear();
@@ -432,8 +580,8 @@ impl Workspace {
     /// Asks to close the tab `id`. A tab with no unsaved changes closes at once. One with changes
     /// does not: the status bar says so, and asking again closes it and throws the changes away.
     pub fn request_close(&mut self, id: u64) {
-        if id == Self::SETTINGS_TAB {
-            // Settings are kept as they are changed, so there is nothing to lose.
+        if id == Self::SETTINGS_TAB || id == Self::DIFF_TAB {
+            // Settings and diff tabs are read-only / auto-persisted, so there is nothing to lose.
             return self.close(id);
         }
         let Some(document) = self
@@ -459,6 +607,19 @@ impl Workspace {
     pub fn close(&mut self, id: u64) {
         self.closing = None;
         self.message = None;
+        if id == Self::DIFF_TAB {
+            if self.diff_open {
+                self.diff_open = false;
+                if self.active == Some(id) {
+                    self.active = self
+                        .documents
+                        .last()
+                        .map(|document| document.id)
+                        .or_else(|| self.settings_open.then_some(Self::SETTINGS_TAB));
+                }
+            }
+            return;
+        }
         if id == Self::SETTINGS_TAB {
             if self.settings_open {
                 self.settings_open = false;
@@ -519,6 +680,19 @@ impl Workspace {
         summary.status.is_some().then_some(summary)
     }
 
+    /// Whether the language server is ready and idle for the active Rust document.
+    pub fn lsp_idle(&self) -> bool {
+        self.lsp_summary().is_some_and(|summary| {
+            summary.status == Some(crate::services::lsp::Status::Ready)
+                && summary.progress.is_none()
+        })
+    }
+
+    /// The cargo target triple overridden for this workspace, or `None` for the host default.
+    pub fn lsp_target(&self) -> Option<String> {
+        self.lsp.target()
+    }
+
     /// Opens the panel of problems if it is shut, and shuts it if it is open.
     pub fn toggle_problems(&mut self) {
         self.problems_open = !self.problems_open;
@@ -527,6 +701,192 @@ impl Workspace {
     /// Shuts the panel of problems.
     pub fn close_problems(&mut self) {
         self.problems_open = false;
+    }
+
+    /// Toggles the embedded terminal panel (`CmdOrCtrl+\``). Hiding keeps existing shells running;
+    /// showing spawns an initial shell in the workspace root if none are open and focuses the terminal.
+    pub fn toggle_terminal(&mut self) {
+        if self.terminal_open {
+            self.terminal_open = false;
+            if let Some(doc) = self.active_document() {
+                doc.focus.request_focus();
+            }
+        } else {
+            self.terminal_open = true;
+            if self.terminals.is_empty() {
+                self.spawn_terminal_session();
+            }
+            self.terminal_focus.request_focus();
+        }
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Hides the terminal panel without terminating running terminal sessions.
+    pub fn close_terminal_panel(&mut self) {
+        self.terminal_open = false;
+        if let Some(doc) = self.active_document() {
+            doc.focus.request_focus();
+        }
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Spawns a new terminal session in the workspace root, opens the terminal panel, and focuses it.
+    pub fn new_terminal(&mut self) {
+        self.terminal_open = true;
+        self.spawn_terminal_session();
+        self.terminal_focus.request_focus();
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Switches the active terminal session to `id` and focuses the terminal.
+    pub fn select_terminal(&mut self, id: u64) {
+        self.terminals.select(id);
+        self.terminal_focus.request_focus();
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Closes terminal session `id`. If no terminal sessions remain, hides the terminal panel.
+    pub fn close_terminal(&mut self, id: u64) {
+        if self
+            .pending_terminal_close
+            .as_ref()
+            .is_some_and(|pending| pending.tab_id == id)
+        {
+            self.pending_terminal_close = None;
+        }
+        if self.terminals.close(id) && self.terminals.is_empty() {
+            self.terminal_open = false;
+        }
+    }
+
+    /// Requests closing terminal session `id`: if a foreground process is running inside the tab,
+    /// stages a confirmation modal instead of closing immediately; otherwise closes it at once.
+    pub fn request_close_terminal(&mut self, id: u64) {
+        let running = self
+            .terminals
+            .tabs()
+            .iter()
+            .find(|tab| tab.id == id)
+            .filter(|tab| tab.session.has_running_foreground_process())
+            .map(|tab| tab.session.foreground_process_name());
+        if let Some(process_name) = running {
+            let request_id = self.next_terminal_close_seq;
+            self.next_terminal_close_seq += 1;
+            self.pending_terminal_close = Some(PendingTerminalClose {
+                request_id,
+                tab_id: id,
+                process_name,
+            });
+            // Release terminal focus so the confirmation modal's Enter / Escape shortcuts receive keys.
+            self.terminal_focus.unfocus();
+            aimer::events::window::request_animation_frame();
+            return;
+        }
+        self.close_terminal(id);
+        if self.terminal_open {
+            self.terminal_focus.request_focus();
+        } else if let Some(doc) = self.active_document() {
+            doc.focus.request_focus();
+        }
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Confirms the staged terminal tab close and terminates its session.
+    pub fn confirm_close_terminal(&mut self) {
+        let Some(pending) = self.pending_terminal_close.take() else {
+            return;
+        };
+        self.close_terminal(pending.tab_id);
+        if self.terminal_open {
+            self.terminal_focus.request_focus();
+        } else if let Some(doc) = self.active_document() {
+            doc.focus.request_focus();
+        }
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Cancels the staged terminal tab close and keeps the running process alive.
+    pub fn cancel_close_terminal(&mut self) {
+        if self.pending_terminal_close.take().is_some() {
+            if self.terminal_open {
+                self.terminal_focus.request_focus();
+            }
+            aimer::events::window::request_animation_frame();
+        }
+    }
+
+    /// The currently staged terminal close confirmation, if any.
+    pub fn pending_terminal_close(&self) -> Option<PendingTerminalClose> {
+        self.pending_terminal_close.clone()
+    }
+
+    /// Recently executed Run Anything commands for this workspace, most recent first.
+    pub fn recent_commands(&self) -> &[String] {
+        &self.recent_commands
+    }
+
+    /// Restores persisted recent Run Anything commands for this workspace.
+    pub fn set_recent_commands(&mut self, mut commands: Vec<String>) {
+        commands.truncate(MAX_RECENT_COMMANDS);
+        self.recent_commands = commands;
+    }
+
+    /// Records `command` in the workspace's recent history, opens a new terminal tab rooted at the
+    /// workspace directory, focuses the terminal panel, and executes `command`.
+    pub fn run_command_in_terminal(&mut self, command: &str) {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        run_anything::record_recent(&mut self.recent_commands, trimmed, MAX_RECENT_COMMANDS);
+        self.terminal_open = true;
+        match self.terminals.spawn(&self.root) {
+            Ok(id) => {
+                self.terminals.set_title(id, trimmed.to_owned());
+                if let Some(tab) = self.terminals.tabs().iter().find(|t| t.id == id) {
+                    let mut line = String::with_capacity(trimmed.len() + 1);
+                    line.push_str(trimmed);
+                    line.push('\n');
+                    let _ = tab.session.write_bytes(line.as_bytes());
+                }
+                self.terminal_focus.request_focus();
+            }
+            Err(err) => {
+                self.message = Some(format!("Could not start terminal: {err}"));
+            }
+        }
+        aimer::events::window::request_animation_frame();
+    }
+
+    /// Updates the display title of terminal session `id`, returning `true` if it changed.
+    pub fn set_terminal_title(&mut self, id: u64, title: String) -> bool {
+        self.terminals.set_title(id, title)
+    }
+
+    /// All open terminal tabs, in creation order.
+    pub fn terminals(&self) -> &[TerminalTab] {
+        self.terminals.tabs()
+    }
+
+    /// The active terminal tab, if any.
+    pub fn active_terminal(&self) -> Option<&TerminalTab> {
+        self.terminals.active()
+    }
+
+    /// The id of the active terminal tab, if any.
+    pub fn active_terminal_id(&self) -> Option<u64> {
+        self.terminals.active_id()
+    }
+
+    /// The focus node shared with the embedded terminal viewport.
+    pub fn terminal_focus(&self) -> FocusNode {
+        self.terminal_focus.clone()
+    }
+
+    fn spawn_terminal_session(&mut self) {
+        if let Err(err) = self.terminals.spawn(&self.root) {
+            self.message = Some(format!("Could not start terminal: {err}"));
+        }
     }
 
     /// The problems of the document being edited, worst first, while the panel that shows them is open. Finding
@@ -576,6 +936,25 @@ impl Workspace {
         }
     }
 
+    /// Whether a `Cargo.toml` manifest has been edited, saved, or reloaded since the last LSP reload.
+    pub fn needs_manifest_reload(&self) -> bool {
+        self.manifest_dirty
+            || self
+                .documents
+                .iter()
+                .any(|document| document.is_cargo_manifest() && document.is_dirty())
+    }
+
+    /// Marks that a `Cargo.toml` manifest changed and the language server should be reloaded.
+    pub fn mark_manifest_dirty(&mut self) {
+        self.manifest_dirty = true;
+    }
+
+    /// Clears the pending `Cargo.toml` reload indicator after reloading the language server.
+    pub fn clear_manifest_dirty(&mut self) {
+        self.manifest_dirty = false;
+    }
+
     /// Records how saving `name` went: triggers the badge save animation if it went well, and reports
     /// why in the status bar if it did not.
     ///
@@ -604,6 +983,9 @@ impl Workspace {
             Synced::Same => return,
             Synced::Reloaded => {
                 self.record_file_activity(FileActivityKind::Sync);
+                if document.is_cargo_manifest() {
+                    self.manifest_dirty = true;
+                }
                 self.closing = None;
                 self.refresh();
                 return;
@@ -660,6 +1042,9 @@ pub fn save_document(store: &ProviderHandle<Workspace>, document: &Rc<Document>)
     store.update(|space| {
         space.report_save(&document.name, result);
         if ok {
+            if document.is_cargo_manifest() {
+                space.mark_manifest_dirty();
+            }
             seq = space.file_activity().map(|activity| activity.seq);
         }
     });
@@ -668,6 +1053,39 @@ pub fn save_document(store: &ProviderHandle<Workspace>, document: &Rc<Document>)
     }
     // What git says of the file changes with the save.
     refresh_status(store);
+}
+
+/// Saves any dirty open `Cargo.toml` manifests, clears the pending manifest-reload indicator,
+/// and asks the language server to reload the Cargo workspace so new dependencies take effect.
+pub fn reload_manifest_workspace(store: &ProviderHandle<Workspace>) {
+    let (dirty_manifests, lsp) = {
+        let space = store.read();
+        let manifests: Vec<Rc<Document>> = space
+            .documents
+            .iter()
+            .filter(|doc| doc.is_cargo_manifest() && doc.is_dirty())
+            .cloned()
+            .collect();
+        (manifests, space.lsp())
+    };
+    let mut saved_any = false;
+    for manifest in &dirty_manifests {
+        let result = manifest.save();
+        if result.is_ok() {
+            saved_any = true;
+        } else {
+            store.update(|space| space.report_save(&manifest.name, result));
+            return;
+        }
+    }
+    store.update(|space| {
+        space.clear_manifest_dirty();
+        space.touch();
+    });
+    lsp.reload_workspace();
+    if saved_any {
+        refresh_status(store);
+    }
 }
 
 /// Asks git for the status of the folder, and gives the answer to the workspace when it comes. Git is
@@ -808,6 +1226,51 @@ pub fn choose_root(
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Returns a workspace directory only when explicitly requested by CLI argument or `REFRACTOR_ROOT`.
+pub fn explicit_root(argument: Option<PathBuf>, variable: Option<PathBuf>) -> Option<PathBuf> {
+    let from_argument = argument.map(|path| {
+        if path.is_file() {
+            path.parent()
+                .map_or(path.clone(), Path::to_path_buf)
+        } else {
+            path
+        }
+    });
+    [from_argument, variable]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_dir())
+}
+
+/// Opens `root` in the current window: records it in recent workspaces, sets `root`, restores its
+/// saved session (or `src/main.rs`), starts session persistence, and refreshes git status.
+pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
+    if !root.is_dir() {
+        return;
+    }
+    RecentWorkspaces::record_and_save(&root);
+    store.update(|space| {
+        space.documents.clear();
+        space.active = None;
+        space.pinned.clear();
+        space.settings_open = false;
+        space.set_root(root);
+    });
+    if !crate::services::session::Session::restore_from_disk(store) {
+        let notify = notifier(store);
+        store.update(|space| {
+            let main = space.root.join("src").join("main.rs");
+            if space.documents.is_empty() && main.is_file() {
+                let _ = space.open(&main, notify);
+            }
+        });
+    }
+    crate::services::session::Session::keep(store.clone());
+    refresh_status(store);
+    aimer::events::window::request_animation_frame();
+}
+
+pub mod diff;
 mod format;
 mod rename;
 mod tabs;
@@ -1051,6 +1514,129 @@ mod tests {
         space.close(id);
         assert!(space.problems_open);
         assert!(space.problems().is_empty(), "no document, no problems");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn terminal_panel_toggles_independently_of_problems_and_manages_multiple_sessions() {
+        let scratch = Scratch::new("terminal-panel");
+        let mut space = workspace(&scratch);
+        assert!(!space.terminal_open);
+        assert!(!space.problems_open);
+        assert!(space.terminals().is_empty());
+
+        // First toggle opens the terminal panel and spawns one shell session.
+        space.toggle_terminal();
+        assert!(space.terminal_open);
+        assert!(!space.problems_open);
+        assert_eq!(space.terminals().len(), 1);
+        let first_id = space.active_terminal_id().expect("first terminal active");
+
+        // Second toggle hides the terminal panel while keeping the session alive.
+        space.toggle_terminal();
+        assert!(!space.terminal_open);
+        assert_eq!(space.terminals().len(), 1);
+
+        // Re-toggling reuses the existing session without spawning a duplicate.
+        space.toggle_terminal();
+        assert!(space.terminal_open);
+        assert_eq!(space.terminals().len(), 1);
+        assert_eq!(space.active_terminal_id(), Some(first_id));
+
+        // Creating a second terminal session activates it.
+        space.new_terminal();
+        assert_eq!(space.terminals().len(), 2);
+        let second_id = space.active_terminal_id().expect("second terminal active");
+        assert_ne!(first_id, second_id);
+
+        // Problems panel toggles independently without closing the terminal panel.
+        space.toggle_problems();
+        assert!(space.problems_open);
+        assert!(space.terminal_open);
+        space.close_problems();
+        assert!(!space.problems_open);
+        assert!(space.terminal_open);
+
+        // Closing sessions switches to the remaining one, and closing the last closes the panel.
+        space.close_terminal(second_id);
+        assert!(space.terminal_open);
+        assert_eq!(space.active_terminal_id(), Some(first_id));
+        space.close_terminal(first_id);
+        assert!(!space.terminal_open);
+        assert!(space.terminals().is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn closing_terminal_with_running_foreground_process_stages_confirmation_until_confirmed_or_cancelled()
+    {
+        use aimer::time::{Duration, Instant};
+
+        let scratch = Scratch::new("terminal-confirm-close");
+        let mut space = workspace(&scratch);
+        space.toggle_terminal();
+        let id = space.active_terminal_id().expect("terminal active");
+        let session = space.terminals()[0].session.clone();
+
+        // Start a foreground child process (`sleep 30`) so the shell's foreground pgrp differs.
+        session
+            .write_bytes(b"sleep 30\n")
+            .expect("write sleep command");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !session.has_running_foreground_process() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            session.has_running_foreground_process(),
+            "sleep should be detected as a running foreground process"
+        );
+
+        // Requesting close stages confirmation instead of closing immediately.
+        space.request_close_terminal(id);
+        let pending = space
+            .pending_terminal_close()
+            .expect("confirmation should be staged");
+        assert_eq!(pending.tab_id, id);
+        assert_eq!(space.terminals().len(), 1);
+        assert!(space.terminal_open);
+
+        // Cancelling clears confirmation and keeps the session open.
+        space.cancel_close_terminal();
+        assert!(space.pending_terminal_close().is_none());
+        assert_eq!(space.terminals().len(), 1);
+
+        // Requesting again and confirming closes the tab and hides the panel.
+        space.request_close_terminal(id);
+        assert!(space.pending_terminal_close().is_some());
+        space.confirm_close_terminal();
+        assert!(space.pending_terminal_close().is_none());
+        assert!(space.terminals().is_empty());
+        assert!(!space.terminal_open);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn run_command_in_terminal_records_mru_history_and_spawns_terminal_tab() {
+        let scratch = Scratch::new("run-anything-exec");
+        let mut space = workspace(&scratch);
+        assert!(space.recent_commands().is_empty());
+
+        space.run_command_in_terminal("   ");
+        assert!(space.recent_commands().is_empty());
+        assert!(!space.terminal_open);
+
+        space.run_command_in_terminal("echo first");
+        assert!(space.terminal_open);
+        assert_eq!(space.terminals().len(), 1);
+        assert_eq!(space.terminals()[0].title, "echo first");
+        assert_eq!(space.recent_commands(), &["echo first"]);
+
+        space.run_command_in_terminal("echo second");
+        assert_eq!(space.terminals().len(), 2);
+        assert_eq!(space.recent_commands(), &["echo second", "echo first"]);
+
+        space.run_command_in_terminal("echo first");
+        assert_eq!(space.recent_commands(), &["echo first", "echo second"]);
     }
 
     #[test]

@@ -21,7 +21,7 @@ fn wait_all(venus: &Rc<aimer::Venus>) {
             return;
         }
         venus.run_microtasks();
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        std::thread::sleep(aimer::time::Duration::from_millis(2));
     }
 }
 

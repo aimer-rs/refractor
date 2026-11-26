@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::TextEditingController;

@@ -42,7 +42,10 @@ pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) -> Later {
         }
         Target::Action(action) => match action {
             ActionId::OpenSettings => space.open_settings(),
+            ActionId::CloseWorkspace => space.close_workspace(),
             ActionId::ToggleProblems => space.toggle_problems(),
+            ActionId::ToggleTerminal => space.toggle_terminal(),
+            ActionId::NewTerminal => space.new_terminal(),
             ActionId::CollapseFolders => space.collapse_all(),
             ActionId::SaveFile => return Later::Save,
             ActionId::ReloadFolder => {

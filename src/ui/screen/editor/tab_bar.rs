@@ -51,6 +51,12 @@ impl State<TabBar> for TabBarState {
                 })
                 .collect()
         });
+        // The diff viewer tab, when open: `Some((title, active))`.
+        let diff_tab = ctx.select::<Workspace, Option<(String, bool)>>(|space| {
+            space
+                .diff_tab_title()
+                .map(|title| (title, space.diff_active()))
+        });
         // The settings are the last tab, when they are open: `Some` of whether they are shown.
         let settings = ctx.select::<Workspace, Option<bool>>(|space| {
             space
@@ -88,6 +94,11 @@ impl State<TabBar> for TabBarState {
                                             )
                                             .boxed()
                                         })
+                                        .chain(
+                                            diff_tab.map(|(title, active)| {
+                                                Tab::diff(title, active).boxed()
+                                            }),
+                                        )
                                         .chain(settings.map(|active| Tab::settings(active).boxed()))
                                         .collect::<Vec<_>>(),
                                 ),

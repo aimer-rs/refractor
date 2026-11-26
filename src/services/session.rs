@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::{ProviderHandle, Venus};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,9 @@ pub struct Session {
     pub active: Option<usize>,
     /// The folders of the file tree that were open, as paths sorted so that the same tree is always the same text.
     pub folders: Vec<String>,
+    /// Recently executed commands in Run Anything for this workspace, most recent first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_commands: Vec<String>,
 }
 
 impl Session {
@@ -79,10 +82,12 @@ impl Session {
             .into_iter()
             .map(|folder| folder.to_string_lossy().into_owned())
             .collect();
+        let recent_commands = space.recent_commands().to_vec();
         Self {
             files,
             active,
             folders,
+            recent_commands,
         }
     }
 
@@ -90,8 +95,11 @@ impl Session {
     /// left out. Does nothing when something is open already, so that what the user chose is not replaced. Returns whether any file was
     /// opened.
     pub fn restore(&self, space: &mut Workspace, notify: &Rc<dyn Fn()>) -> bool {
-        // The tree is brought back whether or not there are files to bring back, and not over what the user has opened already.
+        // The tree and recent commands are brought back whether or not there are files to bring back.
         space.restore_expanded(self.folders.iter().map(PathBuf::from));
+        if !self.recent_commands.is_empty() {
+            space.set_recent_commands(self.recent_commands.clone());
+        }
         if !space.documents.is_empty() {
             return false;
         }
@@ -272,6 +280,7 @@ mod tests {
             files: vec![remembered(Path::new("/p/Cargo.toml"), 3, 0)],
             active: Some(0),
             folders: vec!["/p/src".to_owned()],
+            recent_commands: vec!["cargo test".to_owned()],
         };
         assert_eq!(Session::from_toml(&session.to_toml()), Ok(session));
         assert_eq!(Session::from_toml(""), Ok(Session::default()));
@@ -305,6 +314,7 @@ mod tests {
                 ],
                 active: Some(0),
                 folders: Vec::new(),
+                recent_commands: Vec::new(),
             }
         );
     }

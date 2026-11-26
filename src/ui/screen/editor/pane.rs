@@ -11,6 +11,7 @@ use crate::model::completion::Completer;
 use crate::ui::components::marker::tinted;
 use crate::ui::components::popup::Popup;
 use crate::model::document::{Document, Language};
+use crate::model::find::{highlight_occurrences, occurrence_query};
 use crate::ui::fonts;
 use crate::ui::hints::{HintColors, Hints};
 use crate::ui::hover::{self, HoverCell};
@@ -23,13 +24,14 @@ use crate::ui::screen::editor::breadcrumb::Breadcrumb;
 use crate::ui::semantic::Semantic;
 use crate::services::settings::{Settings, ThemeMode};
 use crate::model::syntax::{SyntaxHighlighter, SyntaxPalette};
+use crate::services::cargo::highlight::TomlHighlighter;
 use crate::ui::theme::CodeTheme;
 use crate::ui::usages::{LinkColors, Taken, Usages};
 use crate::model::workspace::{Workspace, notifier};
 use aimer::events::element::NamedKey;
 use aimer::input::input::{
     CaretMark, CaretMarks, GutterMarker, GutterMarkers, LineBar, LineBars, LineLabels,
-    LineNumberAlign, LineNumbers, TextHover,
+    LineNumberAlign, LineNumbers, TextHighlighter, TextHover,
 };
 use aimer::input::input::{FieldSpot, HoverSpot, TextSnapshot};
 use aimer::input::{ControllerListener, TextArea, TextEditingController};
@@ -40,7 +42,7 @@ use aimer::{
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 /// How wide the column of buttons before the line numbers is.
 const MARKER_SIZE: u32 = 10;
@@ -110,6 +112,12 @@ struct EditorPaneState {
     param_hint: Rc<ParamHintCell>,
     /// The latest pointer window coordinates over the pane, used to anchor gutter marker menus.
     pointer: Rc<Cell<Vec2d>>,
+    /// Whether this pane has registered its redraw hook with `Workspace`'s shared `FindState`.
+    find_watching: Cell<bool>,
+    /// Keeps in-editor find matches synced when the document is edited while Find is open.
+    find_listener: RefCell<Option<ControllerListener>>,
+    /// Semantic TOML color overlay (table headers, crate names, features, versions, booleans).
+    toml_hl: Rc<TomlHighlighter>,
 }
 
 impl State<EditorPane> for EditorPaneState {
@@ -137,6 +145,9 @@ impl State<EditorPane> for EditorPaneState {
             rename: Rc::default(),
             param_hint: Rc::default(),
             pointer: Rc::default(),
+            find_watching: Cell::new(false),
+            find_listener: RefCell::new(None),
+            toml_hl: Rc::default(),
         }
     }
 
@@ -212,7 +223,7 @@ impl State<EditorPane> for EditorPaneState {
             self.usages.schedule(Usages::SHOWN_DELAY);
             self.hints.schedule(Hints::SHOWN_DELAY);
             self.semantic.schedule(Semantic::SHOWN_DELAY);
-        } else if self.document.is_cargo_manifest() {
+        } else if self.document.manifest_kind().is_some() {
             // The lines under what the schema finds wrong: the pane is built again, which draws them, when they change.
             self.problem_lines
                 .on_change(Popup::redraw_watcher(updater.clone(), |state| {
@@ -239,6 +250,40 @@ impl State<EditorPane> for EditorPaneState {
             });
         // The colors of the syntax follow the theme: nothing to do when they already do.
         this.document.set_theme(mode);
+        let find = ProviderHandle::<Workspace>::of(ctx).read().find_state();
+        if !this.find_watching.replace(true) {
+            let weak_updater = Rc::downgrade(&this.updater);
+            find.on_change(Rc::new(move || match weak_updater.upgrade() {
+                Some(cell) => {
+                    if let Some(updater) = cell.borrow().as_ref() {
+                        updater.try_set_state(|state| state.toggles += 1);
+                    }
+                    true
+                }
+                None => false,
+            }));
+            let find_sync = Rc::clone(&find);
+            let doc = Rc::clone(&this.document);
+            let last = RefCell::new(doc.controller.value());
+            *this.find_listener.borrow_mut() = Some(this.document.controller.listen(move |_| {
+                if !find_sync.is_open() {
+                    return;
+                }
+                let now = doc.controller.value();
+                if now.same_text(&last.borrow()) {
+                    return;
+                }
+                *last.borrow_mut() = now;
+                find_sync.sync_document(&doc);
+            }));
+        }
+        find.sync_document(&this.document);
+        let match_outline = theme.marker.with_alpha(0.45);
+        let current_bg = theme.marker.with_alpha(0.32);
+        let current_border = theme.marker.with_alpha(0.85);
+        let occ_fill = theme.code.with_alpha(0.04);
+        let occ_border = theme.code.with_alpha(0.22);
+        let doc_id = this.document.id;
         if let Some(syntax) = &this.document.syntax {
             syntax.set_code_size(font_size as f32);
             // A long line of a doc comment wraps to a column that reads well, not to the whole window.
@@ -379,6 +424,10 @@ impl State<EditorPane> for EditorPaneState {
                     return true;
                 }
                 if matches!(key, NamedKey::Escape) {
+                    if list_store.read().find_state().is_open() {
+                        list_store.read().close_find();
+                        return true;
+                    }
                     param_hint_keys.dismiss();
                     return true;
                 }
@@ -423,14 +472,41 @@ impl State<EditorPane> for EditorPaneState {
                 // A bracket or a quote that is typed closes itself, and is stepped over when it is typed again.
                 area = area.on_text_input(move |typed| AutoPair::apply_typed(&paired, typed));
             }
-            // What the grammar colors, with semantic tokens overlaid and unused code grayed out.
+            // What the grammar colors, with semantic tokens overlaid, unused code grayed out,
+            // and find matches (or caret/selection occurrences) highlighted in place without
+            // rebuilding the pane so the smooth caret keeps gliding.
             let layer = Rc::clone(&this.semantic);
             let unused = Rc::clone(&this.problem_lines);
-            let unused_color = theme.code.with_alpha(0.40);
-            area = area.highlighter(syntax.highlighter_over(move |runs, text, range| {
-                let runs = layer.overlay(runs, text, range.clone());
-                unused.dim_unused(runs, text, range, unused_color)
-            }));
+            let find_hl = Rc::clone(&find);
+            let is_toml = this.document.language == Language::Toml;
+            let toml_hl = Rc::clone(&this.toml_hl);
+            let unused_color = theme.code.with_alpha(0.10);
+            area = area.highlighter(syntax.highlighter_over_with_context(
+                move |runs, text, range, context| {
+                    let runs = if is_toml {
+                        toml_hl.overlay(runs, text, range.clone(), mode)
+                    } else {
+                        layer.overlay(runs, text, range.clone())
+                    };
+                    let runs = unused.dim_unused(runs, text, range.clone(), unused_color);
+                    if find_hl.is_open() {
+                        find_hl.highlight(
+                            doc_id,
+                            runs,
+                            range,
+                            match_outline,
+                            current_bg,
+                            current_border,
+                        )
+                    } else if let Some(query) =
+                        context.selection().and_then(|sel| occurrence_query(text, sel))
+                    {
+                        highlight_occurrences(runs, text, &query, range, occ_fill, occ_border)
+                    } else {
+                        runs
+                    }
+                },
+            ));
             // The caret carries the menu and parameter hint bubble, so both stay with the insertion point.
             let menu = Rc::clone(this.completer.menu());
             let param_hint = Rc::clone(&this.param_hint);
@@ -646,6 +722,11 @@ impl State<EditorPane> for EditorPaneState {
                     syntax.clone(),
                 );
             }
+            // Rebuild once on busy<->idle transitions and target changes so usages, hints, and
+            // semantic tokens re-fetch after the language server reloads for a new cargo target.
+            let _lsp_watch = ctx.select::<Workspace, (bool, Option<String>)>(|space| {
+                (space.lsp_idle(), space.lsp_target())
+            });
             this.usages.watch_server();
             this.hints.attach(
                 store_lsp(ctx),
@@ -683,9 +764,10 @@ impl State<EditorPane> for EditorPaneState {
                 labels.label_of(line)
             }));
         }
-        if this.document.is_cargo_manifest() {
-            // A manifest has no server: the schema says what is wrong and what each key is, and the lines and the card are made of that.
-            this.problem_lines.attach_manifest(
+        if let Some(manifest_kind) = this.document.manifest_kind() {
+            // A Cargo/Aimer/Rust config manifest has no server: the schema says what is wrong and what each key is, and the lines and the card are made of that.
+            this.problem_lines.attach_manifest_kind(
+                manifest_kind,
                 this.document.path.clone(),
                 this.document.controller.clone(),
                 LineColors {
@@ -695,6 +777,31 @@ impl State<EditorPane> for EditorPaneState {
                 },
             );
             area = area.underlines(this.problem_lines.underlines());
+            if manifest_kind == crate::services::cargo::schema::ManifestKind::Cargo {
+                let snap = this.snapshots.of(&this.document.controller);
+                let items: Vec<aimer::input::input::Inlay> = this
+                    .problem_lines
+                    .manifest()
+                    .inlays(&snap)
+                    .into_iter()
+                    .map(|(at, label)| {
+                        aimer::input::input::Inlay::new(
+                            at,
+                            label,
+                            theme.hint_text.with_alpha(0.65),
+                        )
+                        .background(theme.hint_background.with_alpha(0.14))
+                        .padded(true, false)
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    area = area.inlays(Some(
+                        aimer::input::input::Inlays::new(items)
+                            .of_text(snap)
+                            .family(fonts::ui_family()),
+                    ));
+                }
+            }
             let (lines, controller, snapshots) = (
                 Rc::clone(&this.problem_lines),
                 this.document.controller.clone(),
@@ -748,7 +855,12 @@ impl State<EditorPane> for EditorPaneState {
                     let scan = lines
                         .manifest()
                         .scan(&snapshots.of(&controller))?;
-                    crate::services::cargo::navigate::jump_at(&scan.entries, byte, &manifest_dir)
+                    crate::services::cargo::navigate::jump_at_for_kind(
+                        manifest_kind,
+                        &scan.entries,
+                        byte,
+                        &manifest_dir,
+                    )
                 }
             };
             let jump_at = Rc::new(jump_at);
@@ -828,13 +940,42 @@ impl State<EditorPane> for EditorPaneState {
                     key_store.update(|space| space.clear_selection());
                 }
                 match key {
-                    NamedKey::Escape => true,
+                    NamedKey::Escape => {
+                        if key_store.read().find_state().is_open() {
+                            key_store.read().close_find();
+                        }
+                        true
+                    }
                     NamedKey::Tab if !(modifiers.alt || modifiers.ctrl || modifiers.meta) => {
                         AutoIndent::apply_shift(&controller, tab_spaces, modifiers.shift)
                     }
                     _ => false,
                 }
             });
+            if this.document.markdown().is_none() {
+                let find_hl = Rc::clone(&find);
+                area = area.highlighter(
+                    TextHighlighter::windowed(move |text, range, context| {
+                        if find_hl.is_open() {
+                            find_hl.highlight(
+                                doc_id,
+                                Vec::new(),
+                                range,
+                                match_outline,
+                                current_bg,
+                                current_border,
+                            )
+                        } else if let Some(query) =
+                            context.selection().and_then(|sel| occurrence_query(text, sel))
+                        {
+                            highlight_occurrences(Vec::new(), text, &query, range, occ_fill, occ_border)
+                        } else {
+                            Vec::new()
+                        }
+                    })
+                    .track_selection(),
+                );
+            }
         }
         if let Some(markdown) = this.document.markdown() {
             // Rendered wherever the caret is not; the tables and code blocks it is not in are the

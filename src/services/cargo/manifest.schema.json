@@ -11,7 +11,8 @@
       ],
       "items": {
         "type": "string"
-      }
+      },
+      "description": "Unstable, nightly-only Cargo features enabled for this manifest (e.g. `[\"per-package-target\"]`). Requires a nightly toolchain.\n\n[Cargo Book — Unstable Features](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html)"
     },
     "package": {
       "anyOf": [
@@ -21,7 +22,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Defines the `package` metadata for this crate: name, version, edition, authors, description, license, and build settings.\n\n[Cargo Book — The `[package]` Section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-package-section)"
     },
     "project": {
       "anyOf": [
@@ -31,7 +33,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Legacy alias for `[package]`. Prefer `[package]` in modern manifests."
     },
     "badges": {
       "type": [
@@ -43,7 +46,8 @@
         "additionalProperties": {
           "type": "string"
         }
-      }
+      },
+      "description": "Status badges displayed on crate registries (deprecated on crates.io in favor of README badges).\n\n[Cargo Book — The `[badges]` Section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-badges-section)"
     },
     "features": {
       "type": [
@@ -52,7 +56,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/FeatureDefinition"
-      }
+      },
+      "description": "Defines conditional compilation features (`#[cfg(feature = \"...\")]`) and optional dependency activations.\n\nExample:\n```toml\n[features]\ndefault = [\"std\"]\nstd = []\nfull = [\"std\", \"dep:serde\"]\n```\n\n[Cargo Book — Features](https://doc.rust-lang.org/cargo/reference/features.html)"
     },
     "lib": {
       "anyOf": [
@@ -62,7 +67,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Configures the library target of this package (path, crate types, doctests, proc-macro flag).\n\n[Cargo Book — Library Target](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#library)"
     },
     "bin": {
       "type": [
@@ -71,7 +77,8 @@
       ],
       "items": {
         "$ref": "#/$defs/TomlTarget"
-      }
+      },
+      "description": "Configures executable binary targets (`[[bin]]`) for this package. Defaults to `src/main.rs` and `src/bin/*.rs`.\n\n[Cargo Book — Binaries](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#binaries)"
     },
     "example": {
       "type": [
@@ -80,7 +87,8 @@
       ],
       "items": {
         "$ref": "#/$defs/TomlTarget"
-      }
+      },
+      "description": "Configures example targets (`[[example]]`) run with `cargo run --example <name>`. Defaults to `examples/*.rs`.\n\n[Cargo Book — Examples](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#examples)"
     },
     "test": {
       "type": [
@@ -89,7 +97,8 @@
       ],
       "items": {
         "$ref": "#/$defs/TomlTarget"
-      }
+      },
+      "description": "Configures integration test targets (`[[test]]`) run with `cargo test`. Defaults to `tests/*.rs`.\n\n[Cargo Book — Tests](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#tests)"
     },
     "bench": {
       "type": [
@@ -98,7 +107,8 @@
       ],
       "items": {
         "$ref": "#/$defs/TomlTarget"
-      }
+      },
+      "description": "Configures benchmark targets (`[[bench]]`) run with `cargo bench`. Defaults to `benches/*.rs`.\n\n[Cargo Book — Benchmarks](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#benchmarks)"
     },
     "dependencies": {
       "type": [
@@ -107,7 +117,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/InheritableDependency"
-      }
+      },
+      "description": "Runtime library dependencies required to build this package.\n\n[Cargo Book — Specifying Dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html)"
     },
     "dev-dependencies": {
       "type": [
@@ -116,7 +127,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/InheritableDependency"
-      }
+      },
+      "description": "Dependencies used only for tests, examples, and benchmarks (not included in downstream builds).\n\n[Cargo Book — Development Dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#development-dependencies)"
     },
     "dev_dependencies": {
       "type": [
@@ -125,7 +137,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/InheritableDependency"
-      }
+      },
+      "description": "Legacy underscore alias for `[dev-dependencies]`. Prefer `[dev-dependencies]`."
     },
     "build-dependencies": {
       "type": [
@@ -134,7 +147,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/InheritableDependency"
-      }
+      },
+      "description": "Dependencies required to compile and run the package's `build.rs` build script.\n\n[Cargo Book — Build Dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#build-dependencies)"
     },
     "build_dependencies": {
       "type": [
@@ -143,7 +157,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/InheritableDependency"
-      }
+      },
+      "description": "Legacy underscore alias for `[build-dependencies]`. Prefer `[build-dependencies]`."
     },
     "target": {
       "type": [
@@ -152,7 +167,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/TomlPlatform"
-      }
+      },
+      "description": "Platform-specific dependencies conditioned on target triple or `cfg(...)` expression (e.g. `[target.'cfg(unix)'.dependencies]`).\n\n[Cargo Book — Platform-Specific Dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#platform-specific-dependencies)"
     },
     "lints": {
       "anyOf": [
@@ -162,7 +178,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Configures compiler (`rust`) and Clippy (`clippy`) lint levels for this package, or inherits them with `workspace = true`.\n\n[Cargo Book — The `[lints]` Section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)"
     },
     "hints": {
       "anyOf": [
@@ -172,7 +189,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Optimization and compilation hints for Cargo and `rustc` (unstable)."
     },
     "workspace": {
       "anyOf": [
@@ -182,7 +200,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Defines a Cargo workspace sharing a single `Cargo.lock`, output `target/` directory, and optional inherited metadata/dependencies.\n\n[Cargo Book — Workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html)"
     },
     "profile": {
       "anyOf": [
@@ -192,7 +211,8 @@
         {
           "type": "null"
         }
-      ]
+      ],
+      "description": "Customizes compiler settings (`opt-level`, `lto`, `debug`, `panic`, `strip`, etc.) for `dev`, `release`, `test`, `bench`, or custom profiles.\n\n[Cargo Book — Profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)"
     },
     "patch": {
       "type": [
@@ -204,7 +224,8 @@
         "additionalProperties": {
           "$ref": "#/$defs/TomlDependency"
         }
-      }
+      },
+      "description": "Overrides dependency sources across the entire dependency graph without modifying upstream manifests (e.g. `[patch.crates-io]`).\n\n[Cargo Book — Overriding Dependencies](https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html#the-patch-section)"
     },
     "replace": {
       "type": [
@@ -213,7 +234,8 @@
       ],
       "additionalProperties": {
         "$ref": "#/$defs/TomlDependency"
-      }
+      },
+      "description": "Deprecated dependency override mechanism; prefer `[patch]`."
     }
   },
   "$defs": {
@@ -229,7 +251,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The Rust edition (`\"2015\"`, `\"2018\"`, `\"2021\"`, or `\"2024\"`) that determines language idioms and compiler behavior for all targets in this package.\n\n[Cargo Book — `edition`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-edition-field)"
         },
         "rust-version": {
           "anyOf": [
@@ -239,13 +262,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Minimum Supported Rust Version (MSRV) required to compile this package (e.g. `\"1.85\"`). Cargo fails fast if built with an older compiler.\n\n[Cargo Book — `rust-version`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)"
         },
         "name": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The unique identifier of the package. Used as the crate name (with `-` replaced by `_`) and for publishing to registries.\n\n[Cargo Book — `name`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-name-field)"
         },
         "version": {
           "anyOf": [
@@ -255,7 +280,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The package version in SemVer format (`MAJOR.MINOR.PATCH`, e.g. `\"0.1.0\"`). Required when publishing.\n\n[Cargo Book — `version`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-version-field)"
         },
         "authors": {
           "anyOf": [
@@ -265,7 +291,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "List of people or organizations considered the authors of the package (e.g. `[\"Alice <alice@example.com>\"]`).\n\n[Cargo Book — `authors`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-authors-field)"
         },
         "build": {
           "anyOf": [
@@ -275,7 +302,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Path to the build script (default `\"build.rs\"` if present), or `false` to disable automatic `build.rs` discovery.\n\n[Cargo Book — Build Scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html)"
         },
         "metabuild": {
           "anyOf": [
@@ -285,25 +313,29 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Unstable list of declarative build script crates to run before compiling this package."
         },
         "default-target": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Unstable default compilation target triple for this package (`cargo-features = [\"per-package-target\"]`)."
         },
         "forced-target": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Unstable mandatory compilation target triple that cannot be overridden via `--target`."
         },
         "links": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Name of the native library this package links against, preventing two crates from linking the same native library.\n\n[Cargo Book — `links`](https://doc.rust-lang.org/cargo/reference/build-scripts.html#the-links-manifest-key)"
         },
         "exclude": {
           "anyOf": [
@@ -313,7 +345,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Glob patterns of files/directories to exclude when packaging (`cargo package` / `cargo publish`). Mutually exclusive with `include`."
         },
         "include": {
           "anyOf": [
@@ -323,7 +356,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Glob patterns of files/directories to include when packaging (`cargo package` / `cargo publish`). Overrides `.gitignore`."
         },
         "publish": {
           "anyOf": [
@@ -333,55 +367,64 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Set to `false` to prevent accidental publishing to any registry, or provide a list of allowed registry names.\n\n[Cargo Book — `publish`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-publish-field)"
         },
         "workspace": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Path to the root workspace directory containing this package. Usually inferred automatically by searching parent directories."
         },
         "im-a-teapot": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Reserved HTTP 418 easter-egg field in Cargo's manifest schema."
         },
         "autolib": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Enables or disables automatic discovery of `src/lib.rs` (default: `true`)."
         },
         "autobins": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Enables or disables automatic discovery of `src/main.rs` and `src/bin/*.rs` (default: `true`)."
         },
         "autoexamples": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Enables or disables automatic discovery of `examples/*.rs` (default: `true`)."
         },
         "autotests": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Enables or disables automatic discovery of `tests/*.rs` (default: `true`)."
         },
         "autobenches": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Enables or disables automatic discovery of `benches/*.rs` (default: `true`)."
         },
         "default-run": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Default binary target name executed by `cargo run` when the package defines multiple binaries."
         },
         "description": {
           "anyOf": [
@@ -391,7 +434,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Short summary of the package shown on crates.io and in search results. Plain text (not Markdown).\n\n[Cargo Book — `description`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-description-field)"
         },
         "homepage": {
           "anyOf": [
@@ -401,7 +445,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "URL to the project's homepage.\n\n[Cargo Book — `homepage`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-homepage-field)"
         },
         "documentation": {
           "anyOf": [
@@ -411,7 +456,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "URL to the package's documentation. Defaults to `https://docs.rs/<name>` on crates.io if omitted.\n\n[Cargo Book — `documentation`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-documentation-field)"
         },
         "readme": {
           "anyOf": [
@@ -421,7 +467,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Path to the README file relative to `Cargo.toml` (e.g. `\"README.md\"`), or `true`/`false` to auto-detect or disable.\n\n[Cargo Book — `readme`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-readme-field)"
         },
         "keywords": {
           "anyOf": [
@@ -431,7 +478,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Up to 5 keywords helping users discover the crate on crates.io (e.g. `[\"http\", \"client\", \"async\"]`).\n\n[Cargo Book — `keywords`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-keywords-field)"
         },
         "categories": {
           "anyOf": [
@@ -441,7 +489,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Up to 5 crates.io category slugs describing the crate's domain (e.g. `[\"development-tools\", \"gui\"]`).\n\n[Cargo Book — `categories`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-categories-field)"
         },
         "license": {
           "anyOf": [
@@ -451,7 +500,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "SPDX 2.1 license expression (e.g. `\"MIT OR Apache-2.0\"`). Required for publishing unless `license-file` is set.\n\n[Cargo Book — `license`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-license-and-license-file-fields)"
         },
         "license-file": {
           "anyOf": [
@@ -461,7 +511,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Path to a custom license text file relative to `Cargo.toml` when the license is not a standard SPDX identifier."
         },
         "repository": {
           "anyOf": [
@@ -471,13 +522,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "URL to the package's source code repository (e.g. `\"https://github.com/user/repo\"`).\n\n[Cargo Book — `repository`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-repository-field)"
         },
         "resolver": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Dependency feature resolver version (`\"1\"`, `\"2\"`, or `\"3\"`). Edition 2021 defaults to `\"2\"`; edition 2024 defaults to `\"3\"` (MSRV-aware).\n\n[Cargo Book — Feature Resolver](https://doc.rust-lang.org/cargo/reference/resolver.html#feature-resolver-version-2)"
         },
         "metadata": {
           "anyOf": [
@@ -487,7 +540,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Free-form table ignored by Cargo, used by external tools (e.g. `[package.metadata.docs.rs]`)."
         }
       }
     },
@@ -508,7 +562,8 @@
       "type": "object",
       "properties": {
         "workspace": {
-          "$ref": "#/$defs/WorkspaceValue"
+          "$ref": "#/$defs/WorkspaceValue",
+          "description": "Set to `true` to inherit this field's value from `[workspace.package]` in the workspace root `Cargo.toml`."
         }
       },
       "required": [
@@ -679,7 +734,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Target name (the crate/executable identifier). Defaults to the package name for `[lib]` and the file stem for binaries/tests/examples."
         },
         "crate-type": {
           "type": [
@@ -688,7 +744,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Library linkage types produced by `rustc`: `\"lib\"`, `\"rlib\"`, `\"dylib\"`, `\"cdylib\"`, `\"staticlib\"`, or `\"proc-macro\"`.\n\n[Cargo Book — Crate Types](https://doc.rust-lang.org/reference/linkage.html)"
         },
         "crate_type": {
           "type": [
@@ -697,67 +754,78 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Legacy underscore alias for `crate-type`. Prefer `crate-type`."
         },
         "path": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Path to the target's root source file relative to `Cargo.toml` (e.g. `\"src/lib.rs\"` or `\"src/main.rs\"`)."
         },
         "filename": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Custom output filename stem (unstable)."
         },
         "test": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Whether this target is tested by default by `cargo test` (default: `true` for lib/bin/test)."
         },
         "doctest": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Whether documentation examples (`///`) in this library are compiled and run by `cargo test` (default: `true`)."
         },
         "bench": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Whether this target is benchmarked by default by `cargo bench`."
         },
         "doc": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Whether this target is documented by default by `cargo doc`."
         },
         "doc-scrape-examples": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Whether `cargo doc` scrapes code examples from this target for rustdoc."
         },
         "proc-macro": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Marks this library target as a procedural macro crate (`true`/`false`)."
         },
         "proc_macro": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Legacy underscore alias for `proc-macro`. Prefer `proc-macro`."
         },
         "harness": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Whether `rustc` links the built-in `--test` harness (set to `false` for custom test/benchmark harnesses like `criterion`)."
         },
         "required-features": {
           "type": [
@@ -766,13 +834,15 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Cargo features that must be enabled for this target to be built (e.g. `[\"gui\"]`)."
         },
         "edition": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Overrides `[package].edition` for this specific target."
         }
       }
     },
@@ -807,16 +877,18 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "SemVer version requirement (e.g. `\"1.0\"`, `\"^1.2.3\"`, `\"=0.97.0\"`).\n\n[Cargo Book — Version Requirements](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#version-requirement-syntax)"
         },
         "registry": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Name of an alternative crate registry configured in `.cargo/config.toml`."
         },
         "registry-index": {
-          "description": "The URL of the `registry` field.\nThis is an internal implementation detail. When Cargo creates a\npackage, it replaces `registry` with `registry-index` so that the\nmanifest contains the correct URL. All users won't have the same\nregistry names configured, so Cargo can't rely on just the name for\ncrates published by other users.",
+          "description": "Direct URL of an alternative registry index.",
           "type": [
             "string",
             "null"
@@ -826,41 +898,48 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Path to a local crate directory relative to this `Cargo.toml` (e.g. `\"../aimer\"`).\n\n[Cargo Book — Path Dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#specifying-path-dependencies)"
         },
         "base": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Unstable base path key for path dependencies."
         },
         "git": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Git repository URL to fetch this dependency from (e.g. `\"https://github.com/user/repo.git\"`).\n\n[Cargo Book — Git Dependencies](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#specifying-dependencies-from-git-repositories)"
         },
         "branch": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Git branch to track (used with `git`)."
         },
         "tag": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Git tag to check out (used with `git`)."
         },
         "rev": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Specific Git commit SHA or ref to pin (used with `git`)."
         },
         "builtin": {
           "type": "boolean",
-          "const": true
+          "const": true,
+          "description": "Unstable marker for built-in Cargo dependencies."
         },
         "features": {
           "type": [
@@ -869,40 +948,46 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "List of Cargo features to activate on this dependency (e.g. `[\"derive\", \"std\"]`).\n\n[Cargo Book — Dependency Features](https://doc.rust-lang.org/cargo/reference/features.html#dependency-features)"
         },
         "optional": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Marks this dependency as optional so it is only compiled when activated by a feature (`default: false`)."
         },
         "default-features": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Set to `false` to disable the dependency's `default` feature set (`default: true`)."
         },
         "default_features": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Legacy underscore alias for `default-features`. Prefer `default-features`."
         },
         "package": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Actual crate name in the registry when renaming a dependency under a different local key."
         },
         "public": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Unstable: marks this dependency as part of the crate's public API (`public-dependency`)."
         },
         "artifact": {
-          "description": "One or more of `bin`, `cdylib`, `staticlib`, `bin:<name>`.",
+          "description": "Unstable: depends on a binary/library artifact built by this crate (`bindeps`).",
           "anyOf": [
             {
               "$ref": "#/$defs/StringOrVec"
@@ -913,14 +998,14 @@
           ]
         },
         "lib": {
-          "description": "If set, the artifact should also be a dependency",
+          "description": "Unstable: also expose the crate's library alongside `artifact`.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "target": {
-          "description": "A platform name, like `x86_64-apple-darwin`",
+          "description": "Unstable: target triple to build the `artifact` for.",
           "type": [
             "string",
             "null"
@@ -932,7 +1017,8 @@
       "type": "object",
       "properties": {
         "workspace": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Inherits the dependency specification from `[workspace.dependencies]` in the workspace root `Cargo.toml`."
         },
         "features": {
           "type": [
@@ -941,31 +1027,36 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "List of Cargo features to activate on this dependency (e.g. `[\"derive\", \"std\"]`).\n\n[Cargo Book — Dependency Features](https://doc.rust-lang.org/cargo/reference/features.html#dependency-features)"
         },
         "default-features": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Set to `false` to disable the dependency's `default` feature set (`default: true`)."
         },
         "default_features": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Legacy underscore alias for `default-features`. Prefer `default-features`."
         },
         "optional": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Marks this dependency as optional so it is only compiled when activated by a feature (`default: false`)."
         },
         "public": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "description": "Unstable: marks this dependency as part of the crate's public API (`public-dependency`)."
         }
       },
       "required": [
@@ -983,7 +1074,8 @@
           ],
           "additionalProperties": {
             "$ref": "#/$defs/InheritableDependency"
-          }
+          },
+          "description": "Runtime dependencies active only when building for this target platform."
         },
         "build-dependencies": {
           "type": [
@@ -992,7 +1084,8 @@
           ],
           "additionalProperties": {
             "$ref": "#/$defs/InheritableDependency"
-          }
+          },
+          "description": "Build-script dependencies active only when building for this target platform."
         },
         "build_dependencies": {
           "type": [
@@ -1001,7 +1094,8 @@
           ],
           "additionalProperties": {
             "$ref": "#/$defs/InheritableDependency"
-          }
+          },
+          "description": "Legacy underscore alias for `build-dependencies`."
         },
         "dev-dependencies": {
           "type": [
@@ -1010,7 +1104,8 @@
           ],
           "additionalProperties": {
             "$ref": "#/$defs/InheritableDependency"
-          }
+          },
+          "description": "Test/example/benchmark dependencies active only when building for this target platform."
         },
         "dev_dependencies": {
           "type": [
@@ -1019,7 +1114,8 @@
           ],
           "additionalProperties": {
             "$ref": "#/$defs/InheritableDependency"
-          }
+          },
+          "description": "Legacy underscore alias for `dev-dependencies`."
         }
       }
     },
@@ -1027,7 +1123,8 @@
       "type": "object",
       "properties": {
         "workspace": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Set to `true` to inherit `[workspace.lints]` from the workspace root `Cargo.toml`."
         }
       },
       "additionalProperties": {
@@ -1060,14 +1157,16 @@
       "type": "object",
       "properties": {
         "level": {
-          "$ref": "#/$defs/TomlLintLevel"
+          "$ref": "#/$defs/TomlLintLevel",
+          "description": "Lint severity level: `\"allow\"`, `\"warn\"`, `\"force-warn\"`, `\"deny\"`, or `\"forbid\"`."
         },
         "priority": {
           "type": "integer",
           "format": "int8",
           "minimum": -128,
           "maximum": 127,
-          "default": 0
+          "default": 0,
+          "description": "Ordering priority for lint groups vs individual lints (lower numbers are applied first; e.g. `-1` for groups like `clippy::all`)."
         }
       },
       "required": [
@@ -1088,7 +1187,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Unstable: minimum optimization level hint for this package."
         },
         "mostly-unused": {
           "anyOf": [
@@ -1098,7 +1198,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Unstable: hints that most public items in this crate are unused by dependents."
         }
       }
     },
@@ -1112,7 +1213,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Paths or glob patterns of member packages belonging to this workspace (e.g. `[\"crates/*\"]`).\n\n[Cargo Book — `members`](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-members-and-exclude-fields)"
         },
         "exclude": {
           "type": [
@@ -1121,7 +1223,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Paths or glob patterns excluded from workspace membership."
         },
         "default-members": {
           "type": [
@@ -1130,13 +1233,15 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Subset of workspace members built/tested when running Cargo commands from the workspace root without `-p`."
         },
         "resolver": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Workspace-wide Cargo feature resolver version (`\"1\"`, `\"2\"`, or `\"3\"`)."
         },
         "metadata": {
           "anyOf": [
@@ -1146,7 +1251,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Free-form workspace metadata table ignored by Cargo, used by external tools."
         },
         "package": {
           "anyOf": [
@@ -1156,7 +1262,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Shared package metadata fields inheritable by members via `<field>.workspace = true`.\n\n[Cargo Book — Workspace Inheritance](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-package-table)"
         },
         "dependencies": {
           "type": [
@@ -1165,7 +1272,8 @@
           ],
           "additionalProperties": {
             "$ref": "#/$defs/TomlDependency"
-          }
+          },
+          "description": "Shared dependency specifications inheritable by members via `<dep>.workspace = true`.\n\n[Cargo Book — `[workspace.dependencies]`](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)"
         },
         "lints": {
           "type": [
@@ -1177,7 +1285,8 @@
             "additionalProperties": {
               "$ref": "#/$defs/TomlLint"
             }
-          }
+          },
+          "description": "Shared lint configuration inheritable by members via `[lints] workspace = true`."
         }
       }
     },
@@ -1193,7 +1302,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The package version in SemVer format (`MAJOR.MINOR.PATCH`, e.g. `\"0.1.0\"`). Required when publishing.\n\n[Cargo Book — `version`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-version-field)"
         },
         "authors": {
           "type": [
@@ -1202,25 +1312,29 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "List of people or organizations considered the authors of the package (e.g. `[\"Alice <alice@example.com>\"]`).\n\n[Cargo Book — `authors`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-authors-field)"
         },
         "description": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Short summary of the package shown on crates.io and in search results. Plain text (not Markdown).\n\n[Cargo Book — `description`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-description-field)"
         },
         "homepage": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "URL to the project's homepage.\n\n[Cargo Book — `homepage`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-homepage-field)"
         },
         "documentation": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "URL to the package's documentation. Defaults to `https://docs.rs/<name>` on crates.io if omitted.\n\n[Cargo Book — `documentation`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-documentation-field)"
         },
         "readme": {
           "anyOf": [
@@ -1230,7 +1344,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Path to the README file relative to `Cargo.toml` (e.g. `\"README.md\"`), or `true`/`false` to auto-detect or disable.\n\n[Cargo Book — `readme`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-readme-field)"
         },
         "keywords": {
           "type": [
@@ -1239,7 +1354,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Up to 5 keywords helping users discover the crate on crates.io (e.g. `[\"http\", \"client\", \"async\"]`).\n\n[Cargo Book — `keywords`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-keywords-field)"
         },
         "categories": {
           "type": [
@@ -1248,25 +1364,29 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Up to 5 crates.io category slugs describing the crate's domain (e.g. `[\"development-tools\", \"gui\"]`).\n\n[Cargo Book — `categories`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-categories-field)"
         },
         "license": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "SPDX 2.1 license expression (e.g. `\"MIT OR Apache-2.0\"`). Required for publishing unless `license-file` is set.\n\n[Cargo Book — `license`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-license-and-license-file-fields)"
         },
         "license-file": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Path to a custom license text file relative to `Cargo.toml` when the license is not a standard SPDX identifier."
         },
         "repository": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "URL to the package's source code repository (e.g. `\"https://github.com/user/repo\"`).\n\n[Cargo Book — `repository`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-repository-field)"
         },
         "publish": {
           "anyOf": [
@@ -1276,13 +1396,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Set to `false` to prevent accidental publishing to any registry, or provide a list of allowed registry names.\n\n[Cargo Book — `publish`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-publish-field)"
         },
         "edition": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The Rust edition (`\"2015\"`, `\"2018\"`, `\"2021\"`, or `\"2024\"`) that determines language idioms and compiler behavior for all targets in this package.\n\n[Cargo Book — `edition`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-edition-field)"
         },
         "badges": {
           "type": [
@@ -1294,7 +1416,8 @@
             "additionalProperties": {
               "type": "string"
             }
-          }
+          },
+          "description": "Status badges inherited by workspace members."
         },
         "exclude": {
           "type": [
@@ -1303,7 +1426,8 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Glob patterns of files/directories to exclude when packaging (`cargo package` / `cargo publish`). Mutually exclusive with `include`."
         },
         "include": {
           "type": [
@@ -1312,13 +1436,15 @@
           ],
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Glob patterns of files/directories to include when packaging (`cargo package` / `cargo publish`). Overrides `.gitignore`."
         },
         "rust-version": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Minimum Supported Rust Version (MSRV) required to compile this package (e.g. `\"1.85\"`). Cargo fails fast if built with an older compiler.\n\n[Cargo Book — `rust-version`](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field)"
         }
       }
     },
@@ -1340,7 +1466,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Optimization level passed to `rustc -C opt-level`: `0` (no opts), `1`, `2`, `3` (max speed), `\"s\"` (size), or `\"z\"` (min size).\n\n[Cargo Book — `opt-level`](https://doc.rust-lang.org/cargo/reference/profiles.html#opt-level)"
         },
         "lto": {
           "anyOf": [
@@ -1351,14 +1478,16 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Link-Time Optimization: `false`, `true` / `\"fat\"` (full LTO), `\"thin\"` (parallel thin LTO), or `\"off\"`.\n\n[Cargo Book — `lto`](https://doc.rust-lang.org/cargo/reference/profiles.html#lto)"
         },
         "codegen-backend": {
           "type": [
             "string",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Unstable: selects an alternative `rustc` codegen backend (e.g. `\"cranelift\"`)."
         },
         "codegen-units": {
           "type": [
@@ -1367,7 +1496,8 @@
           ],
           "format": "uint32",
           "minimum": 0,
-          "default": null
+          "default": null,
+          "description": "Number of parallel LLVM codegen units per crate. Higher builds faster; `1` enables maximum runtime optimization."
         },
         "debug": {
           "anyOf": [
@@ -1378,63 +1508,72 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Debug info level: `false`/`0` (none), `\"line-directives-only\"`, `\"line-tables-only\"`, `1` (limited), or `true`/`2` (full)."
         },
         "split-debuginfo": {
           "type": [
             "string",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Controls how debug info is emitted on disk: `\"off\"`, `\"packed\"` (`.dSYM`/`.dwp`), or `\"unpacked\"`."
         },
         "debug-assertions": {
           "type": [
             "boolean",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Enables `debug_assert!` macros and extra runtime checks (`true` in `dev`, `false` in `release`)."
         },
         "rpath": {
           "type": [
             "boolean",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Sets `-C rpath` so dynamic libraries can be found relative to the binary."
         },
         "panic": {
           "type": [
             "string",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Panic strategy: `\"unwind\"` (stack unwinding, supports `catch_unwind`) or `\"abort\"` (smaller binaries, immediate abort)."
         },
         "overflow-checks": {
           "type": [
             "boolean",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Enables runtime integer overflow checks (`true` in `dev`, `false` in `release`)."
         },
         "incremental": {
           "type": [
             "boolean",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Enables incremental compilation caching for faster rebuilds (`true` in `dev`, `false` in `release`)."
         },
         "dir-name": {
           "type": [
             "string",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Custom subdirectory name under `target/` for this profile's build artifacts."
         },
         "inherits": {
           "type": [
             "string",
             "null"
           ],
-          "default": null
+          "default": null,
+          "description": "Base profile (`\"dev\"` or `\"release\"`) whose settings this custom profile inherits from."
         },
         "strip": {
           "anyOf": [
@@ -1445,7 +1584,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Strips symbols/debuginfo from binaries: `false`/`\"none\"`, `\"debuginfo\"`, or `true`/`\"symbols\"`."
         },
         "rustflags": {
           "type": [
@@ -1455,7 +1595,8 @@
           "items": {
             "type": "string"
           },
-          "default": null
+          "default": null,
+          "description": "Unstable: extra compiler flags passed to `rustc` for this profile."
         },
         "package": {
           "type": [
@@ -1465,7 +1606,8 @@
           "additionalProperties": {
             "$ref": "#/$defs/TomlProfile"
           },
-          "default": null
+          "default": null,
+          "description": "Per-package profile overrides (e.g. `[profile.dev.package.unicode-segmentation] opt-level = 3`).\n\n[Cargo Book — Overrides](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides)"
         },
         "build-override": {
           "anyOf": [
@@ -1476,10 +1618,11 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Profile overrides applied specifically to build scripts (`build.rs`) and proc-macros."
         },
         "trim-paths": {
-          "description": "Controls the scope of path sanitization in build outputs.",
+          "description": "Unstable: remaps/trims filesystem paths embedded in binaries (`\"none\"`, `\"macro\"`, `\"diagnostics\"`, `\"object\"`, `\"all\"`).",
           "anyOf": [
             {
               "$ref": "#/$defs/TomlTrimPaths"
@@ -1491,7 +1634,7 @@
           "default": null
         },
         "hint-mostly-unused": {
-          "description": "Unstable feature `hint-mostly-unused`",
+          "description": "Unstable: hints that most items in a crate are unused so `rustc` can skip codegen for them.",
           "type": [
             "boolean",
             "null"

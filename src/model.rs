@@ -1,7 +1,9 @@
 pub(crate) mod auto_indent;
 pub(crate) mod auto_pair;
 pub(crate) mod completion;
+pub(crate) mod diff;
 pub(crate) mod document;
+pub(crate) mod find;
 pub(crate) mod go_to_line;
 pub(crate) mod line_comment;
 pub(crate) mod param_hint;

@@ -8,7 +8,7 @@ use std::ops::Range;
 use serde_json::Value as Json;
 
 use super::scan::{Entry, EntryKind, Kind, Segment, Value};
-use super::schema::{Alt, Schema, Walk, describe, docs_of, type_name};
+use super::schema::{Alt, ManifestKind, Schema, Walk, describe, docs_of, type_name};
 
 /// How bad a problem is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,6 +360,106 @@ pub fn check(schema: &Schema, entries: &[Entry]) -> Vec<Problem> {
             }
             Walk::Open { .. } | Walk::Scalar { .. } => {}
         }
+    }
+    problems
+}
+
+/// Built-in Cargo subcommands: an `[alias]` entry with one of these names is ignored by Cargo.
+const BUILT_IN_CARGO_COMMANDS: &[&str] = &[
+    "add", "bench", "build", "check", "clean", "doc", "fetch", "fix", "generate-lockfile", "help",
+    "init", "install", "locate-project", "login", "logout", "metadata", "new", "owner", "package",
+    "pkgid", "publish", "remove", "report", "run", "rustc", "rustdoc", "search", "test", "tree",
+    "uninstall", "update", "vendor", "verify-project", "version", "yank",
+];
+
+fn key_at<'a>(entries: &'a [Entry], path: &[&str]) -> Option<&'a Entry> {
+    entries.iter().find(|entry| {
+        entry.kind == EntryKind::Key
+            && entry.segments.len() == path.len()
+            && entry
+                .segments
+                .iter()
+                .zip(path)
+                .all(|(seg, name)| seg.name == *name)
+    })
+}
+
+/// Runs schema validation plus config-specific semantic checks for `kind`.
+pub fn check_kind(kind: ManifestKind, entries: &[Entry]) -> Vec<Problem> {
+    let mut problems = check(Schema::for_kind(kind), entries);
+    match kind {
+        ManifestKind::Toolchain => {
+            let channel = key_at(entries, &["toolchain", "channel"]);
+            let path = key_at(entries, &["toolchain", "path"]);
+            if let (Some(_), Some(path_entry)) = (channel, path)
+                && let Some(span) = path_entry.segments.get(1).and_then(|s| s.span.clone())
+            {
+                problems.push(Problem {
+                    span,
+                    severity: Severity::Error,
+                    message: "`path` and `channel` cannot be used together: a path names a custom toolchain already installed.".to_owned(),
+                });
+            }
+            if path.is_some() {
+                for key in ["components", "targets", "profile"] {
+                    if let Some(other) = key_at(entries, &["toolchain", key])
+                        && let Some(span) = other.segments.get(1).and_then(|s| s.span.clone())
+                    {
+                        problems.push(Problem {
+                            span,
+                            severity: Severity::Error,
+                            message: format!(
+                                "`{key}` cannot be used with `path`: rustup does not install anything for a custom toolchain."
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        ManifestKind::CargoConfig => {
+            for entry in entries {
+                if entry.segments.len() < 2
+                    || entry.segments[0].name != "alias"
+                    || (entry.kind == EntryKind::Header && entry.segments.len() != 1)
+                {
+                    continue;
+                }
+                let seg = &entry.segments[1];
+                if let Some(span) = seg.span.clone()
+                    && BUILT_IN_CARGO_COMMANDS.contains(&seg.name.as_str())
+                {
+                    problems.push(Problem {
+                        span,
+                        severity: Severity::Warning,
+                        message: format!(
+                            "The alias `{}` is ignored: Cargo's built-in `{}` command comes first.",
+                            seg.name, seg.name
+                        ),
+                    });
+                }
+            }
+        }
+        ManifestKind::Aimer => {
+            let has_package = entries
+                .iter()
+                .any(|e| e.segments.first().is_some_and(|s| s.name == "package"));
+            let app = entries.iter().find(|e| {
+                e.kind == EntryKind::Header
+                    && e.segments.len() == 1
+                    && e.segments[0].name == "application"
+            });
+            if has_package
+                && let Some(app_entry) = app
+                && let Some(span) = app_entry.segments[0].span.clone()
+            {
+                problems.push(Problem {
+                    span,
+                    severity: Severity::Error,
+                    message: "`[application]` is an alias for `[package]`: use one of them, not both.".to_owned(),
+                });
+            }
+        }
+        _ => {}
     }
     problems
 }

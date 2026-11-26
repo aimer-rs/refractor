@@ -8,7 +8,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use aimer::time::{Duration, Instant};
 
 use aimer::input::TextEditingController;
 use serde_json::Value;
@@ -155,6 +155,19 @@ impl Core {
         self.target = target.clone();
         if let Some(session) = &mut self.session {
             session.set_target(target);
+        }
+        self.pump();
+        true
+    }
+
+    /// Asks the running language server to reload Cargo workspace metadata (e.g. after `Cargo.toml`
+    /// changes). Returns `true` when the request was sent.
+    pub fn reload_workspace(&mut self) -> bool {
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        if !session.reload_workspace() {
+            return false;
         }
         self.pump();
         true
@@ -553,7 +566,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    use std::time::Duration;
+    use aimer::time::Duration;
 
     const FILE: &str = "/project/src/main.rs";
 
@@ -1210,7 +1223,7 @@ mod tests {
         let _ = core.sync();
         answer_initialize(&fake, &mut core);
         let _ = fake.take();
-        let started = std::time::Instant::now();
+        let started = aimer::time::Instant::now();
         core.finish(Duration::from_millis(60));
         let waited = started.elapsed();
         assert!(
@@ -1258,11 +1271,11 @@ mod tests {
         let controller = TextEditingController::with_text(&format!("{base}\n}}\n"));
         core.track(file.clone(), controller.clone());
         assert!(core.sync().started.is_some());
-        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let deadline = aimer::time::Instant::now() + Duration::from_secs(90);
         while core.summary(&file).status != Some(Status::Ready) {
             core.receive();
             assert!(
-                std::time::Instant::now() < deadline,
+                aimer::time::Instant::now() < deadline,
                 "not ready: {:?}",
                 core.summary(&file)
             );
@@ -1285,7 +1298,7 @@ mod tests {
                 let id = core
                     .complete(&file)
                     .expect("a ready server is asked");
-                let waited = std::time::Instant::now() + Duration::from_secs(30);
+                let waited = aimer::time::Instant::now() + Duration::from_secs(30);
                 let answer = loop {
                     core.receive();
                     if let Some(found) = core
@@ -1295,14 +1308,14 @@ mod tests {
                     {
                         break found.1;
                     }
-                    assert!(std::time::Instant::now() < waited, "no answer for {text:?}");
+                    assert!(aimer::time::Instant::now() < waited, "no answer for {text:?}");
                     std::thread::sleep(Duration::from_millis(5));
                 };
                 match answer {
                     Some(answer) if !answer.items.is_empty() => return answer,
                     _ => {
                         assert!(
-                            std::time::Instant::now() < deadline,
+                            aimer::time::Instant::now() < deadline,
                             "rust-analyzer had nothing to say of {text:?}"
                         );
                         std::thread::sleep(Duration::from_millis(300));
@@ -1374,7 +1387,7 @@ mod tests {
                 break circle;
             }
             assert!(
-                std::time::Instant::now() < deadline,
+                aimer::time::Instant::now() < deadline,
                 "Circle is not offered, though it could be imported"
             );
             std::thread::sleep(Duration::from_millis(500));
@@ -1387,7 +1400,7 @@ mod tests {
         let id = core
             .resolve(&file, payload)
             .expect("a ready server is asked");
-        let waited = std::time::Instant::now() + Duration::from_secs(30);
+        let waited = aimer::time::Instant::now() + Duration::from_secs(30);
         let edits = loop {
             core.receive();
             if let Some((_, edits)) = core
@@ -1398,7 +1411,7 @@ mod tests {
                 break edits.expect("the server answers");
             }
             assert!(
-                std::time::Instant::now() < waited,
+                aimer::time::Instant::now() < waited,
                 "no answer to the request for the rest of Circle"
             );
             std::thread::sleep(Duration::from_millis(5));
@@ -1451,11 +1464,11 @@ mod tests {
         let controller = TextEditingController::with_text(text);
         core.track(file.clone(), controller.clone());
         assert!(core.sync().started.is_some());
-        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+        let deadline = aimer::time::Instant::now() + Duration::from_secs(90);
         while core.summary(&file).status != Some(Status::Ready) {
             core.receive();
             assert!(
-                std::time::Instant::now() < deadline,
+                aimer::time::Instant::now() < deadline,
                 "not ready: {:?}",
                 core.summary(&file)
             );
@@ -1467,7 +1480,7 @@ mod tests {
             let id = core
                 .definition(&file, call)
                 .expect("a ready server is asked");
-            let waited = std::time::Instant::now() + Duration::from_secs(30);
+            let waited = aimer::time::Instant::now() + Duration::from_secs(30);
             let answer = loop {
                 core.receive();
                 if let Some(found) = core
@@ -1477,14 +1490,14 @@ mod tests {
                 {
                     break found.1;
                 }
-                assert!(std::time::Instant::now() < waited, "no answer");
+                assert!(aimer::time::Instant::now() < waited, "no answer");
                 std::thread::sleep(Duration::from_millis(5));
             };
             match answer {
                 Some(places) if !places.is_empty() => break places,
                 _ => {
                     assert!(
-                        std::time::Instant::now() < deadline,
+                        aimer::time::Instant::now() < deadline,
                         "rust-analyzer found no definition"
                     );
                     std::thread::sleep(Duration::from_millis(300));
@@ -1540,7 +1553,7 @@ mod tests {
 
         let jobs_seen: RefCell<Vec<String>> = RefCell::default();
         let wait_until = |core: &mut Core, what: &str, done: &dyn Fn(&Summary) -> bool| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(90);
+            let deadline = aimer::time::Instant::now() + Duration::from_secs(90);
             loop {
                 core.receive();
                 core.flush();
@@ -1555,7 +1568,7 @@ mod tests {
                     return summary;
                 }
                 assert!(
-                    std::time::Instant::now() < deadline,
+                    aimer::time::Instant::now() < deadline,
                     "rust-analyzer did not {what} in ninety seconds: {summary:?}"
                 );
                 std::thread::sleep(Duration::from_millis(10));

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::animation::AnimInstant;
 use aimer::events::element::NamedKey;

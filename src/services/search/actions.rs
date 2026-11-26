@@ -6,7 +6,10 @@ use super::{Match, Pattern};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionId {
     OpenSettings,
+    CloseWorkspace,
     ToggleProblems,
+    ToggleTerminal,
+    NewTerminal,
     SaveFile,
     CollapseFolders,
     ReloadFolder,
@@ -25,11 +28,16 @@ pub struct Action {
 
 impl Action {
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 7] = [
+    pub const ALL: [Action; 10] = [
         Action {
             id: ActionId::OpenSettings,
             title: "Open Settings",
             group: "Editor",
+        },
+        Action {
+            id: ActionId::CloseWorkspace,
+            title: "Close Workspace",
+            group: "File",
         },
         Action {
             id: ActionId::SaveFile,
@@ -40,6 +48,16 @@ impl Action {
             id: ActionId::ToggleProblems,
             title: "Toggle Problems Panel",
             group: "View",
+        },
+        Action {
+            id: ActionId::ToggleTerminal,
+            title: "Toggle Terminal",
+            group: "View",
+        },
+        Action {
+            id: ActionId::NewTerminal,
+            title: "New Terminal",
+            group: "Terminal",
         },
         Action {
             id: ActionId::CollapseFolders,

@@ -23,7 +23,7 @@ use crate::ui::file_icons::{file_icon, folder_icon};
 use crate::ui::fonts;
 use crate::services::git::{Change, CommitFileEntry, GitPrompt};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{Workspace, notifier};
+use crate::model::workspace::Workspace;
 
 /// Aggregate checkbox state for a folder in the Git changes tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,17 +351,28 @@ impl State<GitTreeRow> for GitTreeRowState {
 
                 let shown = ctx.select::<Workspace, bool>({
                     let abs_path = abs_path.clone();
+                    let rel_path = rel_path.clone();
                     move |space| {
-                        space
-                            .active_document()
-                            .is_some_and(|document| document.path == abs_path)
+                        (space.diff_active()
+                            && space
+                                .diff_session
+                                .as_ref()
+                                .and_then(|s| s.current_entry())
+                                .is_some_and(|e| e.path == rel_path))
+                            || space
+                                .active_document()
+                                .is_some_and(|document| document.path == abs_path)
                     }
                 });
 
                 let name_color = change_color(Some(change), &theme);
                 let checkbox = Button::new()
                     .no_decor()
-                    .on_press(move || prompt.toggle_file(&rel_path))
+                    .on_press({
+                        let prompt = Rc::clone(&prompt);
+                        let rel_path = rel_path.clone();
+                        move || prompt.toggle_file(&rel_path)
+                    })
                     .build(move |_| {
                         icon(
                             if selected {
@@ -375,15 +386,19 @@ impl State<GitTreeRow> for GitTreeRowState {
                     });
 
                 let open_store = store.clone();
+                let open_prompt = Rc::clone(&prompt);
+                let open_rel = rel_path.clone();
                 let file_btn = Button::new()
                     .no_decor()
                     .on_press(move || {
-                        if abs_path.is_file() {
-                            let notify = notifier(&open_store);
-                            open_store.update(|space| {
-                                let _ = space.open(&abs_path, notify);
-                            });
-                        }
+                        let files: Vec<_> = open_prompt
+                            .files()
+                            .into_iter()
+                            .map(|entry| entry.file)
+                            .collect();
+                        open_store.update(|space| {
+                            space.open_working_tree_diff(&open_rel, files.clone());
+                        });
                     })
                     .build(move |_| {
                         let mark: AnyWidget = match change.letter() {
@@ -451,7 +466,7 @@ mod tests {
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
     use aimer::{AimerApp, HeadlessOptions, Provider};
-    use std::time::Duration;
+    use aimer::time::Duration;
 
     fn entry(path: &str, change: Change, selected: bool) -> CommitFileEntry {
         CommitFileEntry {

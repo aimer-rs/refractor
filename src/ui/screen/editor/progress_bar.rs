@@ -1,10 +1,12 @@
 //! A macOS-styled pill progress bar for the status bar: determinate when the language server
 //! reports a percentage, and a smooth ease-in-out sweeping capsule while indeterminate.
 
+use aimer::console::info;
+use aimer::screen::RefreshRate;
+use aimer::time::Duration;
 use std::cell::Cell;
 use std::f32::consts::PI;
 use std::rc::Rc;
-use std::time::Duration;
 
 use crate::ui::theme::CodeTheme;
 use aimer::decoration::BoxDecoration;
@@ -14,22 +16,25 @@ use aimer::{
     StatefulWidget, Venus, Widget, ZeroSizedBox,
 };
 
+thread_local! {
+    static FRAME_TIME : Cell<Duration> = Cell::new(Duration::from_micros(1666));
+    static FRAME_RATE : Cell<u32> = Cell::new(60);
+}
+
 /// Default track width in logical pixels, matching macOS compact status-bar progress indicators.
-const DEFAULT_WIDTH: f32 = 175.0;
+const DEFAULT_WIDTH: f32 = 160.0;
 /// Track height in logical pixels (pill radius is half of this).
 const DEFAULT_HEIGHT: f32 = 5.0;
 /// Base width of the indeterminate capsule as a fraction of the track width (scaled 80%–150%–80%).
-const INDETERMINATE_RATIO: f32 = 0.15;
+const INDETERMINATE_RATIO: f32 = 0.2;
 /// Capsule scale at the track edges (80% of base width).
-const INDETERMINATE_EDGE_SCALE: f32 = 0.40;
+const INDETERMINATE_EDGE_SCALE: f32 = 0.50;
 /// Capsule scale at the middle of the sweep (150% of base width).
-const INDETERMINATE_PEAK_SCALE: f32 = 2.0;
+const INDETERMINATE_PEAK_SCALE: f32 = 2.3;
 /// Linear weight of the normal-fast-normal speed curve (blended with cubic ease-in-out).
-const NORMAL_SPEED_WEIGHT: f32 = 0.45;
-/// Time between animation ticks (~30 fps, light on debug builds while still smooth).
-const FRAME: Duration = Duration::from_millis(8);
+const NORMAL_SPEED_WEIGHT: f32 = 0.55;
 /// Full back-and-forth sweep period for the indeterminate capsule, in seconds.
-const PERIOD_SECS: f32 = 1.35;
+const PERIOD_SECS: f32 = 1.0;
 /// Exponential smoothing factor per tick for determinate value transitions.
 const SMOOTHING: f32 = 0.58;
 /// Stop animating determinate progress once within this distance of the target.
@@ -82,8 +87,8 @@ pub(crate) fn bar_geometry(
             let curve = NORMAL_SPEED_WEIGHT * u + (1.0 - NORMAL_SPEED_WEIGHT) * ease;
             // Dynamic capsule size: 80% at edges -> 150% in the middle -> 80% at edges.
             let bell = (PI * u).sin();
-            let scale =
-                INDETERMINATE_EDGE_SCALE + (INDETERMINATE_PEAK_SCALE - INDETERMINATE_EDGE_SCALE) * bell;
+            let scale = INDETERMINATE_EDGE_SCALE
+                + (INDETERMINATE_PEAK_SCALE - INDETERMINATE_EDGE_SCALE) * bell;
             let capsule = (width * INDETERMINATE_RATIO * scale)
                 .max(height)
                 .min(width);
@@ -102,7 +107,7 @@ pub(crate) fn bar_geometry(
 
 /// Advances the indeterminate phase by one animation tick, wrapping in `[0.0, 1.0)`.
 fn advance_phase(phase: f32) -> f32 {
-    let next = phase + FRAME.as_secs_f32() / PERIOD_SECS;
+    let next = phase + frame_tick().as_secs_f32() / PERIOD_SECS;
     next - next.floor()
 }
 
@@ -125,26 +130,32 @@ fn step_toward(current: f32, target: f32) -> f32 {
 ///
 /// Pass `Some(0.0..=1.0)` for determinate progress or `None` for an indeterminate sweeping bar.
 #[derive(Clone, StatefulWidget)]
-pub struct MacProgressBar {
+pub struct ProgressBar {
     key: Option<Key>,
     fraction: Option<f32>,
     width: f32,
     height: f32,
 }
 
-impl MacProgressBar {
+impl ProgressBar {
     /// Creates a progress bar with optional determinate fraction (`0.0..=1.0`).
     pub fn new(fraction: Option<f32>) -> Self {
         Self {
             key: Some(Key::from("lsp-progress-bar")),
-            fraction: fraction.map(|f| if f.is_finite() { f.clamp(0.0, 1.0) } else { 0.0 }),
+            fraction: fraction.map(|f| {
+                if f.is_finite() {
+                    f.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            }),
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
         }
     }
 }
 
-struct MacProgressBarState {
+struct ProgressBarState {
     fraction: Option<f32>,
     displayed: f32,
     phase: f32,
@@ -154,7 +165,20 @@ struct MacProgressBarState {
     ticking: bool,
 }
 
-impl MacProgressBarState {
+pub fn frame_tick() -> Duration {
+    let frame = RefreshRate::current();
+
+    if FRAME_RATE.get() != frame {
+        let frame_time = Duration::from_micros(1_000_000 / frame as u64);
+        FRAME_TIME.set(frame_time);
+        FRAME_RATE.set(frame);
+        return frame_time;
+    }
+
+    FRAME_TIME.get()
+}
+
+impl ProgressBarState {
     fn needs_animation(&self) -> bool {
         match self.fraction {
             None => true,
@@ -179,7 +203,7 @@ impl MacProgressBarState {
             // and is only flipped to `false` by the mutation once the animation finishes.
             let keep_going = Rc::new(Cell::new(true));
             loop {
-                let _ = sleeper.sleep(FRAME).await;
+                let _ = sleeper.sleep(frame_tick()).await;
                 if !keep_going.get() {
                     break;
                 }
@@ -209,8 +233,8 @@ impl MacProgressBarState {
     }
 }
 
-impl State<MacProgressBar> for MacProgressBarState {
-    fn create(widget: MacProgressBar) -> Self {
+impl State<ProgressBar> for ProgressBarState {
+    fn create(widget: ProgressBar) -> Self {
         Self {
             fraction: widget.fraction,
             displayed: widget.fraction.unwrap_or(0.0),
@@ -254,43 +278,40 @@ impl State<MacProgressBar> for MacProgressBarState {
         let bar_color = theme.marker;
 
         let mut stack = Stack::new().add_child(
-            SizedBox::new()
+            Container::new()
                 .width(this.width)
                 .height(this.height)
-                .box_child(
-                    Container::new()
-                        .decoration(
-                            BoxDecoration::new()
-                                .background_color(track_fill)
-                                .border_radius(radius)
-                                .border(BoxBorder::all(
-                                    BorderSlice::new()
-                                        .color(track_border)
-                                        .style(BorderStyle::Solid)
-                                        .stroke(0.5),
-                                )),
-                        )
-                        .child(ZeroSizedBox),
-                ),
+                .decoration(
+                    BoxDecoration::new()
+                        .background_color(track_fill)
+                        .border_radius(radius)
+                        .border(BoxBorder::all(
+                            BorderSlice::new()
+                                .color(track_border)
+                                .style(BorderStyle::Solid)
+                                .stroke(0.5),
+                        )),
+                )
+                .child(ZeroSizedBox),
         );
 
         if fill_width > 0.0 {
-            let fill_pill = SizedBox::new()
+            let fill_pill = Container::new()
                 .width(fill_width)
                 .height(this.height)
-                .box_child(
-                    Container::new()
-                        .decoration(
-                            BoxDecoration::new()
-                                .background_color(bar_color)
-                                .border_radius(radius),
-                        )
-                        .child(ZeroSizedBox),
-                );
+                .decoration(
+                    BoxDecoration::new()
+                        .background_color(bar_color)
+                        .border_radius(radius),
+                )
+                .box_child(ZeroSizedBox);
             let bar_row = if left > 0.0 {
                 Row::new()
                     .children([
-                        SizedBox::new().width(left).height(this.height).boxed(),
+                        SizedBox::new()
+                            .width(left)
+                            .height(this.height)
+                            .boxed(),
                         fill_pill.boxed(),
                     ])
                     .notype()

@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::venus::{Lifecycle, LifecycleSubscription, on_lifecycle};

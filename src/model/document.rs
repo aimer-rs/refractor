@@ -65,8 +65,21 @@ pub enum Language {
 }
 
 impl Language {
-    /// The language of a file called `path`, by its extension.
+    /// The language of a file called `path`, by its extension or well-known Rust config filename.
     pub fn of_path(path: &Path) -> Self {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if name == "Cargo.lock"
+                || name == "rust-toolchain"
+                || (name == "config"
+                    && path
+                        .parent()
+                        .and_then(Path::file_name)
+                        .and_then(|p| p.to_str())
+                        == Some(".cargo"))
+            {
+                return Self::Toml;
+            }
+        }
         match path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -112,9 +125,16 @@ impl Document {
     /// The name of the manifest of a crate, which the Cargo schema is for.
     pub const CARGO_MANIFEST: &'static str = "Cargo.toml";
 
-    /// Whether this is the `Cargo.toml` of a crate: other TOML files are not the Cargo schema's to check.
+    /// Whether this is the `Cargo.toml` of a crate (used for Cargo workspace reload notifications).
     pub fn is_cargo_manifest(&self) -> bool {
         self.language == Language::Toml && self.name == Self::CARGO_MANIFEST
+    }
+
+    /// Which Cargo / Aimer / Rust tooling TOML schema applies to this document, if any.
+    pub fn manifest_kind(&self) -> Option<crate::services::cargo::schema::ManifestKind> {
+        (self.language == Language::Toml)
+            .then(|| crate::services::cargo::schema::ManifestKind::of_path(&self.path))
+            .flatten()
     }
 }
 
@@ -171,7 +191,7 @@ impl PartialEq for Document {
 impl Document {
     /// How long may pass between two edits for them to be one undo: what is typed without a pause this long is taken
     /// back at once.
-    pub const UNDO_WINDOW: std::time::Duration = std::time::Duration::from_millis(1000);
+    pub const UNDO_WINDOW: aimer::time::Duration = aimer::time::Duration::from_millis(1000);
 
     /// Opens the file at `path`, or says why it cannot be read. A file that is not UTF-8 is not
     /// opened: the editor holds text. `notify` is called whenever the document becomes changed or
@@ -270,8 +290,8 @@ impl Document {
         };
         // Every document starts in the dark theme; what shows it says the theme it is shown in with
         // [`Document::set_theme`], which is nothing to do when they are the same.
-        let markdown =
-            (language == Language::Markdown).then(|| crate::ui::markdown::preview(ThemeMode::Dark));
+        let markdown = (language == Language::Markdown)
+            .then(|| crate::ui::markdown::preview_in(ThemeMode::Dark, path.parent()));
         Rc::new(Self {
             id,
             name,
@@ -378,7 +398,8 @@ impl Document {
             syntax.set_doc_theme(crate::ui::markdown::doc_theme(mode));
         }
         if self.markdown.borrow().is_some() {
-            *self.markdown.borrow_mut() = Some(crate::ui::markdown::preview(mode));
+            *self.markdown.borrow_mut() =
+                Some(crate::ui::markdown::preview_in(mode, self.path.parent()));
         }
     }
 
@@ -494,7 +515,7 @@ mod tests {
         );
         assert!(!controller.undo());
         assert!(
-            Document::UNDO_WINDOW >= std::time::Duration::from_millis(250),
+            Document::UNDO_WINDOW >= aimer::time::Duration::from_millis(250),
             "a window shorter than a pause between words would split a word"
         );
     }

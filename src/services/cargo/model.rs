@@ -1,25 +1,55 @@
 //! The manifest of one document as it is asked about: the scan of its text, kept until the text changes, so that what is asked on every move of
 //! the pointer costs a lookup and not a read of the file.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use aimer::input::input::TextSnapshot;
 
-use super::check::{Hover, Problem, check, hover_at};
+use super::check::{Hover, Problem, check_kind, hover_at};
+use super::intel;
 use super::scan::Scan;
-use super::schema::Schema;
+use super::schema::{ManifestKind, Schema};
 
 /// The most bytes of a manifest that are read: a file past it is not one that anyone writes by hand.
 pub const MAX_BYTES: usize = 512 * 1024;
 
 /// What was read of a text, and the text it is the reading of.
-#[derive(Default)]
 pub struct Manifest {
+    kind: Cell<ManifestKind>,
+    dir: RefCell<Option<PathBuf>>,
     last: RefCell<Option<(TextSnapshot, Rc<Scan>)>>,
 }
 
+impl Default for Manifest {
+    fn default() -> Self {
+        Self {
+            kind: Cell::new(ManifestKind::Cargo),
+            dir: RefCell::new(None),
+            last: RefCell::new(None),
+        }
+    }
+}
+
 impl Manifest {
+    /// Sets which manifest/config schema this reader validates and documents against.
+    pub fn set_kind(&self, kind: ManifestKind) {
+        self.kind.set(kind);
+    }
+
+    /// Sets the file path of the manifest so Cargo intelligence can resolve `Cargo.lock` and
+    /// relative `path = "..."` dependencies.
+    pub fn set_path(&self, path: &Path) {
+        let dir = path.parent().map(Path::to_path_buf);
+        *self.dir.borrow_mut() = dir;
+    }
+
+    /// Which manifest/config schema is active.
+    pub fn kind(&self) -> ManifestKind {
+        self.kind.get()
+    }
+
     /// The scan of `text`, which is the one kept where the text is the same; `None` for a text that is too large.
     pub fn scan(&self, text: &TextSnapshot) -> Option<Rc<Scan>> {
         if text.len() > MAX_BYTES {
@@ -36,17 +66,43 @@ impl Manifest {
         Some(scan)
     }
 
-    /// What is wrong in `text`.
+    /// What is wrong in `text` (schema validation + Cargo dependency semantic checks).
     pub fn problems(&self, text: &TextSnapshot) -> Vec<Problem> {
-        self.scan(text)
-            .map(|scan| check(Schema::cargo(), &scan.entries))
-            .unwrap_or_default()
+        let Some(scan) = self.scan(text) else {
+            return Vec::new();
+        };
+        let kind = self.kind.get();
+        let mut out = check_kind(kind, &scan.entries);
+        if kind == ManifestKind::Cargo {
+            let dir = self.dir.borrow();
+            out.extend(intel::check_dependencies(&scan.entries, dir.as_deref()));
+        }
+        out
     }
 
-    /// The card for the key at the byte `at` of `text`.
+    /// The card for the key or dependency at the byte `at` of `text`.
     pub fn hover(&self, text: &TextSnapshot, at: usize) -> Option<Hover> {
         let scan = self.scan(text)?;
-        hover_at(Schema::cargo(), &scan.entries, at)
+        let kind = self.kind.get();
+        if kind == ManifestKind::Cargo {
+            let dir = self.dir.borrow();
+            if let Some(card) = intel::hover_dependency(&scan.entries, at, dir.as_deref()) {
+                return Some(card);
+            }
+        }
+        hover_at(Schema::for_kind(kind), &scan.entries, at)
+    }
+
+    /// Resolved/latest version inlay hints for dependencies in a `Cargo.toml` manifest.
+    pub fn inlays(&self, text: &TextSnapshot) -> Vec<(usize, String)> {
+        if self.kind.get() != ManifestKind::Cargo {
+            return Vec::new();
+        }
+        let Some(scan) = self.scan(text) else {
+            return Vec::new();
+        };
+        let dir = self.dir.borrow();
+        intel::dependency_inlays(&scan.entries, dir.as_deref())
     }
 }
 

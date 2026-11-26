@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::input::input::{TextEditingController, TextSnapshot};
 use aimer::{FocusNode, Venus};

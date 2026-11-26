@@ -2,13 +2,15 @@ use super::search_go::{self, Later};
 use super::search_preview::{self, SearchPreview};
 use super::search_row::{ROW_HEIGHT, SearchRow};
 use super::search_tabs::{self, SearchTabs};
+use crate::model::workspace::{
+    Workspace, notifier, open_git_commit, open_git_push, refresh_status,
+};
+use crate::services::search::{Hit, Search, Tab};
 use crate::ui::components::icon::icon;
 use crate::ui::components::popup::Popup;
 use crate::ui::components::rule;
 use crate::ui::fonts;
-use crate::services::search::{Hit, Search, Tab};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{Workspace, notifier, open_git_commit, open_git_push, refresh_status};
 use aimer::FocusNode;
 use aimer::events::element::NamedKey;
 use aimer::input::TextEditingController;

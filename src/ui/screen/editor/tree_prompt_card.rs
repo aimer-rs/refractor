@@ -8,12 +8,15 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
+use aimer::console::info;
+use aimer::decoration::Decoration;
 use aimer::events::element::NamedKey;
 use aimer::input::button::Button;
 use aimer::input::input::TextField;
 use aimer::modal::{Modal, ModalHandle, ModalScope};
 use aimer::style::{
-    BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow, Theme,
+    BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
+    Theme,
 };
 use aimer::{
     Alignment, AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded,
@@ -21,13 +24,14 @@ use aimer::{
     StatefulWidget, Text, Widget, ZeroSizedBox,
 };
 
+use crate::model::workspace::{Workspace, notifier, refresh_status};
+use crate::services::tree_ops::{NameVerdict, validate_name};
 use crate::ui::components::icon::icon;
+use crate::ui::components::pad::pad;
 use crate::ui::components::popup::Popup;
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
-use crate::services::tree_ops::{NameVerdict, validate_name};
 use crate::ui::tree_prompt::{TreeAsking, TreePrompt, TreePromptKind};
-use crate::model::workspace::{Workspace, notifier, refresh_status};
 
 /// Width of the prompt card in logical pixels.
 const WIDTH: f32 = 380.0;
@@ -118,6 +122,7 @@ impl State<TreePromptCard> for TreePromptCardState {
                 .alignment(Alignment::MidCenter)
                 .barrier_dismissible(true)
                 .escape_dismissible(true)
+                .animation(Popup::modal_animation())
                 .scope(scope)
                 .child(TreePromptDialog::new(
                     Rc::clone(&this.prompt),
@@ -258,16 +263,19 @@ fn build_input_card(
         .expect("input prompt has a text controller");
     let on_key = {
         let (prompt, asking, store) = (Rc::clone(prompt), Rc::clone(asking), store.clone());
-        move |key: &NamedKey, _: &aimer::events::element::Modifiers| match key {
-            NamedKey::Enter => {
-                submit(&prompt, &asking, &store);
-                true
+        move |key: &NamedKey, _: &aimer::events::element::Modifiers| {
+            info!("Key presses: {:?}", key);
+            match key {
+                NamedKey::Enter => {
+                    submit(&prompt, &asking, &store);
+                    true
+                }
+                NamedKey::Escape => {
+                    prompt.close();
+                    true
+                }
+                _ => false,
             }
-            NamedKey::Escape => {
-                prompt.close();
-                true
-            }
-            _ => false,
         }
     };
     let typed = Rc::clone(prompt);
@@ -276,9 +284,20 @@ fn build_input_card(
         .focus_node(asking.focus.clone())
         .auto_focus(true)
         .hint(placeholder)
+        .selection_color(theme.selected)
         .hint_style(fonts::ui().font_size(13).color(theme.muted))
         .text_style(fonts::ui().font_size(13).color(theme.text))
-        .decoration(theme.editor)
+        .decoration(
+            BoxDecoration::new()
+                .border_radius(8)
+                .border(BoxBorder::all(
+                    BorderSlice::new()
+                        .style(BorderStyle::Solid)
+                        .stroke(2)
+                        .color(theme.muted),
+                ))
+                .background_color(theme.editor),
+        )
         .padding(LayoutSpacing::new().left(8).right(8).top(7))
         .on_changed(move |_: String| typed.typed())
         .on_key(on_key);
@@ -289,9 +308,10 @@ fn build_input_card(
     };
 
     let header = Row::new()
-        .vertical_alignment(BoxAlignment::Center)
-        .gaps(LayoutSpacing::all(8))
+        .vertical_alignment(BoxAlignment::End)
+        // .gaps(LayoutSpacing::all(8))
         .children([
+            SizedBox::new().width(6).notype(),
             Text::new(title)
                 .text_style(
                     fonts::ui()
@@ -299,7 +319,8 @@ fn build_input_card(
                         .color(theme.text)
                         .font_weight(aimer::FontWeight::Bold),
                 )
-                .boxed(),
+                .notype(),
+            SizedBox::new().width(8).notype(),
             Expanded::new()
                 .child(
                     Text::new(location).text_style(
@@ -309,7 +330,7 @@ fn build_input_card(
                             .text_overflow(TextOverflow::Clip),
                     ),
                 )
-                .boxed(),
+                .notype(),
         ]);
 
     Container::new()
@@ -325,9 +346,6 @@ fn build_input_card(
                     SizedBox::new()
                         .height(FIELD_HEIGHT)
                         .box_child(field)
-                        .boxed(),
-                    Text::new(note)
-                        .text_style(fonts::ui().font_size(11).color(note_color))
                         .boxed(),
                 ]),
         )

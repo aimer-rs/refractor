@@ -4,7 +4,9 @@
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
+use super::crates::resolve_crate_lib;
 use super::scan::{Entry, EntryKind, Kind, Segment, Value};
+use super::schema::ManifestKind;
 
 /// Where a click goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,8 +123,66 @@ fn feature(entries: &[Entry], name: &str) -> Option<usize> {
         .or_else(|| dependency(entries, name))
 }
 
-/// Where a click at `offset` of a manifest goes, where it is on a string that names a place. `dir` is the folder of the manifest.
+/// Resolves a go-to-definition jump when `offset` is on a dependency crate name in
+/// `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, `[workspace.dependencies]`,
+/// or `[target.<cfg>.dependencies]`.
+fn jump_dependency_name(entries: &[Entry], offset: usize, dir: &Path) -> Option<Jump> {
+    let contains = |span: &Range<usize>| span.start <= offset && offset <= span.end;
+    let mut hit: Option<(Vec<String>, String, Range<usize>)> = None;
+
+    for entry in entries {
+        let path = names(entry);
+        let Some(table_idx) = dependency_table(&path) else {
+            continue;
+        };
+        let Some(dep_seg) = entry.segments.get(table_idx + 1) else {
+            continue;
+        };
+        let Some(span) = dep_seg.span.as_ref().filter(|s| contains(s)) else {
+            continue;
+        };
+        let prefix = path[..=table_idx + 1]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        hit = Some((prefix, dep_seg.name.clone(), span.clone()));
+        break;
+    }
+
+    let (dep_prefix, dep_key, span) = hit?;
+    let mut crate_name = dep_key;
+    let mut dep_path: Option<String> = None;
+
+    for entry in entries {
+        let path = names(entry);
+        if path.len() == dep_prefix.len() + 1
+            && path[..dep_prefix.len()]
+                .iter()
+                .zip(&dep_prefix)
+                .all(|(a, b)| *a == b.as_str())
+            && let Some(val) = &entry.value
+            && let Some((text, _)) = inner(val)
+        {
+            match path[dep_prefix.len()] {
+                "package" => crate_name = text.to_owned(),
+                "path" => dep_path = Some(text.to_owned()),
+                _ => {}
+            }
+        }
+    }
+
+    let lib = resolve_crate_lib(&crate_name, dep_path.as_deref(), dir)?;
+    Some(Jump {
+        span,
+        target: Target::File(clean(lib)),
+    })
+}
+
+/// Where a click at `offset` of a manifest goes, where it is on a string that names a place or on a dependency crate name. `dir` is the folder of the manifest.
 pub fn jump_at(entries: &[Entry], offset: usize, dir: &Path) -> Option<Jump> {
+    if let Some(dep_jump) = jump_dependency_name(entries, offset, dir) {
+        return Some(dep_jump);
+    }
     for entry in entries
         .iter()
         .filter(|entry| entry.kind == EntryKind::Key)
@@ -180,6 +240,55 @@ pub fn jump_at(entries: &[Entry], offset: usize, dir: &Path) -> Option<Jump> {
             }
             _ => {}
         }
+    }
+    None
+}
+
+/// Like [`jump_at`], dispatched by [`ManifestKind`] so `Aimer.toml` asset, font, entitlements,
+/// and keystore paths are clickable too.
+pub fn jump_at_for_kind(
+    kind: ManifestKind,
+    entries: &[Entry],
+    offset: usize,
+    dir: &Path,
+) -> Option<Jump> {
+    match kind {
+        ManifestKind::Cargo => jump_at(entries, offset, dir),
+        ManifestKind::Aimer => jump_at_aimer(entries, offset, dir),
+        _ => None,
+    }
+}
+
+fn jump_at_aimer(entries: &[Entry], offset: usize, dir: &Path) -> Option<Jump> {
+    for entry in entries {
+        if entry.kind != EntryKind::Key {
+            continue;
+        }
+        let Some(value) = &entry.value else {
+            continue;
+        };
+        if !(value.span.start <= offset && offset < value.span.end) {
+            continue;
+        }
+        let path = names(entry);
+        let is_file_key = matches!(
+            path.as_slice(),
+            ["assets", _]
+                | ["fonts", _]
+                | ["macos", "signing", "entitlements"]
+                | ["android", "signing", "keystore"]
+        );
+        if !is_file_key {
+            continue;
+        }
+        let (text, span) = inner(value)?;
+        if !(span.start <= offset && offset < span.end) || text.is_empty() {
+            continue;
+        }
+        return Some(Jump {
+            span,
+            target: Target::File(clean(dir.join(text))),
+        });
     }
     None
 }
@@ -285,5 +394,31 @@ mod tests {
             None,
             "empty"
         );
+    }
+
+    #[test]
+    fn goto_definition_on_dependency_crate_name_jumps_to_its_lib_rs() {
+        let scratch = crate::model::tree::Scratch::new("cargo-nav-dep-lib");
+        scratch.file("foo/Cargo.toml", "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n");
+        let foo_lib = scratch.file("foo/src/lib.rs", "pub fn hi() {}\n");
+        scratch.file(
+            "custom/Cargo.toml",
+            "[package]\nname = \"custom\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n",
+        );
+        let custom_lib = scratch.file("custom/lib.rs", "pub fn custom() {}\n");
+
+        let manifest = "[dependencies]\nfoo = { path = \"foo\" }\nmy_custom = { package = \"custom\", path = \"custom\" }\n";
+        let scan = Scan::of(manifest);
+
+        let foo_at = manifest.find("foo =").unwrap() + 1;
+        let jumped = jump_at(&scan.entries, foo_at, &scratch.0).expect("jumps to foo/src/lib.rs");
+        assert_eq!(&manifest[jumped.span], "foo");
+        assert_eq!(jumped.target, Target::File(clean(foo_lib)));
+
+        let custom_at = manifest.find("my_custom").unwrap() + 2;
+        let jumped_custom =
+            jump_at(&scan.entries, custom_at, &scratch.0).expect("jumps to custom/lib.rs");
+        assert_eq!(&manifest[jumped_custom.span], "my_custom");
+        assert_eq!(jumped_custom.target, Target::File(clean(custom_lib)));
     }
 }

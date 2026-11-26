@@ -358,7 +358,7 @@ impl State<GitPanel> for GitPanelState {
         if !commits.is_empty() {
             let rows: Vec<AnyWidget> = commits
                 .iter()
-                .map(|c| outgoing_commit_row(theme, c).boxed())
+                .map(|c| outgoing_commit_row(theme, store.clone(), c).boxed())
                 .collect();
             sections.push(
                 SizedBox::new()
@@ -386,31 +386,56 @@ impl State<GitPanel> for GitPanelState {
     }
 }
 
-fn outgoing_commit_row(theme: CodeTheme, commit: &CommitSummary) -> impl Widget + 'static {
-    Row::new()
-        .vertical_alignment(BoxAlignment::Center)
-        .gaps(LayoutSpacing::all(6))
-        .children([
-            Text::new(commit.short_id.clone())
-                .text_style(
-                    TextStyle::new()
-                        .font_family(fonts::code_family())
-                        .font_size(11)
-                        .color(theme.marker)
-                        .font_weight(FontWeight::Bold),
-                )
-                .boxed(),
-            Expanded::new()
+fn outgoing_commit_row(
+    theme: CodeTheme,
+    store: ProviderHandle<Workspace>,
+    commit: &CommitSummary,
+) -> impl Widget + 'static {
+    let commit_data = commit.clone();
+    let short_id = commit.short_id.clone();
+    let message = commit.message.clone();
+    Button::new()
+        .no_decor()
+        .on_press(move || {
+            store.update(|space| space.open_commit_diff(&commit_data));
+        })
+        .build(move |state| {
+            let bg = if state.is_hovered {
+                theme.hover
+            } else {
+                Color::Transparent
+            };
+            Container::new()
+                .width(Dimension::Percent(100.0))
+                .padding(pad(3, 4, 3, 4))
+                .decoration(BoxDecoration::new().background_color(bg))
                 .child(
-                    Text::new(commit.message.clone()).text_style(
-                        fonts::ui()
-                            .font_size(11)
-                            .color(theme.text)
-                            .text_overflow(TextOverflow::Ellipsis),
-                    ),
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .gaps(LayoutSpacing::all(6))
+                        .children([
+                            Text::new(short_id.clone())
+                                .text_style(
+                                    TextStyle::new()
+                                        .font_family(fonts::code_family())
+                                        .font_size(11)
+                                        .color(theme.marker)
+                                        .font_weight(FontWeight::Bold),
+                                )
+                                .boxed(),
+                            Expanded::new()
+                                .child(
+                                    Text::new(message.clone()).text_style(
+                                        fonts::ui()
+                                            .font_size(11)
+                                            .color(theme.text)
+                                            .text_overflow(TextOverflow::Ellipsis),
+                                    ),
+                                )
+                                .boxed(),
+                        ]),
                 )
-                .boxed(),
-        ])
+        })
 }
 
 fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_push: bool) {

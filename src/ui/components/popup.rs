@@ -5,8 +5,11 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use aimer::time::{Duration, Instant};
 
 use aimer::StateUpdater;
+use aimer::animation::curves;
+use aimer::modal::ModalAnimation;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration};
 
 use crate::ui::theme::CodeTheme;
@@ -27,6 +30,20 @@ impl Popup {
     pub const GAP: f32 = 4.0;
     /// How opaque the pink is that marks the row that is chosen in a list: the same in each, so that they read as one family.
     pub const ROW_HIGHLIGHT: f32 = 0.16;
+    /// Shared enter/leave transition timings for floating overlays and modal prompts.
+    pub const ENTER_DURATION: Duration = Duration::from_millis(160);
+    pub const EXIT_DURATION: Duration = Duration::from_millis(160);
+    pub const MODAL_SCALE_FROM: f32 = 0.98;
+
+    /// Paint-only fade-and-scale enter/leave transition shared by Refractor's modal dialogs.
+    pub fn modal_animation() -> ModalAnimation {
+        ModalAnimation::new()
+            .enter_duration(Self::ENTER_DURATION)
+            .exit_duration(Self::EXIT_DURATION)
+            .enter_curve(curves::EASE_OUT)
+            .exit_curve(curves::EASE_IN)
+            .content_scale_from(Self::MODAL_SCALE_FROM)
+    }
 
     /// Where a popup `width` by `height` goes, as how far from the left and the top of the field, for `anchor` in a field whose text
     /// is shown as far as `extent` (its right and bottom edges), or `None` for a field that is not laid out. It hangs below the
@@ -52,22 +69,15 @@ impl Popup {
 
     /// The look of the frame of a popup: a dark fill and a line around it, so that it stands out of the code.
     pub fn frame(theme: CodeTheme) -> BoxDecoration {
-        let edge = || {
-            BorderSlice::new()
-                .color(theme.divider)
-                .style(BorderStyle::Solid)
-                .stroke(1.0)
-        };
         BoxDecoration::new()
             .background_color(theme.bar)
-            .border_radius(8)
-            .border(
-                BoxBorder::new()
-                    .top(edge())
-                    .bottom(edge())
-                    .left(edge())
-                    .right(edge()),
-            )
+            .border_radius(10)
+            .border(BoxBorder::all(
+                BorderSlice::new()
+                    .color(theme.divider.blend(theme.text, 0.05))
+                    .style(BorderStyle::Solid)
+                    .stroke(1.0),
+            ))
     }
 
     /// What a popup's widget is told when what it shows changed: it changes a field of its state, which makes the build differ from
@@ -127,6 +137,114 @@ impl Redraw {
         self.watchers
             .borrow_mut()
             .retain(|_| kept.next().copied().unwrap_or(true));
+    }
+}
+
+/// Smooth cubic ease-out (`1 - (1 - t)^3`) for overlay enter animations.
+#[inline]
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
+/// Smooth cubic ease-in (`t^3`) for overlay exit animations.
+#[inline]
+pub fn ease_in_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t
+}
+
+/// Tracks a `0.0..=1.0` enter/exit transition for floating overlays (`SearchPopup`, `FindBar`),
+/// supporting smooth mid-flight reversal without snapping.
+#[derive(Clone, Copy, Debug)]
+pub struct OverlayTransition {
+    value: f32,
+    from: f32,
+    target: f32,
+    started: Option<Instant>,
+}
+
+impl OverlayTransition {
+    /// Creates a transition settled at `0.0` (hidden) or `1.0` (visible).
+    pub fn settled(visible: bool) -> Self {
+        let v = if visible { 1.0 } else { 0.0 };
+        Self {
+            value: v,
+            from: v,
+            target: v,
+            started: None,
+        }
+    }
+
+    /// Retargets the transition toward `visible`, reversing smoothly from the current progress.
+    /// Returns `true` if a new animation was started.
+    pub fn set_target(&mut self, visible: bool, now: Instant) -> bool {
+        let next_target = if visible { 1.0 } else { 0.0 };
+        if (self.target - next_target).abs() < f32::EPSILON {
+            return false;
+        }
+        self.advance(now);
+        self.from = self.value;
+        self.target = next_target;
+        self.started = Some(now);
+        true
+    }
+
+    /// Advances the transition to `now`, returning `true` if still animating.
+    pub fn advance(&mut self, now: Instant) -> bool {
+        let Some(start) = self.started else {
+            return false;
+        };
+        let entering = self.target > self.from;
+        let duration = if entering {
+            Popup::ENTER_DURATION
+        } else {
+            Popup::EXIT_DURATION
+        };
+        let raw = if duration.is_zero() {
+            1.0
+        } else {
+            (now.saturating_duration_since(start).as_secs_f32() / duration.as_secs_f32())
+                .clamp(0.0, 1.0)
+        };
+        let eased = if entering {
+            ease_out_cubic(raw)
+        } else {
+            ease_in_cubic(raw)
+        };
+        self.value = (self.from + (self.target - self.from) * eased).clamp(0.0, 1.0);
+        if raw >= 1.0 {
+            self.value = self.target;
+            self.started = None;
+            false
+        } else {
+            true
+        }
+    }
+
+    /// Whether the transition is currently in flight.
+    pub fn is_animating(&self) -> bool {
+        self.started.is_some()
+    }
+
+    /// Current progress in `0.0..=1.0` (used directly for `Opacity`).
+    pub fn progress(&self) -> f32 {
+        self.value
+    }
+
+    /// Current scale multiplier in `MODAL_SCALE_FROM..=1.0` (used for `Scalable`).
+    pub fn scale(&self) -> f32 {
+        self.scale_from(Popup::MODAL_SCALE_FROM)
+    }
+
+    /// Current scale multiplier interpolating from `from` (hidden) to `1.0` (visible).
+    pub fn scale_from(&self, from: f32) -> f32 {
+        from + (1.0 - from) * self.value
+    }
+
+    /// Whether the overlay should remain mounted (`progress > 0` or actively entering).
+    pub fn is_visible(&self) -> bool {
+        self.value > 0.001 || self.target > 0.5
     }
 }
 
@@ -238,5 +356,33 @@ mod tests {
         let inner = Rc::clone(&again);
         again.set(Rc::new(move || inner.set(Rc::new(|| {}))));
         again.fire();
+    }
+
+    #[test]
+    fn overlay_transition_enters_reverses_mid_flight_and_exits_smoothly() {
+        let t0 = Instant::now();
+        let mut tr = OverlayTransition::settled(false);
+        assert!(!tr.is_visible());
+        assert_eq!(tr.progress(), 0.0);
+        assert_eq!(tr.scale(), Popup::MODAL_SCALE_FROM);
+
+        assert!(tr.set_target(true, t0));
+        assert!(tr.is_animating());
+        assert!(tr.is_visible());
+
+        assert!(tr.advance(t0 + Duration::from_millis(80)));
+        let mid = tr.progress();
+        assert!(mid > 0.0 && mid < 1.0, "expected mid progress, got {mid}");
+        assert!(tr.scale() > Popup::MODAL_SCALE_FROM && tr.scale() < 1.0);
+
+        assert!(tr.set_target(false, t0 + Duration::from_millis(80)));
+        assert_eq!(tr.progress(), mid);
+
+        assert!(!tr.advance(t0 + Duration::from_millis(300)));
+        assert!(!tr.is_animating());
+        assert!(!tr.is_visible());
+        assert_eq!(tr.progress(), 0.0);
+        assert_eq!(tr.scale(), Popup::MODAL_SCALE_FROM);
+        assert_eq!(tr.scale_from(1.2), 1.2);
     }
 }

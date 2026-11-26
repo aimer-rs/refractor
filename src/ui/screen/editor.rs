@@ -2,9 +2,15 @@ mod breadcrumb;
 mod completion_caret;
 mod context_menu;
 mod definition;
+mod diff_canvas;
+mod diff_highlight;
+mod diff_selection;
+mod diff_toolbar;
+mod diff_view;
 mod editor_area;
 mod file_row;
 mod file_tree;
+mod find_bar;
 mod git_panel;
 mod git_tree_row;
 mod go_to_line_card;
@@ -17,6 +23,8 @@ mod problem_section;
 mod problems_panel;
 mod progress_bar;
 mod rename_card;
+mod run_anything_layer;
+mod run_anything_popup;
 mod search_go;
 mod search_layer;
 mod search_popup;
@@ -29,6 +37,9 @@ mod status_bar;
 mod tab;
 mod tab_bar;
 mod tab_drag;
+mod terminal_close_card;
+mod terminal_pane;
+mod terminal_panel;
 mod tree_drag;
 mod tree_prompt_card;
 mod tree_view;
@@ -37,9 +48,11 @@ mod usages_card;
 
 use self::editor_area::EditorArea;
 use self::go_to_line_card::GoToLineCard;
+use self::run_anything_layer::RunAnythingLayer;
 use self::search_layer::SearchLayer;
 use self::side_panel::{SidePanel, edge};
 use self::status_bar::StatusBar;
+use self::terminal_close_card::TerminalCloseCard;
 use self::tree_prompt_card::TreePromptCard;
 use crate::services::settings::{AutoSave, Settings};
 use crate::ui::theme::CodeTheme;
@@ -80,7 +93,7 @@ impl StatelessWidget for EditorScreen {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
         // Files are saved by themselves as the settings say, with what the save key saves with.
-        let (way, delay) = ctx.select::<Settings, (AutoSave, std::time::Duration)>(|settings| {
+        let (way, delay) = ctx.select::<Settings, (AutoSave, aimer::time::Duration)>(|settings| {
             (settings.auto_save(), settings.auto_save_delay())
         });
         let auto_save = store.read().auto_save();
@@ -178,23 +191,95 @@ impl StatelessWidget for EditorScreen {
         let layered = Stack::new()
             .add_child(page)
             .add_child(TreePromptCard::new(tree_prompt))
-            .add_child(GoToLineCard::new(go_to_line));
+            .add_child(GoToLineCard::new(go_to_line))
+            .add_child(TerminalCloseCard);
         let esc_store = store.clone();
+        let find_store = store.clone();
         let git_tab_store = store.clone();
         let commit_store = store.clone();
         let push_store = store.clone();
-        // Window-wide, so saving, toggling the git sidebar (CmdOrCtrl+2), commit/push, and clearing tree selection work wherever focus is.
+        let terminal_store = store.clone();
+        let focus_editor_store = store.clone();
+        let prev_tab_store = store.clone();
+        let next_tab_store = store.clone();
+        let new_term_store = store.clone();
+        // Window-wide, so saving, finding (CmdOrCtrl+F), focus (CmdOrCtrl+0), tab stepping (CmdOrCtrl+[ / CmdOrCtrl+]), new terminal tab (CmdOrCtrl+T when terminal focused), toggling the git sidebar (CmdOrCtrl+2), terminal (CmdOrCtrl+`), commit/push, and clearing tree selection work wherever focus is.
         Shortcuts::new()
             .window(true)
             .bind_str("CmdOrCtrl+S", move || save_active(&store))
+            .bind_str("CmdOrCtrl+F", move || find_store.read().open_find())
+            .bind_str("CmdOrCtrl+0", move || {
+                focus_editor_store.update(|space| space.focus_editor())
+            })
+            .bind_str("CmdOrCtrl+[", move || {
+                prev_tab_store.update(|space| space.step_tab(-1))
+            })
+            .bind_str("CmdOrCtrl+]", move || {
+                next_tab_store.update(|space| space.step_tab(1))
+            })
+            .bind_str("CmdOrCtrl+T", move || {
+                new_term_store.update(|space| space.new_terminal_if_focused())
+            })
             .bind_str("CmdOrCtrl+2", move || toggle_git_panel(&git_tab_store))
+            .bind_str("CmdOrCtrl+`", move || {
+                terminal_store.update(|space| space.toggle_terminal())
+            })
             .bind_str("CmdOrCtrl+K", move || open_git_commit(&commit_store))
             .bind_str("CmdOrCtrl+Shift+K", move || open_git_push(&push_store))
-            .bind_str("Escape", move || {
-                if !esc_store.read().selected_entries.is_empty() {
-                    esc_store.update(|space| space.clear_selection());
-                }
-            })
-            .child(SearchLayer::new(layered))
+            .bind_str("Escape", move || handle_escape(&esc_store))
+            .child(RunAnythingLayer::new(SearchLayer::new(layered)))
+    }
+}
+
+/// Dismisses the topmost active modal, prompt, find bar, or tree selection on `Escape`.
+fn handle_escape(store: &ProviderHandle<Workspace>) {
+    if store.read().pending_terminal_close().is_some() {
+        store.update(|space| space.cancel_close_terminal());
+    } else if store.read().tree_prompt().asking().is_some() {
+        store.read().tree_prompt().close();
+    } else if store.read().go_to_line_prompt().asking().is_some() {
+        store.read().go_to_line_prompt().close();
+    } else if store.read().git_prompt().is_open() {
+        store.read().git_prompt().close();
+    } else if store.read().find_state().is_open() {
+        store.read().close_find();
+    } else if !store.read().selected_entries.is_empty() {
+        store.update(|space| space.clear_selection());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tree::Scratch;
+
+    #[test]
+    fn escape_dismisses_tree_prompt_before_clearing_tree_selection() {
+        let scratch = Scratch::new("esc-tree-prompt");
+        let file = scratch.file("a.rs", "fn main() {}\n");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.select_entry(file.clone(), false);
+        space
+            .tree_prompt()
+            .open_delete(file.clone(), "a.rs".to_owned(), false);
+
+        assert!(space.tree_prompt().asking().is_some());
+        assert!(!space.selected_entries.is_empty());
+
+        // Emulate the Escape priority order directly on workspace state.
+        if space.tree_prompt().asking().is_some() {
+            space.tree_prompt().close();
+        }
+        assert!(
+            space.tree_prompt().asking().is_none(),
+            "first Escape aborts the file tree action panel"
+        );
+        assert!(
+            !space.selected_entries.is_empty(),
+            "tree selection stays intact until a subsequent Escape"
+        );
+
+        space.clear_selection();
+        assert!(space.selected_entries.is_empty());
     }
 }

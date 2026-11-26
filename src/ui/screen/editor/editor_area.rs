@@ -1,8 +1,10 @@
 use super::breadcrumb::Breadcrumb;
-use super::lsp_badge::{LspBadge, RIGHT as BADGE_RIGHT, TOP as BADGE_TOP};
+use super::diff_view::DiffView;
+use super::find_bar::FindOverlay;
 use super::pane::EditorPane;
 use super::problems_panel::{PANEL_HEIGHT, PANEL_MAX, PANEL_MIN, ProblemsPanel};
 use super::tab_bar::TabBar;
+use super::terminal_panel::TerminalPanel;
 use crate::model::document::Document;
 use crate::ui::fonts;
 use crate::ui::screen::settings::SettingsPage;
@@ -10,8 +12,8 @@ use crate::ui::theme::CodeTheme;
 use crate::model::workspace::Workspace;
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
 use aimer::{
-    AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, Positioned,
-    ProviderContext, ProviderHandle, Resizable, SizedBox, Stack, StatelessWidget, Text, Widget,
+    AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext,
+    ProviderHandle, Resizable, SizedBox, Stack, StatelessWidget, Text, Widget,
 };
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,8 +37,12 @@ impl StatelessWidget for EditorArea {
                 .map(|document| (Rc::clone(document), space.relative(&document.path)))
         });
         let settings = ctx.select::<Workspace, bool>(|space| space.settings_active());
-        // The panel of problems is of a file, so it is not shown under the settings.
-        let problems_open = ctx.select::<Workspace, bool>(|space| space.problems_open) && !settings;
+        let diff_active = ctx.select::<Workspace, bool>(|space| space.diff_active());
+        // The panel of problems is of a file, so it is not shown under the settings or diff view.
+        let problems_open = ctx.select::<Workspace, bool>(|space| space.problems_open)
+            && !settings
+            && !diff_active;
+        let terminal_open = ctx.select::<Workspace, bool>(|space| space.terminal_open);
         // The tab that is shown, which is how a file that was left is known: it loses the focus, as the settings may say it is saved for.
         {
             let space = ProviderHandle::<Workspace>::of(ctx);
@@ -46,25 +52,25 @@ impl StatelessWidget for EditorArea {
             };
             let shown_tab = if settings {
                 Some(Workspace::SETTINGS_TAB)
+            } else if diff_active {
+                Some(Workspace::DIFF_TAB)
             } else {
                 shown.as_ref().map(|(document, _)| document.id)
             };
             auto_save.switched(shown_tab, documents);
         }
+        let find = ProviderHandle::<Workspace>::of(ctx).read().find_state();
         let mut column = vec![TabBar.boxed()];
         let body: AnyWidget = match shown {
             _ if settings => SettingsPage.notype(),
+            _ if diff_active => DiffView.notype(),
             Some((document, path)) => {
                 column.push(Breadcrumb::new(Rc::clone(&document), path).boxed());
-                // The mark floats over the corner of the text and takes no room from it.
+                // The Find bar and LSP badge float over the top-right corner of the text; opening
+                // Find smoothly pushes the LSP badge down so it is never obscured.
                 Stack::new()
                     .add_child(EditorPane::new(document))
-                    .add_child(
-                        Positioned::new()
-                            .top(BADGE_TOP)
-                            .right(BADGE_RIGHT)
-                            .child(LspBadge),
-                    )
+                    .add_child(FindOverlay::new(find))
                     .notype()
             }
             None => SizedBox::new()
@@ -82,7 +88,7 @@ impl StatelessWidget for EditorArea {
         };
         column.push(Expanded::new().child(body).boxed());
         if problems_open {
-            // The third panel, under the editor, whose top edge is dragged to make it taller or shorter.
+            // The panel of problems, under the editor, whose top edge is dragged to resize.
             column.push(
                 Container::new()
                     .color(theme.editor)
@@ -96,6 +102,25 @@ impl StatelessWidget for EditorArea {
                             .handle_outset(4.0)
                             .direction(Direction::TOP)
                             .child(ProblemsPanel),
+                    )
+                    .boxed(),
+            );
+        }
+        if terminal_open {
+            // Standalone terminal panel under the editor, whose top edge is dragged to resize.
+            column.push(
+                Container::new()
+                    .color(theme.editor)
+                    .child(
+                        Resizable::new()
+                            .height(TerminalPanel::PANEL_HEIGHT)
+                            .width(f32::MAX)
+                            .min_height(TerminalPanel::PANEL_MIN)
+                            .max_height(TerminalPanel::PANEL_MAX)
+                            .handle_thickness(10.0)
+                            .handle_outset(4.0)
+                            .direction(Direction::TOP)
+                            .child(TerminalPanel),
                     )
                     .boxed(),
             );

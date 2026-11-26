@@ -16,6 +16,7 @@ use aimer::input::{ControllerListener, TextEditingController};
 
 use crate::services::cargo::check::Severity;
 use crate::services::cargo::model::Manifest;
+use crate::services::cargo::schema::ManifestKind;
 use crate::ui::components::popup::Redraw;
 use crate::services::lsp::{Diagnostic, Lsp, Weight};
 
@@ -134,9 +135,9 @@ impl ProblemLines {
     }
 
     /// How long after the last edit of a manifest it is checked again.
-    pub const MANIFEST_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+    pub const MANIFEST_DELAY: aimer::time::Duration = aimer::time::Duration::from_millis(300);
 
-    /// As [`ProblemLines::attach`], for a manifest: nothing is asked of a server, and the text is checked by the schema, now and a moment
+    /// As [`ProblemLines::attach`], for a `Cargo.toml` manifest: nothing is asked of a server, and the text is checked by the schema, now and a moment
     /// after each edit.
     pub fn attach_manifest(
         self: &Rc<Self>,
@@ -144,6 +145,19 @@ impl ProblemLines {
         controller: TextEditingController,
         colors: LineColors,
     ) {
+        self.attach_manifest_kind(ManifestKind::Cargo, path, controller, colors);
+    }
+
+    /// As [`ProblemLines::attach_manifest`], for any supported Rust/Aimer TOML configuration schema.
+    pub fn attach_manifest_kind(
+        self: &Rc<Self>,
+        kind: ManifestKind,
+        path: PathBuf,
+        controller: TextEditingController,
+        colors: LineColors,
+    ) {
+        self.manifest.set_kind(kind);
+        self.manifest.set_path(&path);
         let recolored = self
             .context
             .borrow()
@@ -179,7 +193,7 @@ impl ProblemLines {
 
     /// Checks the manifest after `delay`, unless another check is wanted by then. Where there is no runtime there is no moment, and nothing
     /// is done.
-    fn schedule(self: &Rc<Self>, delay: std::time::Duration) {
+    fn schedule(self: &Rc<Self>, delay: aimer::time::Duration) {
         let Some(venus) = aimer::Venus::current() else {
             return;
         };

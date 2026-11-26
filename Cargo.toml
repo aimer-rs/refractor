@@ -9,10 +9,12 @@ path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-aimer = {git="https://github.com/Cottons29/aimer.git", branch = "main", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device"] }
+aimer = {git="https://github.com/Cottons29/aimer.git", branch = "main", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
 # Uncomment this to do local development
 # aimer = { path = "../aimer", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device"] }
-
+# Uncomment this to do local development
+saltty = { path = "../Saltty" }
+# saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" }
 
 arborium = { version = "2.18.0", default-features = false, features = ["lang-rust", "lang-toml", "lang-markdown", "lang-json","lang-html"] }
 lsp-types = "=0.97.0"
@@ -31,5 +33,10 @@ opt-level = 3
 [profile.dev.package.aimer_simd]
 opt-level = 3
 
-[profile.dev.package.arborium]
-opt-level = 2
+
+[profile.release]
+strip = true
+debug = "line-tables-only"
+lto = true
+codegen-units = 1
+opt-level = 3

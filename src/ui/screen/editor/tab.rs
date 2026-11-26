@@ -1,15 +1,15 @@
 use super::context_menu::show_tab_menu;
 use super::file_row::change_color;
 use super::tab_drag::{DraggedTab, TabAutoScroll, TabDragArea};
+use crate::model::workspace::Workspace;
+use crate::services::git::Change;
 use crate::ui::components::dot::dot;
 use crate::ui::components::icon::{icon, material};
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;
 use crate::ui::file_icons::file_icon;
 use crate::ui::fonts;
-use crate::services::git::Change;
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::Workspace;
 use aimer::dnd::{DragSession, DragTarget, DragTargetState};
 use aimer::events::pointer::PointerButton;
 use aimer::input::gesture::GestureEvent;
@@ -17,7 +17,7 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Icons, ProviderContext,
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Icons, Padding, ProviderContext,
     ProviderHandle, Row, SizedBox, State, StateView, StatefulWidget, StatelessWidget, Text, Widget,
 };
 use std::path::PathBuf;
@@ -41,6 +41,8 @@ pub struct Tab {
     pinned: bool,
     /// Whether the tab is the settings and not a file: it has a gear for an icon and no changes to show.
     settings: bool,
+    /// Whether the tab is the diff viewer and not a file.
+    diff: bool,
     /// Tab bar edge auto-scroller started when a tab drag begins.
     auto_scroll: Option<Rc<TabAutoScroll>>,
 }
@@ -63,6 +65,7 @@ impl Tab {
             active,
             pinned,
             settings: false,
+            diff: false,
             auto_scroll: Some(auto_scroll),
         }
     }
@@ -77,6 +80,22 @@ impl Tab {
             active,
             pinned: false,
             settings: true,
+            diff: false,
+            auto_scroll: None,
+        }
+    }
+
+    /// The tab of the diff viewer, which is not an editable file.
+    pub fn diff(title: impl Into<String>, active: bool) -> Self {
+        Self {
+            id: Workspace::DIFF_TAB,
+            index: 0,
+            name: title.into(),
+            path: PathBuf::new(),
+            active,
+            pinned: false,
+            settings: false,
+            diff: true,
             auto_scroll: None,
         }
     }
@@ -107,6 +126,8 @@ impl StatelessWidget for Tab {
         let letter = change.and_then(Change::letter);
         let label = name.clone();
         let settings = self.settings;
+        let diff = self.diff;
+        let special = settings || diff;
         let auto_scroll = self.auto_scroll.clone();
         // A dot while there are changes, which turns into the cross (or unpin for pinned tabs) under the pointer;
         // a pin icon when pinned (pressing it unpins), or the cross otherwise.
@@ -138,6 +159,8 @@ impl StatelessWidget for Tab {
         let make_body = move |drop_side: Option<bool>| {
             let leading: AnyWidget = if settings {
                 icon(Icons::SETTINGS, 15, color).notype()
+            } else if diff {
+                icon(Icons::GIT_COMPARE_ARROWS, 15, color).notype()
             } else {
                 material(file_icon(&label), 16).notype()
             };
@@ -156,7 +179,7 @@ impl StatelessWidget for Tab {
             }
             let show = show.clone();
             let name_menu = name_menu.clone();
-            let drag_data = (!settings).then(|| DraggedTab {
+            let drag_data = (!special).then(|| DraggedTab {
                 id,
                 index,
                 pinned,
@@ -204,16 +227,15 @@ impl StatelessWidget for Tab {
             if has_border {
                 look = look.border(border);
             }
-            SizedBox::new().height(HEIGHT).box_child(
-                Container::new()
-                    .padding(LayoutSpacing::new().bottom(if active { 0 } else { 2 }))
-                    .box_decoration(look)
-                    .child(
-                        Row::new()
-                            .vertical_alignment(BoxAlignment::Center)
-                            .children([name_button.boxed(), close_button.clone().boxed()]),
-                    ),
-            )
+            Container::new()
+                .height(HEIGHT)
+                .padding(LayoutSpacing::new().bottom(if active { 0 } else { 2 }))
+                .box_decoration(look)
+                .box_child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .children([name_button.boxed(), close_button.clone().boxed()]),
+                )
         };
         let tab_box: AnyWidget = if settings {
             make_body(None).notype()
@@ -330,17 +352,15 @@ impl State<TabActionButton> for TabActionButtonState {
                         }
                     })
                     .child(
-                        Container::new()
-                            .padding(pad(0, 12, 0, 6))
-                            .child(
-                                Row::new()
-                                    .vertical_alignment(BoxAlignment::Center)
-                                    .children([SizedBox::new()
-                                        .width(14)
-                                        .height(14)
-                                        .box_child(end)
-                                        .boxed()]),
-                            ),
+                        Padding::new().padding(pad(0, 12, 0, 6)).child(
+                            Row::new()
+                                .vertical_alignment(BoxAlignment::Center)
+                                .children([SizedBox::new()
+                                    .width(14)
+                                    .height(14)
+                                    .box_child(end)
+                                    .boxed()]),
+                        ),
                     ),
             )
     }

@@ -2,6 +2,7 @@
 //! name, going to where it is defined and renaming it, after them. Which rows there are is [`crate::ui::editor_menu`]'s to say; this does what
 //! each of them is for.
 
+use crate::model::syntax::SyntaxHighlighter;
 use crate::ui::components::marker::tinted;
 use crate::ui::components::popup::Popup;
 use crate::ui::editor_menu::{Action, Facts, Layout, Row, layout, name_of};
@@ -9,7 +10,6 @@ use crate::ui::fonts;
 use crate::ui::hover::{CardSource, HoverCell};
 use crate::ui::problem_lines::ProblemLines;
 use crate::ui::rename::RenamePrompt;
-use crate::model::syntax::SyntaxHighlighter;
 use crate::ui::theme::CodeTheme;
 use crate::ui::usages::Usages;
 use aimer::input::TextEditingController;
@@ -185,7 +185,11 @@ pub fn target_items(
         return vec![
             ContextMenuItem::new("No installed rustup targets")
                 .enabled(false)
-                .icon(tinted(aimer::Icons::CPU, theme.muted).scene().clone()),
+                .icon(
+                    tinted(aimer::Icons::CPU, theme.muted)
+                        .scene()
+                        .clone(),
+                ),
         ];
     }
     let effective = active.or(host);
@@ -194,16 +198,17 @@ pub fn target_items(
         .map(|triple| {
             let is_default = host == Some(triple.as_str());
             let selected = effective == Some(triple.as_str());
-            let (icon, color) = if selected {
-                (aimer::Icons::CHECK, theme.marker)
-            } else {
-                (aimer::Icons::CPU, theme.muted)
-            };
+
             let run = Rc::clone(&on_select);
             let chosen = (!is_default).then(|| triple.clone());
-            let mut item = ContextMenuItem::new(triple)
-                .icon(tinted(icon, color).scene().clone())
-                .on_select(move || run(chosen.clone()));
+            let mut item = ContextMenuItem::new(triple).on_select(move || run(chosen.clone()));
+            if selected {
+                item = item.icon(
+                    tinted(aimer::Icons::CHECK, theme.marker)
+                        .scene()
+                        .clone(),
+                );
+            }
             if is_default {
                 item = item.hint("default");
             }
@@ -228,6 +233,7 @@ pub fn show_target_menu(
     let active = lsp.target();
     let on_select: Rc<dyn Fn(Option<String>)> = Rc::new(move |target| {
         lsp.set_target(target);
+        store.update(|space| space.touch());
     });
     let _ = aimer::ContextMenu::new()
         .shape(aimer::ContextMenuShape::List)

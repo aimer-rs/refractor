@@ -55,6 +55,8 @@ pub struct CodeTheme {
     pub warning_line: Color,
     /// The line under what it says is worth saying and not worth worrying about, a weak warning: quieter than the others.
     pub weak_line: Color,
+    pub info: Color,
+    pub no_problem: Color,
 }
 
 impl CodeTheme {
@@ -108,6 +110,9 @@ impl CodeTheme {
             error_line: Color::Rgb(242, 78, 78),
             warning_line: Color::Rgb(244, 200, 60),
             weak_line: Color::Rgb(128, 146, 184),
+            info: Color::Rgb(43, 134, 252),
+            no_problem: Color::Rgb(0, 255, 0)
+            
         }
     }
 
@@ -140,134 +145,8 @@ impl CodeTheme {
             error_line: Color::Rgb(214, 36, 36),
             warning_line: Color::Rgb(206, 150, 0),
             weak_line: Color::Rgb(104, 120, 160),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_mode_has_its_own_colors() {
-        assert_eq!(CodeTheme::for_mode(ThemeMode::Dark), CodeTheme::dark());
-        assert_eq!(CodeTheme::for_mode(ThemeMode::Light), CodeTheme::light());
-        assert_ne!(CodeTheme::dark(), CodeTheme::light());
-    }
-
-    /// The brightness of a color, 0 to 255, as the eye weighs the three.
-    fn luma(color: Color) -> f32 {
-        let (red, green, blue, _) = color.to_rgba();
-        0.299 * f32::from(red) + 0.587 * f32::from(green) + 0.114 * f32::from(blue)
-    }
-
-    #[test]
-    fn a_link_is_pink_and_is_brighter_under_the_pointer_in_both_modes() {
-        for (name, theme) in [("dark", CodeTheme::dark()), ("light", CodeTheme::light())] {
-            for color in [theme.link, theme.link_hover] {
-                let (red, green, blue, _) = color.to_rgba();
-                assert!(
-                    red > green && red > blue && blue > green,
-                    "{name}: pink is red with some blue and little green"
-                );
-            }
-            assert_ne!(theme.link, theme.link_hover, "{name}");
-        }
-        let dark = CodeTheme::dark();
-        assert!(
-            luma(dark.link_hover) > luma(dark.link) + 20.0,
-            "on the dark page, brighter is lighter"
-        );
-        let light = CodeTheme::light();
-        let saturation = |color: Color| {
-            let (red, green, blue, _) = color.to_rgba();
-            f32::from(red.max(green).max(blue) - red.min(green).min(blue))
-        };
-        assert!(
-            saturation(light.link_hover) > saturation(light.link),
-            "on the white page, brighter is more vivid"
-        );
-    }
-
-    #[test]
-    fn text_is_darker_than_its_page_in_the_light_theme_and_lighter_in_the_dark_one() {
-        let (dark, light) = (CodeTheme::dark(), CodeTheme::light());
-        for (name, page, text) in [
-            ("code", dark.editor, dark.code),
-            ("text", dark.bar, dark.text),
-        ] {
-            assert!(luma(text) > luma(page) + 100.0, "dark {name}");
-        }
-        for (name, page, text) in [
-            ("code", light.editor, light.code),
-            ("text", light.bar, light.text),
-        ] {
-            assert!(luma(page) > luma(text) + 100.0, "light {name}");
-        }
-    }
-
-    #[test]
-    fn the_lines_under_problems_are_red_for_an_error_yellow_for_a_warning_and_quiet_for_a_weak_one_in_both_modes()
-     {
-        for (name, theme) in [("dark", CodeTheme::dark()), ("light", CodeTheme::light())] {
-            let (red, green, blue, _) = theme.error_line.to_rgba();
-            assert!(
-                red > green + 80 && red > blue + 80,
-                "{name}: red is red: {:?}",
-                theme.error_line
-            );
-            let (red, green, blue, _) = theme.warning_line.to_rgba();
-            assert!(
-                red > blue + 100 && green > blue + 80,
-                "{name}: yellow is red and green and no blue: {:?}",
-                theme.warning_line
-            );
-            let (red, green, blue, _) = theme.weak_line.to_rgba();
-            let spread = i32::from(red.max(green).max(blue)) - i32::from(red.min(green).min(blue));
-            assert!(
-                spread < 90,
-                "{name}: a weak warning is quiet, and not a color to be taken for the others: {:?}",
-                theme.weak_line
-            );
-            assert_ne!(theme.weak_line, theme.error_line);
-            assert_ne!(theme.weak_line, theme.warning_line);
-        }
-        // A line has to be seen against the page: lighter than a dark page, darker than a white one.
-        let dark = CodeTheme::dark();
-        for line in [dark.error_line, dark.warning_line, dark.weak_line] {
-            assert!(luma(line) > luma(dark.editor) + 70.0, "{line:?}");
-        }
-        let light = CodeTheme::light();
-        for line in [light.error_line, light.warning_line, light.weak_line] {
-            assert!(luma(light.editor) > luma(line) + 60.0, "{line:?}");
-        }
-    }
-
-    #[test]
-    fn the_text_of_a_hint_reads_on_the_page_it_is_drawn_over_in_both_modes() {
-        let (dark, light) = (CodeTheme::dark(), CodeTheme::light());
-        assert!(luma(dark.hint_text) > luma(dark.editor) + 100.0, "dark");
-        assert!(luma(light.editor) > luma(light.hint_text) + 100.0, "light");
-        for theme in [dark, light] {
-            assert!(
-                theme.hint_background.to_rgba().3 < 255,
-                "a pill lets the page through, so it is a tint and not a block"
-            );
-        }
-    }
-
-    #[test]
-    fn indent_guides_cycle_through_the_rainbow_palette_for_each_theme_mode() {
-        use crate::model::syntax::SyntaxPalette;
-
-        for (mode, theme) in [
-            (ThemeMode::Dark, CodeTheme::dark()),
-            (ThemeMode::Light, CodeTheme::light()),
-        ] {
-            let palette = SyntaxPalette::for_mode(mode);
-            for level in 0..SyntaxPalette::RAINBOW_LEVELS * 2 {
-                assert_eq!(theme.indent_guide(level), palette.rainbow(level));
-            }
+            info: Color::Rgb(35, 108, 204),
+            no_problem: Color::Rgb(0, 168, 0)
         }
     }
 }

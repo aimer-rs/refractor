@@ -5,9 +5,51 @@
 //! copy of the schema.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::Value;
+
+/// Which Rust/Aimer TOML configuration schema applies to a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManifestKind {
+    Cargo,
+    Aimer,
+    CargoConfig,
+    Toolchain,
+    Rustfmt,
+    Clippy,
+    RustAnalyzer,
+    Deny,
+    Cross,
+}
+
+impl ManifestKind {
+    /// Identifies the schema for `path`, if it is a known Cargo, Aimer, or Rust tooling config file.
+    pub fn of_path(path: &Path) -> Option<Self> {
+        let name = path.file_name()?.to_str()?;
+        match name {
+            "Cargo.toml" => Some(Self::Cargo),
+            "Aimer.toml" => Some(Self::Aimer),
+            "rust-toolchain" | "rust-toolchain.toml" => Some(Self::Toolchain),
+            "rustfmt.toml" | ".rustfmt.toml" => Some(Self::Rustfmt),
+            "clippy.toml" | ".clippy.toml" => Some(Self::Clippy),
+            "rust-analyzer.toml" | ".rust-analyzer.toml" => Some(Self::RustAnalyzer),
+            "deny.toml" | ".deny.toml" => Some(Self::Deny),
+            "Cross.toml" => Some(Self::Cross),
+            "config" | "config.toml"
+                if path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(|p| p.to_str())
+                    == Some(".cargo") =>
+            {
+                Some(Self::CargoConfig)
+            }
+            _ => None,
+        }
+    }
+}
 
 /// The schema, as JSON that is parsed once.
 pub struct Schema {
@@ -38,11 +80,76 @@ static NOTHING: Value = Value::Null;
 impl Schema {
     /// The Cargo manifest schema.
     pub fn cargo() -> &'static Schema {
-        static CARGO: OnceLock<Schema> = OnceLock::new();
-        CARGO.get_or_init(|| {
-            Schema::parse(include_str!("manifest.schema.json"))
-                .expect("the bundled manifest schema is JSON")
-        })
+        Self::for_kind(ManifestKind::Cargo)
+    }
+
+    /// The bundled JSON schema for `kind`, parsed once and cached for the process lifetime.
+    pub fn for_kind(kind: ManifestKind) -> &'static Schema {
+        match kind {
+            ManifestKind::Cargo => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("manifest.schema.json"))
+                        .expect("the bundled Cargo manifest schema is valid JSON")
+                })
+            }
+            ManifestKind::Aimer => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/aimer.schema.json"))
+                        .expect("the bundled Aimer manifest schema is valid JSON")
+                })
+            }
+            ManifestKind::CargoConfig => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/cargo-config.schema.json"))
+                        .expect("the bundled .cargo/config.toml schema is valid JSON")
+                })
+            }
+            ManifestKind::Toolchain => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/toolchain.schema.json"))
+                        .expect("the bundled rust-toolchain.toml schema is valid JSON")
+                })
+            }
+            ManifestKind::Rustfmt => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/rustfmt.schema.json"))
+                        .expect("the bundled rustfmt.toml schema is valid JSON")
+                })
+            }
+            ManifestKind::Clippy => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/clippy.schema.json"))
+                        .expect("the bundled clippy.toml schema is valid JSON")
+                })
+            }
+            ManifestKind::RustAnalyzer => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/rust-analyzer.schema.json"))
+                        .expect("the bundled rust-analyzer.toml schema is valid JSON")
+                })
+            }
+            ManifestKind::Deny => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/deny.schema.json"))
+                        .expect("the bundled deny.toml schema is valid JSON")
+                })
+            }
+            ManifestKind::Cross => {
+                static SCHEMA: OnceLock<Schema> = OnceLock::new();
+                SCHEMA.get_or_init(|| {
+                    Schema::parse(include_str!("schemas/cross.schema.json"))
+                        .expect("the bundled Cross.toml schema is valid JSON")
+                })
+            }
+        }
     }
 
     /// A schema from its JSON text.
@@ -476,5 +583,36 @@ mod tests {
         assert!(describe(schema, &features).contains("table"));
         let (elements, _) = found(schema.walk(&["bin", "[]"]));
         assert!(!elements.is_empty(), "an array of tables has elements");
+    }
+
+    #[test]
+    fn recognizes_all_supported_rust_and_aimer_config_files_and_loads_their_schemas() {
+        let cases = [
+            ("/p/Cargo.toml", Some(ManifestKind::Cargo)),
+            ("/p/Aimer.toml", Some(ManifestKind::Aimer)),
+            ("/p/.cargo/config.toml", Some(ManifestKind::CargoConfig)),
+            ("/p/.cargo/config", Some(ManifestKind::CargoConfig)),
+            ("/p/config.toml", None),
+            ("/p/rust-toolchain.toml", Some(ManifestKind::Toolchain)),
+            ("/p/rust-toolchain", Some(ManifestKind::Toolchain)),
+            ("/p/rustfmt.toml", Some(ManifestKind::Rustfmt)),
+            ("/p/.rustfmt.toml", Some(ManifestKind::Rustfmt)),
+            ("/p/clippy.toml", Some(ManifestKind::Clippy)),
+            ("/p/.clippy.toml", Some(ManifestKind::Clippy)),
+            ("/p/rust-analyzer.toml", Some(ManifestKind::RustAnalyzer)),
+            ("/p/.rust-analyzer.toml", Some(ManifestKind::RustAnalyzer)),
+            ("/p/deny.toml", Some(ManifestKind::Deny)),
+            ("/p/.deny.toml", Some(ManifestKind::Deny)),
+            ("/p/Cross.toml", Some(ManifestKind::Cross)),
+            ("/p/Cargo.lock", None),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(ManifestKind::of_path(Path::new(path)), expected, "{path}");
+            if let Some(kind) = expected {
+                let schema = Schema::for_kind(kind);
+                let (root, _) = found(schema.walk(&[] as &[&str]));
+                assert!(!Schema::keys_of(&root).is_empty(), "{kind:?} has root keys");
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@
 use aimer::lottie::{Composition, Lottie, LottieScene};
 use aimer::{State, StateUpdater, StateView, StatefulWidget, Venus, Widget};
 use std::sync::Arc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 /// How long between one picture of the spinner and the next.
 const FRAME: Duration = Duration::from_millis(66);
@@ -62,6 +62,6 @@ impl State<Spinner> for SpinnerState {
             .width(this.size)
             .height(this.size)
             .playing(true)
-            .box_animation(scene)
+            .animation(scene)
     }
 }

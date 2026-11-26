@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use aimer::time::Duration;
 
 /// How long a server is given to answer before the keywords are shown in its place, until it does. The first answer
 /// of a server that is still loading the project may be a long way off, and a menu that is not there for that long

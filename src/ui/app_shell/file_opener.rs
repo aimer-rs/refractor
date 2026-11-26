@@ -1,5 +1,6 @@
+use crate::services::recent_workspaces::RecentWorkspaces;
 use crate::services::session::Session;
-use crate::model::workspace::{Workspace, notifier, refresh_status};
+use crate::model::workspace::{Workspace, notifier, open_workspace, refresh_status};
 use aimer::events::file_open::{self, FileGuard};
 use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, State, StateView, StatefulWidget, Venus,
@@ -51,22 +52,23 @@ impl State<FileOpener> for FileOpenerState {
             open(&handler_store, paths, false)
         }));
 
-        // What was open when the folder was last used comes back. With nothing to bring back, the folder's own
-        // entry point is opened: an editor that starts on an empty page has nothing to show of itself.
-        if !Session::restore_from_disk(&store) {
-            let notify = notifier(&store);
-            store.update(|space| {
-                let main = space.root.join("src").join("main.rs");
-                if space.documents.is_empty() && main.is_file() {
-                    let _ = space.open(&main, notify);
-                }
-            });
+        // Only restore session and watch git/session when a workspace is already open on launch;
+        // otherwise the Workspaces welcome screen waits for the user to pick or open a folder.
+        if store.read().has_workspace {
+            let root = store.read().root.clone();
+            RecentWorkspaces::record_and_save(&root);
+            if !Session::restore_from_disk(&store) {
+                let notify = notifier(&store);
+                store.update(|space| {
+                    let main = space.root.join("src").join("main.rs");
+                    if space.documents.is_empty() && main.is_file() {
+                        let _ = space.open(&main, notify);
+                    }
+                });
+            }
+            Session::keep(store.clone());
+            refresh_status(&store);
         }
-        // What is open is written down when it changes, from here on and not before: a session is not written over
-        // by the empty editor that was there until it was brought back.
-        Session::keep(store.clone());
-
-        refresh_status(&store);
 
         // The store is not changed while the tree is still being built: the file that launched the app
         // is claimed once this frame is done.
@@ -128,19 +130,29 @@ fn open(store: &ProviderHandle<Workspace>, paths: &[PathBuf], launching: bool) -
     let mut taken = false;
     for path in paths {
         if path.is_dir() {
-            let mut current = PathBuf::new();
-            store.update(|space| current = space.root.clone());
-            match folder_action(&current, path, launching) {
-                FolderAction::Keep => taken = true,
-                FolderAction::Adopt => {
-                    store.update(|space| space.set_root(path.clone()));
-                    Session::restore_from_disk(store);
-                    refresh_status(store);
-                    taken = true;
+            let (has_workspace, current) = {
+                let space = store.read();
+                (space.has_workspace, space.root.clone())
+            };
+            if !has_workspace {
+                open_workspace(store, path.clone());
+                taken = true;
+            } else {
+                match folder_action(&current, path, launching) {
+                    FolderAction::Keep => taken = true,
+                    FolderAction::Adopt => {
+                        open_workspace(store, path.clone());
+                        taken = true;
+                    }
+                    FolderAction::NewWindow => taken |= open_new_window(path),
                 }
-                FolderAction::NewWindow => taken |= open_new_window(path),
             }
         } else if is_source(path) {
+            if !store.read().has_workspace
+                && let Some(parent) = path.parent()
+            {
+                open_workspace(store, parent.to_path_buf());
+            }
             let notify = notifier(store);
             store.update(|space| taken |= space.open(path, notify).is_ok());
         }

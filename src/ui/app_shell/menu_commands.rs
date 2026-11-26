@@ -30,6 +30,9 @@ impl AimerKeyChord {
     /// The chord of `File > Open Folder…`.
     const OPEN_FOLDER_CHORD: &str = "CmdOrCtrl+Shift+O";
 
+    /// The chord of `File > Close Workspace`.
+    const CLOSE_WORKSPACE_CHORD: &str = "CmdOrCtrl+Shift+W";
+
     /// The chord of `File > Copy Path`.
     const COPY_PATH_CHORD: &str = TreeAction::CopyPath.chord().expect("chord");
 
@@ -44,17 +47,26 @@ impl AimerKeyChord {
     /// The chord of `File > Delete`.
     const DELETE_CHORD: &str = TreeAction::Delete.chord().expect("chord");
 
-    /// The chord of `Navigation > Focus File Tree` (toggles between file tree and editor).
+    /// The chord of `Navigation > Focus Editor`.
+    const FOCUS_EDITOR_CHORD: &str = "CmdOrCtrl+0";
+
+    /// The chord of `Navigation > Focus File Tree`.
     const FOCUS_TREE_CHORD: &str = "CmdOrCtrl+1";
 
+    /// The chord of `Navigation > Toggle Terminal`.
+    const TOGGLE_TERMINAL_CHORD: &str = "CmdOrCtrl+`";
+
     /// The chord of `Navigation > Previous Tab`.
-    const PREV_TAB_CHORD: &str = "CmdOrCtrl+Left";
+    const PREV_TAB_CHORD: &str = "CmdOrCtrl+[";
 
     /// The chord of `Navigation > Next Tab`.
-    const NEXT_TAB_CHORD: &str = "CmdOrCtrl+Right";
+    const NEXT_TAB_CHORD: &str = "CmdOrCtrl+]";
 
     /// The chord of `Navigation > Close Tab`.
     const CLOSE_TAB_CHORD: &str = "CmdOrCtrl+W";
+
+    /// The chord of `Navigation > Find…`.
+    const FIND_CHORD: &str = "CmdOrCtrl+F";
 
     /// The chord of `Navigation > Go to Line/Column…`.
     const GO_TO_LINE_CHORD: &str = "CmdOrCtrl+L";
@@ -83,10 +95,14 @@ enum GitAction {
 /// A command from the `Navigation` menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NavAction {
-    ToggleFileTree,
+    FocusEditor,
+    FocusFileTree,
+    ToggleTerminal,
+    CloseWorkspace,
     PreviousTab,
     NextTab,
     CloseTab,
+    Find,
     GoToLine,
 }
 
@@ -139,6 +155,11 @@ pub fn install() {
                         AimerKeyChord::OPEN_FOLDER_CHORD,
                         || pick(true),
                     )
+                    .item(
+                        "Close Workspace",
+                        AimerKeyChord::CLOSE_WORKSPACE_CHORD,
+                        || dispatch_nav_action(NavAction::CloseWorkspace),
+                    )
                     .separator()
                     .item(
                         TreeAction::CopyPath.label(mac),
@@ -164,8 +185,14 @@ pub fn install() {
             )
             .menu(
                 Menu::new("Navigation")
+                    .item("Focus Editor", AimerKeyChord::FOCUS_EDITOR_CHORD, || {
+                        dispatch_nav_action(NavAction::FocusEditor)
+                    })
                     .item("Focus File Tree", AimerKeyChord::FOCUS_TREE_CHORD, || {
-                        dispatch_nav_action(NavAction::ToggleFileTree)
+                        dispatch_nav_action(NavAction::FocusFileTree)
+                    })
+                    .item("Toggle Terminal", AimerKeyChord::TOGGLE_TERMINAL_CHORD, || {
+                        dispatch_nav_action(NavAction::ToggleTerminal)
                     })
                     .separator()
                     .item("Previous Tab", AimerKeyChord::PREV_TAB_CHORD, || {
@@ -179,6 +206,9 @@ pub fn install() {
                         dispatch_nav_action(NavAction::CloseTab)
                     })
                     .separator()
+                    .item("Find\u{2026}", AimerKeyChord::FIND_CHORD, || {
+                        dispatch_nav_action(NavAction::Find)
+                    })
                     .item(
                         "Go to Line/Column\u{2026}",
                         AimerKeyChord::GO_TO_LINE_CHORD,
@@ -467,10 +497,14 @@ impl State<MenuCommands> for MenuCommandsState {
                 crate::model::workspace::run_tree_action(action, target, &store);
             }),
             Rc::new(move |action| match action {
-                NavAction::ToggleFileTree => nav_store.update(|space| space.toggle_tree_focus()),
+                NavAction::FocusEditor => nav_store.update(|space| space.focus_editor()),
+                NavAction::FocusFileTree => nav_store.update(|space| space.focus_file_tree()),
+                NavAction::ToggleTerminal => nav_store.update(|space| space.toggle_terminal()),
+                NavAction::CloseWorkspace => nav_store.update(|space| space.close_workspace()),
                 NavAction::PreviousTab => nav_store.update(|space| space.step_tab(-1)),
                 NavAction::NextTab => nav_store.update(|space| space.step_tab(1)),
                 NavAction::CloseTab => nav_store.update(|space| space.close_active_tab()),
+                NavAction::Find => nav_store.read().open_find(),
                 NavAction::GoToLine => nav_store.read().open_go_to_line(),
             }),
             Rc::new(move |action| {
@@ -535,7 +569,9 @@ mod tests {
             AimerKeyChord::SHOW_IN_FILE_MANAGER_CHORD,
             AimerKeyChord::RENAME_CHORD,
             AimerKeyChord::DELETE_CHORD,
+            AimerKeyChord::FOCUS_EDITOR_CHORD,
             AimerKeyChord::FOCUS_TREE_CHORD,
+            AimerKeyChord::TOGGLE_TERMINAL_CHORD,
             AimerKeyChord::PREV_TAB_CHORD,
             AimerKeyChord::NEXT_TAB_CHORD,
             AimerKeyChord::CLOSE_TAB_CHORD,
@@ -600,10 +636,13 @@ mod tests {
             assert_eq!(
                 titles,
                 [
+                    "Focus Editor",
                     "Focus File Tree",
+                    "Toggle Terminal",
                     "Previous Tab",
                     "Next Tab",
                     "Close Tab",
+                    "Find\u{2026}",
                     "Go to Line/Column\u{2026}",
                 ]
             );
@@ -636,6 +675,7 @@ mod tests {
                     "New Folder",
                     "Open\u{2026}",
                     "Open Folder\u{2026}",
+                    "Close Workspace",
                     "Copy Path",
                     TreeAction::ShowInFileManager.label(mac),
                     "Rename\u{2026}",
@@ -784,7 +824,9 @@ mod tests {
             noop_reformat(),
         );
         for (chord_str, expected) in [
-            (AimerKeyChord::FOCUS_TREE_CHORD, NavAction::ToggleFileTree),
+            (AimerKeyChord::FOCUS_EDITOR_CHORD, NavAction::FocusEditor),
+            (AimerKeyChord::FOCUS_TREE_CHORD, NavAction::FocusFileTree),
+            (AimerKeyChord::TOGGLE_TERMINAL_CHORD, NavAction::ToggleTerminal),
             (AimerKeyChord::PREV_TAB_CHORD, NavAction::PreviousTab),
             (AimerKeyChord::NEXT_TAB_CHORD, NavAction::NextTab),
             (AimerKeyChord::CLOSE_TAB_CHORD, NavAction::CloseTab),

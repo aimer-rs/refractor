@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::input::HoverSpot;

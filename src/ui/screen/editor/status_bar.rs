@@ -1,21 +1,28 @@
-use super::progress_bar::MacProgressBar;
+use super::context_menu::show_target_menu;
+use super::progress_bar::ProgressBar;
+use crate::model::document::{Document, Language};
+use crate::model::workspace::Workspace;
+use crate::services::lsp::{Status, Summary};
 use crate::ui::components::icon::{icon, icon_stroked};
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;
-use crate::model::document::Document;
 use crate::ui::fonts;
-use crate::services::lsp::{Status, Summary};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::Workspace;
+use aimer::animation::AnimatedSwitcher;
+use aimer::decoration::Decoration;
+use aimer::events::pointer::PointerButton;
 use aimer::input::ControllerListener;
-use aimer::style::{LayoutSpacing, TextOverflow, Theme};
+use aimer::input::gesture::GestureEvent;
+use aimer::input::gesture::gesture_detector::GestureDetector;
+use aimer::input::mouse_region::MouseRegion;
+use aimer::style::{BorderRadius, LayoutSpacing, TextOverflow, Theme};
 use aimer::{
     BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key,
-    ProviderContext, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget,
-    StatelessWidget, Text, Venus, Widget, ZeroSizedBox,
+    ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget,
+    StatelessWidget, Text, Venus, Widget, ZeroSizedBox, list,
 };
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 /// How tall the bar is.
 const HEIGHT: u32 = 26;
@@ -88,8 +95,11 @@ impl StatelessWidget for StatusBar {
                 .map(|branch| (branch, space.git_dirty()))
         });
         let message = ctx.select::<Workspace, Option<String>>(|space| space.message.clone());
-        let server =
-            ctx.select::<Workspace, Option<crate::services::lsp::Summary>>(|space| space.lsp_summary());
+        let server = ctx.select::<Workspace, Option<crate::services::lsp::Summary>>(|space| {
+            space.lsp_summary()
+        });
+        let target = ctx.select::<Workspace, Option<String>>(|space| space.lsp_target());
+        let terminal_count = ctx.select::<Workspace, usize>(|space| space.terminals().len());
         let small = fonts::ui().font_size(12).color(theme.muted);
 
         let mut left = Vec::new();
@@ -118,10 +128,23 @@ impl StatelessWidget for StatusBar {
                     .boxed(),
             );
         }
-        let right: aimer::AnyWidget = match document {
-            Some(document) => CaretStatus::new(document).notype(),
-            None => SizedBox::new().width(1).notype(),
-        };
+        let is_rust = document
+            .as_ref()
+            .is_some_and(|doc| doc.language == Language::Rust);
+        let mut right_items = Vec::new();
+        if terminal_count > 0 {
+            right_items.push(TerminalStatusButton::new(terminal_count).boxed());
+        }
+        if let Some(document) = document {
+            right_items.push(CaretStatus::new(document).boxed());
+            if is_rust {
+                right_items.push(TargetButton::new(target).boxed());
+            }
+        }
+        let right = Row::new()
+            .vertical_alignment(BoxAlignment::Center)
+            .gaps(LayoutSpacing::all(6))
+            .children(right_items);
         Column::new().children([
             rule::horizontal(theme.divider).boxed(),
             Container::new()
@@ -146,6 +169,79 @@ impl StatelessWidget for StatusBar {
                         ]),
                 ),
         ])
+    }
+}
+
+/// Clickable terminal button placed at the left of the right-side status bar group, styled to
+/// match [`TargetButton`]; clicking it toggles the terminal panel.
+#[derive(Clone, StatefulWidget)]
+struct TerminalStatusButton {
+    key: Option<Key>,
+    count: usize,
+}
+
+impl TerminalStatusButton {
+    fn new(count: usize) -> Self {
+        Self {
+            key: Some(Key::from("status-bar-terminal-button")),
+            count,
+        }
+    }
+}
+
+struct TerminalStatusButtonState {
+    count: usize,
+    hovered: bool,
+}
+
+impl State<TerminalStatusButton> for TerminalStatusButtonState {
+    fn create(widget: TerminalStatusButton) -> Self {
+        Self {
+            count: widget.count,
+            hovered: false,
+        }
+    }
+
+    fn adopt_config_from(&mut self, new: Self) {
+        self.count = new.count;
+    }
+
+    fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
+        let theme = *CodeTheme::of(ctx);
+        let store = ProviderHandle::<Workspace>::of(ctx);
+        let (fg, bg) = target_button_colors(theme, this.hovered);
+        let enter = this.clone();
+        let exit = this.clone();
+        MouseRegion::new()
+            .on_hover_enter(move || enter.set_state(|state| state.hovered = true))
+            .on_hover_exit(move || exit.set_state(|state| state.hovered = false))
+            .child(
+                GestureDetector::new()
+                    .on_gesture(move |event: GestureEvent| {
+                        if let GestureEvent::Tap { pointer } = event
+                            && pointer.button == PointerButton::Primary
+                        {
+                            store.update(|space| space.toggle_terminal());
+                        }
+                    })
+                    .child(
+                        Container::new()
+                            .margin(pad(4, 0, 4, 0))
+                            .padding(pad(2, 5, 2, 5))
+                            .decoration([BorderRadius::all(4).notype(), bg.notype()])
+                            .child(
+                                Row::new()
+                                    .vertical_alignment(BoxAlignment::Center)
+                                    .gaps(LayoutSpacing::all(4))
+                                    .children([
+                                        icon(Icons::TERMINAL, 13, fg).boxed(),
+                                        Text::new(this.count.to_string())
+                                            .text_style(fonts::ui().font_size(12).color(fg))
+                                            .boxed(),
+                                    ]),
+                            ),
+                    ),
+            )
     }
 }
 
@@ -226,13 +322,24 @@ impl State<LspStatusSlot> for LspStatusSlotState {
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
+
         match &this.displayed {
             LspIndicator::None => ZeroSizedBox.notype(),
-            LspIndicator::Starting => MacProgressBar::new(None).notype(),
-            LspIndicator::Working(fraction) => MacProgressBar::new(*fraction).notype(),
-            LspIndicator::Ready => {
-                icon_stroked(Icons::PACKAGE_CHECK, 12, light_pink(&theme), 1.75).notype()
-            }
+            LspIndicator::Starting => ProgressBar::new(None).notype(),
+            LspIndicator::Working(fraction) => ProgressBar::new(*fraction).notype(),
+            LspIndicator::Ready => Row::new()
+                .vertical_alignment(BoxAlignment::Center)
+                .children([
+                    Text::new("Language server: Ready")
+                        .text_style(
+                            fonts::ui()
+                                .font_size(12)
+                                .color(theme.muted)
+                                .text_overflow(TextOverflow::Ellipsis),
+                        )
+                        .notype(),
+                ])
+                .notype(),
             LspIndicator::Failed(why) => Text::new(why.clone())
                 .text_style(
                     fonts::ui()
@@ -315,6 +422,91 @@ impl State<CaretStatus> for CaretStatusState {
                     .text_style(small)
                     .boxed(),
             ])
+    }
+}
+
+/// Returns `(foreground, background)` colors for the status-bar target button.
+fn target_button_colors(theme: CodeTheme, hovered: bool) -> (Color, Color) {
+    if hovered {
+        (theme.muted, theme.hover.with_alpha(0.05))
+    } else {
+        (theme.muted, Color::Transparent)
+    }
+}
+
+/// Clickable CPU button placed after `Rust` in the status bar to switch the project-wide
+/// `rustup` target used by `rust-analyzer`.
+#[derive(Clone, StatefulWidget)]
+struct TargetButton {
+    key: Option<Key>,
+    target: Option<String>,
+}
+
+impl TargetButton {
+    fn new(target: Option<String>) -> Self {
+        Self {
+            key: Some(Key::from("status-bar-target-button")),
+            target,
+        }
+    }
+}
+
+struct TargetButtonState {
+    target: Option<String>,
+    hovered: bool,
+}
+
+impl State<TargetButton> for TargetButtonState {
+    fn create(widget: TargetButton) -> Self {
+        Self {
+            target: widget.target,
+            hovered: false,
+        }
+    }
+
+    fn adopt_config_from(&mut self, new: Self) {
+        self.target = new.target;
+    }
+
+    fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
+        let theme = *CodeTheme::of(ctx);
+        let store = ProviderHandle::<Workspace>::of(ctx);
+        let (fg, bg) = target_button_colors(theme, this.hovered);
+        let mut children = vec![icon(Icons::CPU, 13, fg).boxed()];
+        if let Some(triple) = &this.target {
+            children.push(
+                Text::new(triple.clone())
+                    .text_style(fonts::ui().font_size(12).color(fg))
+                    .boxed(),
+            );
+        }
+        let enter = this.clone();
+        let exit = this.clone();
+        MouseRegion::new()
+            .on_hover_enter(move || enter.set_state(|state| state.hovered = true))
+            .on_hover_exit(move || exit.set_state(|state| state.hovered = false))
+            .child(
+                GestureDetector::new()
+                    .on_gesture(move |event: GestureEvent| {
+                        if let GestureEvent::Tap { pointer } = event
+                            && pointer.button == PointerButton::Primary
+                        {
+                            show_target_menu(theme, pointer.pos, store.clone());
+                        }
+                    })
+                    .child(
+                        Container::new()
+                            .margin(pad(4, 0, 4, 0))
+                            .padding(pad(2, 5, 2, 5))
+                            .decoration([BorderRadius::all(4).notype(), bg.notype()])
+                            .child(
+                                Row::new()
+                                    .vertical_alignment(BoxAlignment::Center)
+                                    .gaps(LayoutSpacing::all(4))
+                                    .children(children),
+                            ),
+                    ),
+            )
     }
 }
 
@@ -411,5 +603,29 @@ mod tests {
                 "light pink has red > blue > green: ({r}, {g}, {b})"
             );
         }
+    }
+
+    #[test]
+    fn target_button_uses_marker_accent_when_overridden_and_tracks_target_updates() {
+        let theme = CodeTheme::dark();
+        assert_eq!(
+            target_button_colors(theme, false),
+            (theme.muted, Color::Transparent)
+        );
+        assert_eq!(target_button_colors(theme, true), (theme.text, theme.hover));
+        let (fg_override, bg_override) = target_button_colors(theme, false);
+        assert_eq!(fg_override, theme.marker);
+        assert_ne!(bg_override, Color::Transparent);
+
+        let mut state = TargetButtonState::create(TargetButton::new(None));
+        state.hovered = true;
+        state.adopt_config_from(TargetButtonState::create(TargetButton::new(Some(
+            "x86_64-pc-windows-msvc".into(),
+        ))));
+        assert_eq!(state.target.as_deref(), Some("x86_64-pc-windows-msvc"));
+        assert!(
+            state.hovered,
+            "hover state is preserved across target updates"
+        );
     }
 }

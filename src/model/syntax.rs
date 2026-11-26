@@ -165,6 +165,21 @@ impl SyntaxHighlighter {
         })
     }
 
+    /// Like [`highlighter_over`](Self::highlighter_over), but also passes the [`HighlightContext`]
+    /// and tracks exact caret/selection changes in place without rebuilding the editor widget.
+    pub fn highlighter_over_with_context(
+        &self,
+        over: impl Fn(Vec<StyledRange>, &TextSnapshot, Range<usize>, &HighlightContext) -> Vec<StyledRange>
+            + 'static,
+    ) -> TextHighlighter {
+        let engine = Rc::clone(&self.engine);
+        TextHighlighter::windowed(move |text, range, context: &HighlightContext| {
+            let runs = engine.borrow_mut().ranges(text, range.clone());
+            over(runs, text, range, context)
+        })
+        .track_selection()
+    }
+
     /// Whether line `line` starts a doc comment, and if it does, whether the block is rendered
     /// (`Some(true)`) or shown as written: the state the button in the margin shows.
     pub fn doc_block_at(&self, text: &TextSnapshot, line: usize) -> Option<bool> {

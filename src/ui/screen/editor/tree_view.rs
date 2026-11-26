@@ -16,7 +16,7 @@ use aimer::{
     ResolvedSize, Row as Line, SizedBox, Vec2d, VisitorElement, Widget, mark_paint_damage_full,
 };
 use std::cell::Cell;
-use std::time::Duration;
+use aimer::time::Duration;
 
 /// How far each level of a sidebar tree is indented, in logical pixels.
 pub(super) const INDENT: u32 = 12;
@@ -25,7 +25,7 @@ pub(super) const ROW_HEIGHT: u32 = 24;
 /// Duration of the folder expand/collapse reveal and chevron rotation animations.
 pub(super) const COLLAPSE_DURATION: Duration = Duration::from_millis(250);
 /// Opacity applied to each colored vertical indent guide bar.
-pub(super) const GUIDE_ALPHA: f32 = 0.45;
+pub(super) const GUIDE_ALPHA: f32 = 0.05;
 
 /// Animation controllers paired for a collapsible tree folder: the rotating chevron and the vertical reveal body.
 pub(super) struct FolderAnimation {

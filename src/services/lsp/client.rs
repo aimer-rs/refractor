@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::{ControllerListener, TextEditingController};
@@ -457,10 +457,22 @@ impl Lsp {
     }
 
     /// Sets the cargo target triple for the language server so conditional `#[cfg(...)]` code
-    /// is re-evaluated for that target.
+    /// is re-evaluated for that target across the workspace.
     pub fn set_target(&self, target: Option<String>) {
         if self.shared.core.borrow_mut().set_target(target) {
             self.shared.shown_changed();
+            self.shared.fire_change_hooks();
+            self.shared.fire_semantic_refresh();
+        }
+    }
+
+    /// Asks the language server to reload the Cargo workspace (for example after `Cargo.toml`
+    /// changes) so new dependencies and targets are picked up.
+    pub fn reload_workspace(&self) {
+        if self.shared.core.borrow_mut().reload_workspace() {
+            self.shared.shown_changed();
+            self.shared.fire_change_hooks();
+            self.shared.fire_semantic_refresh();
         }
     }
 }
@@ -522,12 +534,7 @@ impl Shared {
             };
             for _ in 0..refreshes {
                 // Not while anything is borrowed: what is called may ask for the tokens, and add what is called.
-                let hooks: Vec<_> = this.semantic_refresh.borrow().clone();
-                let alive: Vec<bool> = hooks.iter().map(|hook| hook()).collect();
-                let mut kept = alive.iter();
-                this.semantic_refresh
-                    .borrow_mut()
-                    .retain(|_| kept.next().copied().unwrap_or(true));
+                this.fire_semantic_refresh();
             }
             for (id, reply) in replies {
                 // Not while anything is borrowed: what is called may ask again.
@@ -604,14 +611,7 @@ impl Shared {
             if changed {
                 this.shown_changed();
                 // Not while anything is borrowed: what is called may ask for what changed.
-                let hooks: Vec<_> = this.change_hooks.borrow().clone();
-                if !hooks.is_empty() {
-                    let alive: Vec<bool> = hooks.iter().map(|hook| hook()).collect();
-                    let mut kept = alive.iter();
-                    this.change_hooks
-                        .borrow_mut()
-                        .retain(|_| kept.next().copied().unwrap_or(true));
-                }
+                this.fire_change_hooks();
             }
             let over = this
                 .core
@@ -622,6 +622,28 @@ impl Shared {
             if over {
                 return;
             }
+        }
+    }
+
+    fn fire_change_hooks(&self) {
+        let hooks: Vec<_> = self.change_hooks.borrow().clone();
+        if !hooks.is_empty() {
+            let alive: Vec<bool> = hooks.iter().map(|hook| hook()).collect();
+            let mut kept = alive.iter();
+            self.change_hooks
+                .borrow_mut()
+                .retain(|_| kept.next().copied().unwrap_or(true));
+        }
+    }
+
+    fn fire_semantic_refresh(&self) {
+        let hooks: Vec<_> = self.semantic_refresh.borrow().clone();
+        if !hooks.is_empty() {
+            let alive: Vec<bool> = hooks.iter().map(|hook| hook()).collect();
+            let mut kept = alive.iter();
+            self.semantic_refresh
+                .borrow_mut()
+                .retain(|_| kept.next().copied().unwrap_or(true));
         }
     }
 
@@ -1376,6 +1398,58 @@ mod tests {
         settle(&venus);
         assert_eq!(lsp.summary(Path::new(FILE)).status, None);
         assert!(fake.methods().is_empty());
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn changing_the_target_notifies_diagnostic_and_semantic_listeners() {
+        let venus = installed();
+        let fake = Fake::new();
+        let lsp = lsp_with(&fake);
+        let ui_notifies = Rc::new(Cell::new(0));
+        let diag_notifies = Rc::new(Cell::new(0));
+        let sem_notifies = Rc::new(Cell::new(0));
+        let (u, d, s) = (
+            Rc::clone(&ui_notifies),
+            Rc::clone(&diag_notifies),
+            Rc::clone(&sem_notifies),
+        );
+        lsp.open(
+            Path::new(FILE),
+            &TextEditingController::with_text("#[cfg(unix)]\nfn f() {}\n"),
+            Rc::new(move || u.set(u.get() + 1)),
+        );
+        lsp.on_diagnostics(Rc::new(move || {
+            d.set(d.get() + 1);
+            true
+        }));
+        lsp.on_semantic_refresh(Rc::new(move || {
+            s.set(s.get() + 1);
+            true
+        }));
+        settle(&venus);
+        fake.mailbox.push(Event::Message(Incoming::Response {
+            id: 1,
+            result: Ok(
+                json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+            ),
+        }));
+        settle(&venus);
+        let (ui_before, diag_before, sem_before) =
+            (ui_notifies.get(), diag_notifies.get(), sem_notifies.get());
+
+        lsp.set_target(Some("x86_64-pc-windows-msvc".into()));
+        assert_eq!(ui_notifies.get(), ui_before + 1);
+        assert_eq!(
+            diag_notifies.get(),
+            diag_before + 1,
+            "diagnostic listeners refresh when target changes"
+        );
+        assert_eq!(
+            sem_notifies.get(),
+            sem_before + 1,
+            "semantic listeners refresh when target changes"
+        );
         let _ = Venus::uninstall();
     }
 }

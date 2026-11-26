@@ -157,8 +157,8 @@ impl Settings {
     }
 
     /// The same as a duration.
-    pub fn auto_save_delay(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(self.auto_save_delay_ms)
+    pub fn auto_save_delay(&self) -> aimer::time::Duration {
+        aimer::time::Duration::from_millis(self.auto_save_delay_ms)
     }
 
     pub fn set_auto_save(&mut self, auto_save: AutoSave) {
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(settings.auto_save(), AutoSave::Off);
         assert_eq!(
             settings.auto_save_delay(),
-            std::time::Duration::from_millis(1000)
+            aimer::time::Duration::from_millis(1000)
         );
     }
 
@@ -401,7 +401,7 @@ mod tests {
         settings.set_auto_save_delay_ms(2500);
         assert_eq!(
             settings.auto_save_delay(),
-            std::time::Duration::from_millis(2500)
+            aimer::time::Duration::from_millis(2500)
         );
         assert!(
             settings

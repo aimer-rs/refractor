@@ -29,6 +29,7 @@ fn main() {
                     workspace_path.to_string_lossy()
                 )),
         )
+        
         .setup(|| {
             // The title bar is drawn over the page, so the editor's own title strip runs to the top.
             MacosWindowing::new()

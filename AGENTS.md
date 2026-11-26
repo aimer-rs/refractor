@@ -57,6 +57,11 @@ module.
   `theme.selected`, `theme.muted` and `theme.link`). Use `theme.marker` (and `theme.marker.darken(...)` or
   `theme.marker.with_alpha(...)`) for primary buttons, active tabs/toggles, checkboxes, highlights and
   interactive UI chrome. Reserve `theme.accent` (cyan) strictly for git-modified file names.
+- Give each tool panel (e.g. Problems, Terminal, and future panels) its own independent panel rather than
+  merging unrelated tools into one shared panel, and style tabbed strips consistently with the editor tab
+  bar (`src/ui/screen/editor/tab.rs`: `theme.bar` strip background, `theme.marker.blend(theme.bar, 0.9)`
+  active background, `2px` `theme.marker` bottom border on the active tab, vertical `theme.divider` rules
+  between tabs, and `theme.text` / `theme.muted` labels).
 
 ## Rust source layout
 

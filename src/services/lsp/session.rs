@@ -132,6 +132,8 @@ pub struct Session {
     target: Option<String>,
     /// Whether `target` changed while the server was still starting and must be announced once ready.
     target_dirty: bool,
+    /// Whether the server is reloading after a target change and all open files should be re-pulled once quiescent.
+    target_reload_pending: bool,
 }
 
 /// The code of an answer that says the server asked for something that is not done here.
@@ -176,6 +178,7 @@ impl Session {
             semantic_refreshes: 0,
             target,
             target_dirty: false,
+            target_reload_pending: false,
         };
         let id = session.take_id();
         session.initialize_id = Some(id);
@@ -187,15 +190,19 @@ impl Session {
         session
     }
 
-    /// Sets the cargo target triple and notifies the server so it reloads cfg evaluation.
-    /// Returns `true` if the target changed.
+    /// Sets the cargo target triple and notifies the server so it reloads cfg evaluation
+    /// across the workspace. Returns `true` if the target changed.
     pub fn set_target(&mut self, target: Option<String>) -> bool {
         if self.target == target {
             return false;
         }
         self.target = target;
+        // Diagnostics from the previous target are stale across every open file.
+        self.published.clear();
+        self.pulled.clear();
         match self.status {
             Status::Ready => {
+                self.target_reload_pending = true;
                 self.outgoing.push(transport::notification(
                     protocol::DID_CHANGE_CONFIGURATION,
                     protocol::did_change_configuration_params(self.target.as_deref()),
@@ -206,6 +213,26 @@ impl Session {
             }
             Status::Failed(_) | Status::Stopped => {}
         }
+        self.revision += 1;
+        true
+    }
+
+    /// Asks rust-analyzer to reload Cargo workspace metadata (for example after `Cargo.toml`
+    /// changes), clears stale diagnostics, and schedules a full refresh once the server finishes
+    /// reloading. Returns `true` when the request was queued.
+    pub fn reload_workspace(&mut self) -> bool {
+        if self.status != Status::Ready {
+            return false;
+        }
+        self.published.clear();
+        self.pulled.clear();
+        self.target_reload_pending = true;
+        let id = self.take_id();
+        self.outgoing.push(transport::request(
+            id,
+            protocol::RELOAD_WORKSPACE,
+            Value::Null,
+        ));
         self.revision += 1;
         true
     }
@@ -424,6 +451,7 @@ impl Session {
             Incoming::Notification { method, params } if method == protocol::SERVER_STATUS => {
                 if let Ok(status) = protocol::server_status(&params) {
                     let before = self.progress_label();
+                    let was_busy = !self.quiescent;
                     self.quiescent = status.quiescent;
                     // What a server that is well says is what it is doing, on its first line. What one that
                     // is not says is why, which is not that.
@@ -438,6 +466,13 @@ impl Session {
                                 .filter(|line| !line.is_empty())
                                 .map(str::to_owned)
                         });
+                    if was_busy && status.quiescent {
+                        if self.target_reload_pending {
+                            self.target_reload_pending = false;
+                            self.pull_all();
+                        }
+                        self.semantic_refreshes += 1;
+                    }
                     if self.progress_label() != before {
                         self.revision += 1;
                     }
@@ -840,6 +875,7 @@ impl Session {
                 self.outgoing
                     .push(transport::notification(protocol::INITIALIZED, json!({})));
                 if std::mem::take(&mut self.target_dirty) {
+                    self.target_reload_pending = true;
                     self.outgoing.push(transport::notification(
                         protocol::DID_CHANGE_CONFIGURATION,
                         protocol::did_change_configuration_params(self.target.as_deref()),
@@ -872,6 +908,15 @@ impl Session {
             protocol::did_open_params(path, 1, &text),
         ));
         self.pull(path);
+    }
+
+    /// Requests pull diagnostics for every open document in deterministic order.
+    fn pull_all(&mut self) {
+        let mut paths: Vec<PathBuf> = self.documents.keys().cloned().collect();
+        paths.sort();
+        for path in paths {
+            self.pull(&path);
+        }
     }
 
     /// Asks the server what it finds wrong in the file `path`, if it is asked for that and the file is told to it. A file that is being asked
@@ -966,11 +1011,7 @@ impl Session {
             protocol::DIAGNOSTIC_REFRESH => {
                 self.outgoing
                     .push(transport::respond(id, Value::Null));
-                let mut paths: Vec<PathBuf> = self.documents.keys().cloned().collect();
-                paths.sort();
-                for path in paths {
-                    self.pull(&path);
-                }
+                self.pull_all();
                 return;
             }
             "workspace/configuration" => {
@@ -2812,5 +2853,95 @@ mod tests {
             first[0].1["initializationOptions"]["cargo"]["target"],
             json!("wasm32-unknown-unknown")
         );
+    }
+
+    #[test]
+    fn changing_the_target_clears_stale_diagnostics_and_refreshes_all_open_files_when_reload_finishes()
+     {
+        let mut session = ready(pulling_utf8());
+        let first_path = Path::new("/project/src/a.rs");
+        let second_path = Path::new("/project/src/b.rs");
+        let text = snapshot("#[cfg(unix)]\nfn f() {}\n");
+        session.open(first_path, &text);
+        session.open(second_path, &text);
+        let opened = sent(&mut session);
+        let pull_a = opened[1].2.expect("pull for a.rs");
+        let pull_b = opened[3].2.expect("pull for b.rs");
+        session.receive(Incoming::Response {
+            id: pull_a,
+            result: full_report(json!([inactive((0, 0), (1, 9))])),
+        });
+        session.receive(Incoming::Response {
+            id: pull_b,
+            result: full_report(json!([inactive((0, 0), (1, 9))])),
+        });
+        assert_eq!(session.diagnostics(first_path, &text).len(), 1);
+        assert_eq!(session.diagnostics(second_path, &text).len(), 1);
+
+        // Changing target clears stale diagnostics for every open file immediately.
+        assert!(session.set_target(Some("x86_64-pc-windows-msvc".into())));
+        assert!(
+            session.diagnostics(first_path, &text).is_empty(),
+            "stale diagnostics from the old target are cleared in a.rs"
+        );
+        assert!(
+            session.diagnostics(second_path, &text).is_empty(),
+            "stale diagnostics from the old target are cleared in b.rs"
+        );
+        let _ = sent(&mut session);
+
+        // When rust-analyzer reloads the workspace (busy -> quiescent), all open files are pulled
+        // again and semantic tokens are marked for refresh.
+        session.receive(server_status(false, Some("Reloading")));
+        assert!(sent(&mut session).is_empty());
+        session.receive(server_status(true, None));
+        let refreshed = sent(&mut session);
+        assert_eq!(
+            methods(&refreshed),
+            [protocol::DIAGNOSTIC, protocol::DIAGNOSTIC],
+            "both open files are re-pulled once the target reload finishes"
+        );
+        assert_eq!(
+            refreshed[0].1["textDocument"]["uri"],
+            protocol::uri_of(first_path)
+        );
+        assert_eq!(
+            refreshed[1].1["textDocument"]["uri"],
+            protocol::uri_of(second_path)
+        );
+        assert!(
+            session.take_semantic_refreshes() >= 1,
+            "semantic tokens refresh after target reload"
+        );
+    }
+
+    #[test]
+    fn reloading_the_workspace_sends_reload_request_and_refreshes_open_files_when_done() {
+        let mut session = ready(pulling_utf8());
+        let file = Path::new("/project/src/main.rs");
+        let text = snapshot("fn main() {}\n");
+        session.open(file, &text);
+        let opened = sent(&mut session);
+        let pull_id = opened[1].2.expect("pull request");
+        session.receive(Incoming::Response {
+            id: pull_id,
+            result: full_report(json!([inactive((0, 0), (0, 12))])),
+        });
+        assert_eq!(session.diagnostics(file, &text).len(), 1);
+
+        assert!(session.reload_workspace());
+        assert!(
+            session.diagnostics(file, &text).is_empty(),
+            "stale diagnostics are cleared on workspace reload"
+        );
+        let told = sent(&mut session);
+        assert_eq!(methods(&told), [protocol::RELOAD_WORKSPACE]);
+        assert_eq!(told[0].1, Value::Null);
+
+        session.receive(server_status(false, Some("Reloading")));
+        session.receive(server_status(true, None));
+        let refreshed = sent(&mut session);
+        assert_eq!(methods(&refreshed), [protocol::DIAGNOSTIC]);
+        assert!(session.take_semantic_refreshes() >= 1);
     }
 }

@@ -1,17 +1,21 @@
 //! The manifest of a folder as the source of the items that complete a word: what the schema says could be written at the caret.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use aimer::input::TextEditingController;
 
 use super::complete::{Candidate, Place, complete};
+use super::intel;
 use super::scan::Scan;
-use super::schema::Schema;
+use super::schema::{ManifestKind, Schema};
 use crate::model::completion::Source;
 use crate::services::lsp::{Answer, Edit, Item, ItemKind};
 
-/// The items for the caret of one manifest.
+/// The items for the caret of one manifest or Rust config file.
 pub struct ManifestSource {
+    kind: ManifestKind,
+    dir: Option<PathBuf>,
     controller: TextEditingController,
 }
 
@@ -20,7 +24,27 @@ impl ManifestSource {
     pub const MAX_BYTES: usize = 512 * 1024;
 
     pub fn new(controller: TextEditingController) -> Rc<dyn Source> {
-        Rc::new(Self { controller })
+        Self::for_kind(ManifestKind::Cargo, controller)
+    }
+
+    pub fn for_kind(kind: ManifestKind, controller: TextEditingController) -> Rc<dyn Source> {
+        Rc::new(Self {
+            kind,
+            dir: None,
+            controller,
+        })
+    }
+
+    pub fn for_file(
+        kind: ManifestKind,
+        path: PathBuf,
+        controller: TextEditingController,
+    ) -> Rc<dyn Source> {
+        Rc::new(Self {
+            kind,
+            dir: path.parent().map(std::path::Path::to_path_buf),
+            controller,
+        })
     }
 
     /// What could be put at the caret now; `None` where there is nothing.
@@ -31,7 +55,13 @@ impl ManifestSource {
         }
         let caret = self.controller.value().selection().focus();
         let text = snapshot.slice(0..snapshot.len());
-        let found = complete(Schema::cargo(), &text, &Scan::of(&text).entries, caret)?;
+        let scan = Scan::of(&text);
+        let found = if self.kind == ManifestKind::Cargo {
+            intel::complete_dependency(&text, &scan.entries, caret, self.dir.as_deref())
+                .or_else(|| complete(Schema::for_kind(self.kind), &text, &scan.entries, caret))
+        } else {
+            complete(Schema::for_kind(self.kind), &text, &scan.entries, caret)
+        }?;
         let kind = match found.place {
             Place::Table => ItemKind::Module,
             Place::Key => ItemKind::Property,
@@ -80,7 +110,14 @@ mod tests {
 
     fn source(text: &str) -> (TextEditingController, ManifestSource) {
         let controller = TextEditingController::with_str(text);
-        (controller.clone(), ManifestSource { controller })
+        (
+            controller.clone(),
+            ManifestSource {
+                kind: ManifestKind::Cargo,
+                dir: None,
+                controller,
+            },
+        )
     }
 
     #[test]

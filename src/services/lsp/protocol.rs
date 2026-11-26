@@ -133,6 +133,8 @@ pub const DIAGNOSTIC: &str = "textDocument/diagnostic";
 pub const DIAGNOSTIC_REFRESH: &str = "workspace/diagnostic/refresh";
 /// Tells the server that its settings changed, so that it asks for them again.
 pub const DID_CHANGE_CONFIGURATION: &str = "workspace/didChangeConfiguration";
+/// Asks rust-analyzer to reload Cargo metadata / workspace configuration (e.g. after `Cargo.toml` changes).
+pub const RELOAD_WORKSPACE: &str = "rust-analyzer/reloadWorkspace";
 pub const PROGRESS: &str = "$/progress";
 /// rust-analyzer's way of saying that it is busy or not, which it does for a client that asks.
 pub const SERVER_STATUS: &str = "experimental/serverStatus";

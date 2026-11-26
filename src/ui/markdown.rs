@@ -2,6 +2,7 @@
 //! [`MarkdownTheme`] for the framework's live preview, which does the reading and renders what the
 //! cursor is not on.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use aimer::input::input::SpanStyle;
@@ -82,7 +83,17 @@ pub const fn doc_color(mode: ThemeMode) -> Color {
 /// A live preview in the editor's look. Make one for a document and clone it: clones share the parse,
 /// so moving the caret between lines walks the tree again and does not parse.
 pub fn preview(mode: ThemeMode) -> MarkdownLivePreview {
-    MarkdownLivePreview::new(&theme(mode))
+    preview_in(mode, None)
+}
+
+/// Like [`preview`], resolving relative image paths against `base_dir` (the folder of the `.md`
+/// file) so images inside an opened project load even when the app's working directory differs.
+pub fn preview_in(mode: ThemeMode, base_dir: Option<&Path>) -> MarkdownLivePreview {
+    let preview = MarkdownLivePreview::new(&theme(mode));
+    match base_dir {
+        Some(dir) => preview.base_dir(dir),
+        None => preview,
+    }
 }
 
 /// The theme: only what differs from the editor's own text style, which stays the body.

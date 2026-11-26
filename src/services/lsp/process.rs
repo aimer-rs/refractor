@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
-use std::time::{Duration, Instant};
+use aimer::time::{Duration, Instant};
 
 use super::transport::{self, Incoming};
 
@@ -277,7 +277,7 @@ mod tests {
     use std::pin::pin;
     use std::task::Wake;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use aimer::time::{Duration, Instant};
 
     struct Unpark(thread::Thread);
 

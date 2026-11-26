@@ -3,12 +3,15 @@
 //! spinner while the server is still starting or working.
 
 use super::spinner::Spinner;
+use crate::model::workspace::{
+    FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
+};
+use crate::services::lsp::{Status, Summary};
 use crate::ui::components::icon::icon_stroked;
 use crate::ui::components::pad::pad;
 use crate::ui::fonts;
-use crate::services::lsp::{Status, Summary};
+use crate::ui::screen::editor::progress_bar;
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace};
 use aimer::console::cursor::{CursorIcon, set_cursor};
 use aimer::console::info;
 use aimer::decoration::BoxDecoration;
@@ -16,14 +19,14 @@ use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Container, Icons, Key, Opacity, Positioned,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Opacity, Positioned,
     ProviderContext, ProviderHandle, Row, SizedBox, Stack, State as WidgetState, StateUpdater,
     StateView, StatefulWidget, StatelessWidget, StaticSvg, Text, Venus, Widget, ZeroSizedBox,
 };
 use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use aimer::time::{Duration, Instant};
 
 /// What the server is doing about the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +75,7 @@ fn look_of(summary: &Summary) -> Option<Look> {
 /// Which kind of segment is in the badge, used to detect newly shown items for enter animations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SegmentKind {
+    Reload,
     Activity,
     Check,
     Failed,
@@ -83,6 +87,7 @@ enum SegmentKind {
 /// A part of the mark, from left to right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Segment {
+    Reload,
     Activity(FileActivity),
     Check,
     Failed,
@@ -94,6 +99,7 @@ enum Segment {
 impl Segment {
     fn kind(self) -> SegmentKind {
         match self {
+            Self::Reload => SegmentKind::Reload,
             Self::Activity(_) => SegmentKind::Activity,
             Self::Check => SegmentKind::Check,
             Self::Failed => SegmentKind::Failed,
@@ -106,6 +112,7 @@ impl Segment {
     /// Priority rank used to sort stacked cards from most important (front/top) to least important.
     fn importance(self) -> u8 {
         match self {
+            Self::Reload => 6,
             Self::Failed => 5,
             Self::Errors(_) => 4,
             Self::Warnings(_) => 3,
@@ -138,18 +145,49 @@ impl Segment {
     /// Semantic accent color of this card.
     fn color(self, theme: &CodeTheme) -> aimer::Color {
         match self {
+            Self::Reload => theme.marker,
             Self::Failed | Self::Errors(_) => theme.warning,
             Self::Warnings(_) => theme.caution,
-            Self::Activity(_) => theme.marker,
+            Self::Activity(_) => theme.info,
             Self::Spinner => theme.muted,
             Self::Check => theme.success,
         }
     }
 }
 
+/// Hover tooltip text for a badge card.
+fn tooltip_of(segment: Segment) -> String {
+    match segment {
+        Segment::Reload => "Reload Cargo workspace (Cargo.toml changed)".to_owned(),
+        Segment::Check => "Language server: no problems".to_owned(),
+        Segment::Failed => "Language server failed".to_owned(),
+        Segment::Spinner => "Language server working\u{2026}".to_owned(),
+        Segment::Errors(1) => "1 error".to_owned(),
+        Segment::Errors(n) => format!("{n} errors"),
+        Segment::Warnings(1) => "1 warning".to_owned(),
+        Segment::Warnings(n) => format!("{n} warnings"),
+        Segment::Activity(activity) => match activity.kind {
+            FileActivityKind::Save => "File saved".to_owned(),
+            FileActivityKind::Sync => "File reloaded from disk".to_owned(),
+        },
+    }
+}
+
 /// Active cards sorted from most important (front/top of stack) to least important (back of stack).
 fn segments_of(look: Option<&Look>, activity: Option<FileActivity>) -> Vec<Segment> {
+    segments_of_with_reload(look, activity, false)
+}
+
+/// Active cards including the optional `Cargo.toml` reload button.
+fn segments_of_with_reload(
+    look: Option<&Look>,
+    activity: Option<FileActivity>,
+    needs_reload: bool,
+) -> Vec<Segment> {
     let mut segments = Vec::new();
+    if needs_reload {
+        segments.push(Segment::Reload);
+    }
     if let Some(activity) = activity {
         segments.push(Segment::Activity(activity));
     }
@@ -195,8 +233,8 @@ const CARD_GAP: u32 = 4;
 const CARD_TINT: f32 = 0.26;
 const CARD_TINT_HOVERED: f32 = 0.48;
 /// Border opacity for each card.
-const CARD_BORDER: f32 = 0.30;
-const CARD_BORDER_HOVERED: f32 = 0.55;
+const CARD_BORDER: f32 = 0.55;
+const CARD_BORDER_HOVERED: f32 = 0.75;
 /// Where the card row floats over the pane: from its top and from its right.
 pub const TOP: u32 = 16;
 pub const RIGHT: u32 = 10;
@@ -234,16 +272,14 @@ pub fn covered(pane_width: f32) -> Vec<(f32, f32, f32, f32)> {
     }
 }
 
-/// Frame interval for badge move and enter/exit transitions (~120 fps while animating).
-const TRANSITION_FRAME: Duration = Duration::from_millis(8);
 /// Duration of item move, enter, and exit animations (at least 400ms).
-const ITEM_ANIM_DURATION: Duration = Duration::from_millis(420);
+const ITEM_ANIM_DURATION: Duration = Duration::from_millis(320);
 /// Delay before showing the spinner card on transient Ready -> Busy checks (e.g. instant check on save).
-const BUSY_DEBOUNCE: Duration = Duration::from_millis(650);
+const BUSY_DEBOUNCE: Duration = Duration::from_millis(320);
 /// Delay before dropping error/warning counts on the same document so short edits or checks do not flicker.
-const COUNT_DEBOUNCE: Duration = Duration::from_millis(350);
+const COUNT_DEBOUNCE: Duration = Duration::from_millis(450);
 /// Horizontal move distance (logical px) for entering and exiting cards.
-const MOVE_OFFSET: f32 = -14.0;
+const MOVE_OFFSET: f32 = 0.0;
 
 fn ease_out_cubic(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
@@ -324,15 +360,16 @@ pub struct LspBadge;
 
 impl StatelessWidget for LspBadge {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
-        let (doc_id, look, activity) = ctx
-            .select::<Workspace, (Option<u64>, Option<Look>, Option<FileActivity>)>(|space| {
+        let (doc_id, look, activity, needs_reload) = ctx
+            .select::<Workspace, (Option<u64>, Option<Look>, Option<FileActivity>, bool)>(|space| {
                 (
                     space.active_document().map(|doc| doc.id),
                     space.lsp_summary().as_ref().and_then(look_of),
                     space.file_activity(),
+                    space.needs_manifest_reload(),
                 )
             });
-        AnimatedMark::new(doc_id, look, activity)
+        AnimatedMark::new(doc_id, look, activity).needs_reload(needs_reload)
     }
 }
 
@@ -344,6 +381,7 @@ struct AnimatedMark {
     doc_id: Option<u64>,
     look: Option<Look>,
     activity: Option<FileActivity>,
+    needs_reload: bool,
 }
 
 impl AnimatedMark {
@@ -353,7 +391,13 @@ impl AnimatedMark {
             doc_id,
             look,
             activity,
+            needs_reload: false,
         }
+    }
+
+    fn needs_reload(mut self, needs_reload: bool) -> Self {
+        self.needs_reload = needs_reload;
+        self
     }
 }
 
@@ -361,13 +405,16 @@ struct AnimatedMarkState {
     doc_id: Option<u64>,
     look: Option<Look>,
     activity: Option<FileActivity>,
+    needs_reload: bool,
     rendered_look: Option<Look>,
     rendered_activity: Option<FileActivity>,
+    rendered_reload: bool,
     busy_debounce_gen: u64,
     busy_debounce_pending: bool,
     count_debounce_gen: u64,
     count_debounce_pending: bool,
     slots: Vec<AnimatedSlot>,
+    hovered: Option<Segment>,
     updater: Option<StateUpdater<Self>>,
     ticking: bool,
 }
@@ -413,7 +460,7 @@ impl AnimatedMarkState {
         if self.busy_debounce_gen == ticket && self.busy_debounce_pending {
             self.busy_debounce_pending = false;
             let effective = self.effective_look();
-            self.apply_effective(effective, self.activity, now);
+            self.apply_effective(effective, self.activity, self.needs_reload, now);
         }
     }
 
@@ -444,7 +491,7 @@ impl AnimatedMarkState {
         if self.count_debounce_gen == ticket && self.count_debounce_pending {
             self.count_debounce_pending = false;
             let effective = self.effective_look();
-            self.apply_effective(effective, self.activity, now);
+            self.apply_effective(effective, self.activity, self.needs_reload, now);
         }
     }
 
@@ -452,14 +499,20 @@ impl AnimatedMarkState {
         &mut self,
         effective_look: Option<Look>,
         activity: Option<FileActivity>,
+        needs_reload: bool,
         now: Instant,
     ) {
-        if self.rendered_look == effective_look && self.rendered_activity == activity {
+        if self.rendered_look == effective_look
+            && self.rendered_activity == activity
+            && self.rendered_reload == needs_reload
+        {
             return;
         }
         self.rendered_look = effective_look;
         self.rendered_activity = activity;
-        let next_segments = segments_of(effective_look.as_ref(), activity);
+        self.rendered_reload = needs_reload;
+        let next_segments =
+            segments_of_with_reload(effective_look.as_ref(), activity, needs_reload);
         self.sync_slots(&next_segments, now);
         self.ensure_ticking();
     }
@@ -559,7 +612,7 @@ impl AnimatedMarkState {
         venus.spawn(async move {
             let keep_going = Rc::new(Cell::new(true));
             loop {
-                let _ = sleeper.sleep(TRANSITION_FRAME).await;
+                let _ = sleeper.sleep(progress_bar::frame_tick()).await;
                 if !keep_going.get() {
                     break;
                 }
@@ -582,7 +635,11 @@ impl AnimatedMarkState {
 
 impl WidgetState<AnimatedMark> for AnimatedMarkState {
     fn create(widget: AnimatedMark) -> Self {
-        let segments = segments_of(widget.look.as_ref(), widget.activity);
+        let segments = segments_of_with_reload(
+            widget.look.as_ref(),
+            widget.activity,
+            widget.needs_reload,
+        );
         let slots = target_offsets(&segments)
             .into_iter()
             .map(|(segment, right)| AnimatedSlot::settled(segment, right))
@@ -591,13 +648,16 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
             doc_id: widget.doc_id,
             look: widget.look,
             activity: widget.activity,
+            needs_reload: widget.needs_reload,
             rendered_look: widget.look,
             rendered_activity: widget.activity,
+            rendered_reload: widget.needs_reload,
             busy_debounce_gen: 0,
             busy_debounce_pending: false,
             count_debounce_gen: 0,
             count_debounce_pending: false,
             slots,
+            hovered: None,
             updater: None,
             ticking: false,
         }
@@ -609,7 +669,11 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
     }
 
     fn adopt_config_from(&mut self, new: Self) {
-        if self.doc_id == new.doc_id && self.look == new.look && self.activity == new.activity {
+        if self.doc_id == new.doc_id
+            && self.look == new.look
+            && self.activity == new.activity
+            && self.needs_reload == new.needs_reload
+        {
             return;
         }
         let same_doc = self.doc_id == new.doc_id;
@@ -637,6 +701,7 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
         self.doc_id = new.doc_id;
         self.look = new.look;
         self.activity = new.activity;
+        self.needs_reload = new.needs_reload;
 
         if debounce_busy {
             if !self.busy_debounce_pending {
@@ -655,7 +720,7 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
         }
 
         let effective = self.effective_look();
-        self.apply_effective(effective, new.activity, Instant::now());
+        self.apply_effective(effective, new.activity, new.needs_reload, Instant::now());
     }
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
@@ -682,10 +747,35 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
                 card(segment, width, alpha, &theme, false)
             } else {
                 let click_store = store.clone();
-                Button::new()
-                    .no_decor()
-                    .on_press(move || click_store.update(|space| space.toggle_problems()))
-                    .build(move |state| card(segment, width, alpha, &theme, state.is_hovered))
+                let click_hover = this.clone();
+                let enter = this.clone();
+                let exit = this.clone();
+                MouseRegion::new()
+                    .on_hover_enter(move || {
+                        enter.set_state(move |state| state.hovered = Some(segment));
+                    })
+                    .on_hover_exit(move || {
+                        exit.set_state(move |state| {
+                            if state.hovered == Some(segment) {
+                                state.hovered = None;
+                            }
+                        });
+                    })
+                    .child(
+                        Button::new()
+                            .no_decor()
+                            .on_press(move || {
+                                if segment == Segment::Reload {
+                                    click_hover.set_state(|state| state.hovered = None);
+                                    reload_manifest_workspace(&click_store);
+                                } else {
+                                    click_store.update(|space| space.toggle_problems());
+                                }
+                            })
+                            .build(move |state| {
+                                card(segment, width, alpha, &theme, state.is_hovered)
+                            }),
+                    )
                     .notype()
             };
             stack = stack.add_child(
@@ -696,9 +786,7 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
             );
         }
 
-        // The badge floats over the text, whose field asks for the text cursor on every move of the pointer in it, unless
-        // it is told that this part of it is covered: the pane is, and the badge is an arrow.
-        MouseRegion::new()
+        let badge_row = MouseRegion::new()
             .cursor(CursorIcon::Default)
             .on_pointer_activity(|_| {
                 set_cursor(CursorIcon::Default);
@@ -708,8 +796,44 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
                     .width(container_width)
                     .height(SIZE)
                     .box_child(stack),
-            )
+            );
+
+        let hovered_tip = this.hovered.filter(|seg| {
+            this.slots
+                .iter()
+                .any(|slot| !slot.exiting && slot.segment.kind() == seg.kind())
+        });
+        match hovered_tip {
+            Some(seg) => Column::new()
+                .horizontal_alignment(BoxAlignment::End)
+                .gaps(LayoutSpacing::all(6))
+                .children([badge_row.boxed(), badge_tooltip(tooltip_of(seg), &theme).boxed()])
+                .notype(),
+            None => badge_row,
+        }
     }
+}
+
+/// Compact tooltip pill displayed below the badge row while a badge card is hovered.
+fn badge_tooltip(label: String, theme: &CodeTheme) -> AnyWidget {
+    // At 11px UI font, ~6px per character plus horizontal padding keeps the pill compact.
+    let width = (label.chars().count() as u32 * 6 + 22).max(64);
+    Container::new()
+        .width(width)
+        .padding(pad(4, 8, 4, 8))
+        .decoration(
+            BoxDecoration::new()
+                .background_color(theme.bar)
+                .border_radius(6.0)
+                .border(BoxBorder::all(
+                    BorderSlice::new()
+                        .color(theme.divider)
+                        .style(BorderStyle::Solid)
+                        .stroke(1.0),
+                )),
+        )
+        .child(Text::new(label).text_style(fonts::ui().font_size(11).color(theme.text)))
+        .notype()
 }
 
 /// One individual rounded card in the row.
@@ -735,7 +859,7 @@ fn card(segment: Segment, width: f32, alpha: f32, theme: &CodeTheme, hovered: bo
     );
     let decoration = BoxDecoration::new()
         .background_color(surface)
-        .border_radius(7.0)
+        .border_radius(5.0)
         .border(BoxBorder::all(
             BorderSlice::new()
                 .color(border)
@@ -780,6 +904,13 @@ fn part(segment: Segment, theme: &CodeTheme, alpha: f32) -> AnyWidget {
     Opacity::new()
         .opacity(alpha)
         .box_child(match segment {
+            Segment::Reload => icon_stroked(
+                Icons::REFRESH_CCW,
+                ICON,
+                theme.marker.with_alpha(alpha),
+                2.0,
+            )
+            .notype(),
             Segment::Activity(activity) => FileActivityIcon::new(activity).notype(),
             Segment::Check => {
                 icon_stroked(Icons::CHECK, ICON, theme.success.with_alpha(alpha), 2.0).notype()
@@ -791,7 +922,7 @@ fn part(segment: Segment, theme: &CodeTheme, alpha: f32) -> AnyWidget {
                 2.0,
             )
             .notype(),
-            Segment::Spinner => Spinner::new(ICON).notype(),
+            Segment::Spinner => Spinner::new(ICON - 1).notype(),
             Segment::Errors(count) => counted(Icons::CIRCLE_X, theme.warning, count),
             Segment::Warnings(count) => counted(Icons::TRIANGLE_ALERT, theme.caution, count),
         })
@@ -831,7 +962,10 @@ fn activity_frame(kind: FileActivityKind, progress: f32) -> (f32, f32) {
         FileActivityKind::Save => 1.0,
         FileActivityKind::Sync => -1.0,
     };
-    (alpha.clamp(0.5, 1.0), direction * ACTIVITY_TRAVEL * wave)
+    (
+        alpha.clamp(0.5, 1.0),
+        (direction * ACTIVITY_TRAVEL * wave) - 2.5,
+    )
 }
 
 /// Animated `hard-drive-upload` (sync) or `hard-drive-download` (save) icon inside the LSP badge.
@@ -898,8 +1032,8 @@ impl WidgetState<FileActivityIcon> for FileActivityIconState {
             FileActivityKind::Sync => &HARD_DRIVE_UPLOAD_ARROW,
             FileActivityKind::Save => &HARD_DRIVE_DOWNLOAD_ARROW,
         };
-        let body_color = theme.marker;
-        let arrow_color = theme.marker.with_alpha(arrow_alpha);
+        let body_color = theme.info;
+        let arrow_color = theme.info.with_alpha(arrow_alpha);
         SizedBox::new()
             .width(ICON - 2)
             .height(ICON)
@@ -1513,5 +1647,32 @@ mod tests {
             switched.rendered_look, cleared,
             "switching documents must not carry over the previous document's counts"
         );
+    }
+
+    #[test]
+    fn manifest_reload_segment_shows_first_and_has_tooltip() {
+        assert_eq!(
+            segments_of_with_reload(None, None, true),
+            [Segment::Reload],
+            "reload badge shows even on Cargo.toml where there is no Rust LSP look"
+        );
+        assert_eq!(
+            segments_of_with_reload(
+                Some(&Look {
+                    state: State::Ready,
+                    errors: 1,
+                    warnings: 0,
+                }),
+                None,
+                true
+            ),
+            [Segment::Reload, Segment::Errors(1)],
+            "reload badge sits in front of errors"
+        );
+        assert!(tooltip_of(Segment::Reload).contains("Cargo.toml"));
+        assert_eq!(tooltip_of(Segment::Errors(1)), "1 error");
+        assert_eq!(tooltip_of(Segment::Errors(3)), "3 errors");
+        assert_eq!(tooltip_of(Segment::Warnings(1)), "1 warning");
+        assert_eq!(tooltip_of(Segment::Check), "Language server: no problems");
     }
 }

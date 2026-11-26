@@ -106,7 +106,7 @@ pub fn estimated_height(card: &Card, expanded: bool) -> f32 {
 /// One problem: the mark of its weight, and what the server said with the name of the kind of problem after it.
 fn problem_row(problem: &Problem, theme: CodeTheme) -> AnyWidget {
     // The first line is the message; the lines after it are what the server adds, which a card has not the room for.
-    info!("Problem: {problem:?}");
+    // info!("Problem: {problem:?}");
     let message = problem
         .message
         .lines()

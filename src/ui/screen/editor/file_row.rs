@@ -427,7 +427,7 @@ mod tests {
         AimerApp, Column, Container, Dimension, HeadlessOptions, ScrollController, Scrollable,
     };
     use std::cell::RefCell;
-    use std::time::Duration;
+    use aimer::time::Duration;
 
     #[derive(Clone, StatefulWidget)]
     struct HoverProbeRow {

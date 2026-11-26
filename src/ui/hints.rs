@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use aimer::time::Duration;
 
 use aimer::input::TextEditingController;
 use aimer::input::input::{Inlay, Inlays, TextSnapshot};
