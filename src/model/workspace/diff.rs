@@ -132,8 +132,17 @@ impl Workspace {
         self.active = Some(Self::DIFF_TAB);
     }
 
-    /// Opens (or updates) the Diff tab for an outgoing `commit`, listing all files it changed.
+    /// Opens (or updates) the Diff tab for a `commit`, listing all files it changed.
     pub fn open_commit_diff(&mut self, commit: &CommitSummary) {
+        self.open_commit_diff_at(commit, None);
+    }
+
+    /// Opens (or updates) the Diff tab for a `commit`, focused on `target_rel`.
+    pub fn open_commit_file_diff(&mut self, commit: &CommitSummary, target_rel: &Path) {
+        self.open_commit_diff_at(commit, Some(target_rel));
+    }
+
+    fn open_commit_diff_at(&mut self, commit: &CommitSummary, target_rel: Option<&Path>) {
         let files = match commit_changed_files(&self.root, &commit.id) {
             Ok(files) => files,
             Err(err) => {
@@ -141,6 +150,9 @@ impl Workspace {
                 return;
             }
         };
+        let current_file = target_rel
+            .and_then(|rel| files.iter().position(|f| f.path == rel))
+            .unwrap_or(0);
         let (mode, collapse, rev) = self
             .diff_session
             .as_ref()
@@ -153,7 +165,7 @@ impl Workspace {
                 message: commit.message.clone(),
             },
             files,
-            current_file: 0,
+            current_file,
             mode,
             collapse_unchanged: collapse,
             revision: rev,

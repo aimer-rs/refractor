@@ -1,6 +1,10 @@
 use super::breadcrumb::Breadcrumb;
 use super::diff_view::DiffView;
 use super::find_bar::FindOverlay;
+use super::git_log_panel::{
+    GitLogPanel, PANEL_HEIGHT as GIT_LOG_HEIGHT, PANEL_MAX as GIT_LOG_MAX,
+    PANEL_MIN as GIT_LOG_MIN,
+};
 use super::pane::EditorPane;
 use super::problems_panel::{PANEL_HEIGHT, PANEL_MAX, PANEL_MIN, ProblemsPanel};
 use super::tab_bar::TabBar;
@@ -43,6 +47,7 @@ impl StatelessWidget for EditorArea {
             && !settings
             && !diff_active;
         let terminal_open = ctx.select::<Workspace, bool>(|space| space.terminal_open);
+        let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
         // The tab that is shown, which is how a file that was left is known: it loses the focus, as the settings may say it is saved for.
         {
             let space = ProviderHandle::<Workspace>::of(ctx);
@@ -121,6 +126,25 @@ impl StatelessWidget for EditorArea {
                             .handle_outset(4.0)
                             .direction(Direction::TOP)
                             .child(TerminalPanel),
+                    )
+                    .boxed(),
+            );
+        }
+        if git_log_open {
+            // Standalone Git Log bottom panel, whose top edge is dragged to resize.
+            column.push(
+                Container::new()
+                    .color(theme.editor)
+                    .child(
+                        Resizable::new()
+                            .height(GIT_LOG_HEIGHT)
+                            .width(f32::MAX)
+                            .min_height(GIT_LOG_MIN)
+                            .max_height(GIT_LOG_MAX)
+                            .handle_thickness(10.0)
+                            .handle_outset(4.0)
+                            .direction(Direction::TOP)
+                            .child(GitLogPanel),
                     )
                     .boxed(),
             );

@@ -249,6 +249,18 @@ impl Core {
         Synced { started, changed }
     }
 
+    /// Tells the server that files were created, modified, or deleted on disk.
+    pub fn watched_files_changed(
+        &mut self,
+        events: &[(PathBuf, super::protocol::WatchEventKind)],
+    ) {
+        self.flush();
+        if let Some(session) = &mut self.session {
+            session.watched_files_changed(events);
+        }
+        self.pump();
+    }
+
     /// The file `path` was saved. What was changed in it and not yet told is told first, so that the server checks what is on disk.
     pub fn saved(&mut self, path: &Path) {
         self.flush();

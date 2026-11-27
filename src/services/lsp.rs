@@ -38,7 +38,7 @@ pub use self::position::Position;
 pub use self::problems::{Problem, Weight};
 pub use self::protocol::WorkspaceEdit;
 pub use self::protocol::{
-    HintKind, ItemKind, Legend, Place, Severity, SignatureHelp, Symbol, SymbolKind,
+    HintKind, ItemKind, Legend, Place, Severity, SignatureHelp, Symbol, SymbolKind, WatchEventKind,
 };
 pub use self::rename::Rename;
 pub use self::semantic::{SemanticToken, SemanticTokens};

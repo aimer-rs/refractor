@@ -1,6 +1,8 @@
 //! The branch the project is on, read from the repository's own files.
 
 pub mod diff;
+pub mod log;
+pub mod log_graph;
 pub mod operations;
 pub mod prompt;
 

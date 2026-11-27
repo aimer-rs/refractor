@@ -132,6 +132,11 @@ impl StatelessWidget for StatusBar {
             .as_ref()
             .is_some_and(|doc| doc.language == Language::Rust);
         let mut right_items = Vec::new();
+        let has_git = ctx.select::<Workspace, bool>(|space| space.branch.is_some());
+        if has_git {
+            let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
+            right_items.push(GitLogStatusButton::new(git_log_open).boxed());
+        }
         if terminal_count > 0 {
             right_items.push(TerminalStatusButton::new(terminal_count).boxed());
         }
@@ -236,6 +241,82 @@ impl State<TerminalStatusButton> for TerminalStatusButtonState {
                                     .children([
                                         icon(Icons::TERMINAL, 13, fg).boxed(),
                                         Text::new(this.count.to_string())
+                                            .text_style(fonts::ui().font_size(12).color(fg))
+                                            .boxed(),
+                                    ]),
+                            ),
+                    ),
+            )
+    }
+}
+
+/// Status-bar button toggling the independent Git Log bottom panel (`CmdOrCtrl+Shift+G`).
+#[derive(Clone, StatefulWidget)]
+struct GitLogStatusButton {
+    key: Option<Key>,
+    open: bool,
+}
+
+impl GitLogStatusButton {
+    fn new(open: bool) -> Self {
+        Self {
+            key: Some(Key::from("status-bar-git-log-button")),
+            open,
+        }
+    }
+}
+
+struct GitLogStatusButtonState {
+    open: bool,
+    hovered: bool,
+}
+
+impl State<GitLogStatusButton> for GitLogStatusButtonState {
+    fn create(widget: GitLogStatusButton) -> Self {
+        Self {
+            open: widget.open,
+            hovered: false,
+        }
+    }
+
+    fn adopt_config_from(&mut self, new: Self) {
+        self.open = new.open;
+    }
+
+    fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
+        let theme = *CodeTheme::of(ctx);
+        let store = ProviderHandle::<Workspace>::of(ctx);
+        let (fg, bg) = if this.open {
+            (theme.marker, theme.marker.with_alpha(0.16))
+        } else {
+            target_button_colors(theme, this.hovered)
+        };
+        let enter = this.clone();
+        let exit = this.clone();
+        MouseRegion::new()
+            .on_hover_enter(move || enter.set_state(|state| state.hovered = true))
+            .on_hover_exit(move || exit.set_state(|state| state.hovered = false))
+            .child(
+                GestureDetector::new()
+                    .on_gesture(move |event: GestureEvent| {
+                        if let GestureEvent::Tap { pointer } = event
+                            && pointer.button == PointerButton::Primary
+                        {
+                            store.update(|space| space.toggle_git_log());
+                        }
+                    })
+                    .child(
+                        Container::new()
+                            .margin(pad(4, 0, 4, 0))
+                            .padding(pad(2, 6, 2, 6))
+                            .decoration([BorderRadius::all(4).notype(), bg.notype()])
+                            .child(
+                                Row::new()
+                                    .vertical_alignment(BoxAlignment::Center)
+                                    .gaps(LayoutSpacing::all(4))
+                                    .children([
+                                        icon(Icons::GIT_COMMIT_HORIZONTAL, 13, fg).boxed(),
+                                        Text::new("Git Log")
                                             .text_style(fonts::ui().font_size(12).color(fg))
                                             .boxed(),
                                     ]),

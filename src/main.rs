@@ -7,7 +7,6 @@ use crate::services::settings::Settings;
 use crate::ui::app_shell::AppShell;
 use aimer::native::macos_windowing::MacosWindowing;
 use aimer::quiver::window_attr::WindowAttr;
-use aimer::screen::{DisplayFeature, MediaQuery};
 use aimer::*;
 
 // this is the entry point of the app
@@ -18,6 +17,8 @@ fn main() {
 
     ui::fonts::register();
     ui::app_shell::menu_commands::install();
+    
+    
     AimerApp::new()
         .window(
             WindowAttr::new()
@@ -25,7 +26,8 @@ fn main() {
                 .inner_size(1100, 720)
                 .min_inner_size(640, 400)
                 .remember(format!(
-                    "refractor-main-{}",
+                    "refractor-main{}-{}",
+                    if cfg!(debug_assertions) {"-debug"} else {""},
                     workspace_path.to_string_lossy()
                 )),
         )

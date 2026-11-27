@@ -11,6 +11,10 @@ mod editor_area;
 mod file_row;
 mod file_tree;
 mod find_bar;
+mod git_log_branches;
+mod git_log_details;
+mod git_log_graph;
+mod git_log_panel;
 mod git_panel;
 mod git_tree_row;
 mod go_to_line_card;
@@ -125,6 +129,21 @@ impl StatelessWidget for EditorScreen {
                 }),
             );
         }
+        // Watch the workspace folder on a background thread for externally created, modified, or
+        // deleted files so rust-analyzer's VFS and the file tree stay in sync.
+        {
+            let (root_store, reporting) = (store.clone(), store.clone());
+            store.read().workspace_watch().start(
+                std::rc::Rc::new(move || {
+                    let space = root_store.read();
+                    space.has_workspace.then(|| space.root.clone())
+                }),
+                std::rc::Rc::new(move |events| {
+                    reporting.update(|space| space.report_workspace_events(events));
+                    refresh_status(&reporting);
+                }),
+            );
+        }
         let page = Container::new().color(theme.editor).child(
             Column::new().children([
                 Expanded::new()
@@ -199,6 +218,7 @@ impl StatelessWidget for EditorScreen {
         let commit_store = store.clone();
         let push_store = store.clone();
         let terminal_store = store.clone();
+        let git_log_store = store.clone();
         let focus_editor_store = store.clone();
         let prev_tab_store = store.clone();
         let next_tab_store = store.clone();
@@ -223,6 +243,9 @@ impl StatelessWidget for EditorScreen {
             .bind_str("CmdOrCtrl+2", move || toggle_git_panel(&git_tab_store))
             .bind_str("CmdOrCtrl+`", move || {
                 terminal_store.update(|space| space.toggle_terminal())
+            })
+            .bind_str("CmdOrCtrl+Shift+G", move || {
+                git_log_store.update(|space| space.toggle_git_log())
             })
             .bind_str("CmdOrCtrl+K", move || open_git_commit(&commit_store))
             .bind_str("CmdOrCtrl+Shift+K", move || open_git_push(&push_store))

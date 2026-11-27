@@ -9,12 +9,12 @@ path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-aimer = {git="https://github.com/Cottons29/aimer.git", branch = "main", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
+aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
 # Uncomment this to do local development
 # aimer = { path = "../aimer", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device"] }
 # Uncomment this to do local development
-saltty = { path = "../Saltty" }
-# saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" }
+saltty = { path = "../Saltty", features = ["lib"] }
+# saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
 
 arborium = { version = "2.18.0", default-features = false, features = ["lang-rust", "lang-toml", "lang-markdown", "lang-json","lang-html"] }
 lsp-types = "=0.97.0"
@@ -26,6 +26,7 @@ grep-searcher = "=0.1.17"
 grep-regex = "=0.1.14"
 grep-matcher = "=0.1.9"
 git2 = { version = "=0.20.2", default-features = false, features = ["vendored-libgit2", "zlib-ng-compat"] }
+notify = "=8.2.2"
 
 [profile.dev.package.unicode-segmentation]
 opt-level = 3

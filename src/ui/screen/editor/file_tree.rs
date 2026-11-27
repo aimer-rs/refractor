@@ -17,8 +17,8 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{BorderRadius, TextAlign, Theme};
 use aimer::{
     BuildContext, ChildBuilder, Color, Column, Container, Dimension, FocusNode, Focusable,
-    NumberExt, ProviderContext, ProviderHandle, ScrollController, Scrollable, Shortcuts, SizedBox,
-    Stack, State, StateView, StatefulWidget, Text, Vec2d, Widget, list,
+    NumberExt, ProviderContext, ProviderHandle, ScrollBehavior, ScrollController, Scrollable,
+    Shortcuts, SizedBox, Stack, State, StateView, StatefulWidget, Text, Vec2d, Widget, list,
 };
 use std::rc::Rc;
 
@@ -173,6 +173,7 @@ impl State<FileTree> for FileTreeState {
                     .key("refractor-panel-filetree-scrollable")
                     .controller(this.scroll.clone())
                     .vertical_scroll_bar(None)
+                    .scroll_behavior(ScrollBehavior::no_bounce())
                     .child(scrollable_content),
             );
 

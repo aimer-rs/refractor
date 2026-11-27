@@ -120,6 +120,7 @@ pub const DID_OPEN: &str = "textDocument/didOpen";
 pub const DID_CHANGE: &str = "textDocument/didChange";
 pub const DID_CLOSE: &str = "textDocument/didClose";
 pub const DID_SAVE: &str = "textDocument/didSave";
+pub const DID_CHANGE_WATCHED_FILES: &str = "workspace/didChangeWatchedFiles";
 pub const COMPLETION: &str = "textDocument/completion";
 pub const COMPLETION_RESOLVE: &str = "completionItem/resolve";
 pub const DEFINITION: &str = "textDocument/definition";
@@ -518,6 +519,31 @@ pub fn did_save_params(path: &Path) -> Value {
         text: None,
     };
     serde_json::to_value(params).expect("the parameters of didSave can be written")
+}
+
+/// What happened to a file on disk for `workspace/didChangeWatchedFiles`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchEventKind {
+    Created,
+    Changed,
+    Deleted,
+}
+
+/// The parameters of `workspace/didChangeWatchedFiles`.
+pub fn did_change_watched_files_params(events: &[(PathBuf, WatchEventKind)]) -> Value {
+    let changes = events
+        .iter()
+        .map(|(path, kind)| lsp_types::FileEvent {
+            uri: uri(path),
+            typ: match kind {
+                WatchEventKind::Created => lsp_types::FileChangeType::CREATED,
+                WatchEventKind::Changed => lsp_types::FileChangeType::CHANGED,
+                WatchEventKind::Deleted => lsp_types::FileChangeType::DELETED,
+            },
+        })
+        .collect();
+    let params = lsp_types::DidChangeWatchedFilesParams { changes };
+    serde_json::to_value(params).expect("the parameters of didChangeWatchedFiles can be written")
 }
 
 /// The parameters of `experimental/serverStatus`.
@@ -1742,6 +1768,21 @@ mod tests {
         assert_eq!(watching["dynamicRegistration"], true);
         assert_eq!(watching["relativePatternSupport"], true);
         serde_json::from_value::<lsp_types::InitializeParams>(params).expect("the protocol's own");
+    }
+
+    #[test]
+    fn did_change_watched_files_serializes_created_changed_and_deleted_events() {
+        let params = did_change_watched_files_params(&[
+            (PathBuf::from("/p/src/new.rs"), WatchEventKind::Created),
+            (PathBuf::from("/p/src/lib.rs"), WatchEventKind::Changed),
+            (PathBuf::from("/p/src/old.rs"), WatchEventKind::Deleted),
+        ]);
+        let parsed: lsp_types::DidChangeWatchedFilesParams =
+            serde_json::from_value(params).expect("valid didChangeWatchedFiles params");
+        assert_eq!(parsed.changes.len(), 3);
+        assert_eq!(parsed.changes[0].typ, lsp_types::FileChangeType::CREATED);
+        assert_eq!(parsed.changes[1].typ, lsp_types::FileChangeType::CHANGED);
+        assert_eq!(parsed.changes[2].typ, lsp_types::FileChangeType::DELETED);
     }
 
     #[test]

@@ -22,6 +22,7 @@ use crate::services::run_anything::{self, MAX_RECENT_COMMANDS};
 use crate::services::terminal::{TerminalStore, TerminalTab};
 use crate::model::tree;
 use crate::services::tree_ops::FileClipboard;
+use crate::services::workspace_watch::WorkspaceWatch;
 use crate::ui::tree_prompt::TreePrompt;
 
 /// How long the save or file-sync animation stays visible in the top-right LSP badge (at least 1 second).
@@ -101,6 +102,8 @@ pub struct Workspace {
     pub problems_open: bool,
     /// Whether the embedded terminal panel is open under the editor.
     pub terminal_open: bool,
+    /// Whether the Git Log panel is open under the editor.
+    pub git_log_open: bool,
     /// Embedded terminal sessions owned by this workspace so shells survive hiding the panel.
     terminals: TerminalStore,
     /// Pending confirmation dialog when closing a terminal tab with a running foreground process.
@@ -115,6 +118,8 @@ pub struct Workspace {
     auto_save: Rc<AutoSave>,
     /// Looks at the open files now and then, for what something else changed. Shared by the copies of the workspace.
     file_sync: Rc<FileSync>,
+    /// Watches the workspace folder on a background thread for externally created, modified, or deleted files.
+    workspace_watch: Rc<WorkspaceWatch>,
     /// The entry last clicked or right-clicked in the file tree, `(path, is_dir)`: used as the Shift-click anchor and by File menu commands.
     pub selected_entry: Option<(PathBuf, bool)>,
     /// The active cursor row in the file tree for keyboard navigation and Shift-range extension.
@@ -175,6 +180,7 @@ impl Workspace {
             lsp,
             problems_open: false,
             terminal_open: false,
+            git_log_open: false,
             terminals: TerminalStore::new(),
             pending_terminal_close: None,
             next_terminal_close_seq: 1,
@@ -182,6 +188,7 @@ impl Workspace {
             changes: 0,
             auto_save: AutoSave::new(),
             file_sync: FileSync::new(),
+            workspace_watch: WorkspaceWatch::new(),
             selected_entry: None,
             tree_cursor: None,
             selected_entries: HashSet::new(),
@@ -226,6 +233,7 @@ impl Workspace {
             lsp,
             problems_open: false,
             terminal_open: false,
+            git_log_open: false,
             terminals: TerminalStore::new(),
             pending_terminal_close: None,
             next_terminal_close_seq: 1,
@@ -233,6 +241,7 @@ impl Workspace {
             changes: 0,
             auto_save: AutoSave::new(),
             file_sync: FileSync::new(),
+            workspace_watch: WorkspaceWatch::new(),
             selected_entry: None,
             tree_cursor: None,
             selected_entries: HashSet::new(),
@@ -274,6 +283,7 @@ impl Workspace {
         self.diff_session = None;
         self.problems_open = false;
         self.terminal_open = false;
+        self.git_log_open = false;
         self.pending_terminal_close = None;
         self.terminals = TerminalStore::new();
         self.expanded.clear();
@@ -475,6 +485,38 @@ impl Workspace {
     /// What looks at the open files for what something else changed.
     pub fn file_sync(&self) -> Rc<FileSync> {
         Rc::clone(&self.file_sync)
+    }
+
+    /// Background watcher for externally created, modified, or deleted workspace files.
+    pub fn workspace_watch(&self) -> Rc<WorkspaceWatch> {
+        Rc::clone(&self.workspace_watch)
+    }
+
+    /// Applies external filesystem events detected by [`WorkspaceWatch`]: notifies `rust-analyzer`,
+    /// refreshes the file tree when files are created or deleted, and flags `Cargo.toml` changes.
+    pub fn report_workspace_events(
+        &mut self,
+        events: Vec<(PathBuf, crate::services::lsp::WatchEventKind)>,
+    ) {
+        use crate::services::lsp::WatchEventKind;
+        if events.is_empty() {
+            return;
+        }
+        let tree_changed = events
+            .iter()
+            .any(|(_, kind)| matches!(kind, WatchEventKind::Created | WatchEventKind::Deleted));
+        let manifest_touched = events.iter().any(|(path, _)| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == "Cargo.toml")
+        });
+        self.lsp.notify_watched_files(events);
+        if manifest_touched {
+            self.manifest_dirty = true;
+        }
+        if tree_changed {
+            self.refresh();
+        }
     }
 
     /// What saves a changed file by itself, when the user has asked for that.
@@ -813,6 +855,11 @@ impl Workspace {
             }
             aimer::events::window::request_animation_frame();
         }
+    }
+
+    /// Toggles the independent Git Log bottom panel (`CmdOrCtrl+Shift+G`).
+    pub fn toggle_git_log(&mut self) {
+        self.git_log_open = !self.git_log_open;
     }
 
     /// The currently staged terminal close confirmation, if any.

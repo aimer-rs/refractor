@@ -11,3 +11,4 @@ pub(crate) mod session;
 pub(crate) mod settings;
 pub(crate) mod terminal;
 pub(crate) mod tree_ops;
+pub(crate) mod workspace_watch;

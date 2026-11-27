@@ -12,7 +12,7 @@ use aimer::style::{
     TextStyle, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, ProviderContext, ProviderHandle, Row, Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument, Text, Venus, Widget, ZeroSizedBox, list,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, ProviderContext, ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument, Text, Venus, Widget, ZeroSizedBox, list,
 };
 
 use super::git_tree_row::GitTreeRow;
@@ -176,6 +176,7 @@ impl State<GitPanel> for GitPanelState {
             let tree_rows = GitTreeRow::from_entries(&entries, &prompt);
             Scrollable::new()
                 .key("refractor-panel-changes-scrollable")
+                .scroll_behavior(ScrollBehavior::no_bounce())
                 .vertical_scroll_bar(None)
                 .child(
                     Container::new()
@@ -366,6 +367,7 @@ impl State<GitPanel> for GitPanelState {
                     .height(OUTGOING_LIST_HEIGHT)
                     .box_child(
                         Scrollable::new()
+                             .scroll_behavior(ScrollBehavior::no_bounce())
                             .vertical_scroll_bar(None)
                             .child(
                                 Container::new()

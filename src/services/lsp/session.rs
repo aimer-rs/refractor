@@ -332,6 +332,17 @@ impl Session {
         }
     }
 
+    /// Tells the session that files were created, modified, or deleted on disk so servers that
+    /// rely on client file watching (such as `rust-analyzer`) update their VFS immediately.
+    pub fn watched_files_changed(&mut self, events: &[(PathBuf, protocol::WatchEventKind)]) {
+        if self.status == Status::Ready && !events.is_empty() {
+            self.outgoing.push(transport::notification(
+                protocol::DID_CHANGE_WATCHED_FILES,
+                protocol::did_change_watched_files_params(events),
+            ));
+        }
+    }
+
     /// Tells the session that the file `path` was saved, which a server such as rust-analyzer answers by checking the project. Nothing
     /// is said of a file that the server was not told of, or to a server that is not ready.
     pub fn saved(&mut self, path: &Path) {
@@ -1206,6 +1217,38 @@ mod tests {
             result: Ok(json!("nope")),
         });
         assert_eq!(session.take_places(), vec![(third, None)]);
+    }
+
+    #[test]
+    fn watched_files_changed_notifies_ready_server_and_ignores_before_ready() {
+        let mut starting = Session::new(Path::new("/project"), 1);
+        let _ = sent(&mut starting);
+        starting.watched_files_changed(&[(
+            PathBuf::from("/project/src/new_mod.rs"),
+            protocol::WatchEventKind::Created,
+        )]);
+        assert!(
+            sent(&mut starting).is_empty(),
+            "do not send didChangeWatchedFiles before initialize completes"
+        );
+
+        let mut session = ready(json!({"textDocumentSync": 2}));
+        session.watched_files_changed(&[
+            (
+                PathBuf::from("/project/src/new_mod.rs"),
+                protocol::WatchEventKind::Created,
+            ),
+            (
+                PathBuf::from("/project/src/old_mod.rs"),
+                protocol::WatchEventKind::Deleted,
+            ),
+        ]);
+        let told = sent(&mut session);
+        assert_eq!(methods(&told), [protocol::DID_CHANGE_WATCHED_FILES]);
+        let changes = told[0].1["changes"].as_array().expect("changes array");
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0]["type"], 1);
+        assert_eq!(changes[1]["type"], 3);
     }
 
     fn hovering(encoding: &str) -> Value {

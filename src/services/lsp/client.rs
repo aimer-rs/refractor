@@ -24,7 +24,7 @@ use super::locate;
 use super::position::Position;
 use super::problems::Problem;
 use super::process::{Event, Mailbox, Server};
-use super::protocol::Place;
+use super::protocol::{Place, WatchEventKind};
 use super::session::Status;
 
 /// How long after an edit the server is told of it, if there is not another by then.
@@ -214,6 +214,25 @@ impl Lsp {
         if let Some(venus) = Venus::current() {
             let shared = Rc::clone(&self.shared);
             venus.spawn(async move { Shared::sync(&shared) });
+        }
+    }
+
+    /// Tells the server that files were created, modified, or deleted on disk
+    /// (`workspace/didChangeWatchedFiles`).
+    pub fn notify_watched_files(&self, events: Vec<(PathBuf, WatchEventKind)>) {
+        if self.shared.off || events.is_empty() {
+            return;
+        }
+        match Venus::current() {
+            Some(venus) => {
+                let shared = Rc::clone(&self.shared);
+                venus.spawn(async move {
+                    shared.core.borrow_mut().watched_files_changed(&events);
+                });
+            }
+            None => {
+                self.shared.core.borrow_mut().watched_files_changed(&events);
+            }
         }
     }
 
