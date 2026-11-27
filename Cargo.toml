@@ -9,9 +9,9 @@ path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
+# aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
 # Uncomment this to do local development
-# aimer = { path = "../aimer", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device"] }
+aimer = { path = "../aimer", features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
 # Uncomment this to do local development
 saltty = { path = "../Saltty", features = ["lib"] }
 # saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}

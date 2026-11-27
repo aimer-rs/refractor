@@ -1,20 +1,19 @@
 //! Hosts the `Run Anything` launcher over the editor, triggered by pressing `Control` twice
-//! (`DoubleCtrl`) with a `1.2 -> 1.0` scale-and-opacity enter/exit transition.
+//! (`DoubleCtrl`) with a compositor-driven `1.2 -> 1.0` scale-and-opacity enter/exit transition.
 
-use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use aimer::time::Instant;
+use aimer::animation::{AnimatedPaint, AnimationController, AnimationStatus, curves};
 use aimer::{
-    AnyWidget, BuildContext, ChildBuilder, Opacity, ProviderHandle, Scalable, Shortcuts, Stack,
-    State, StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox,
+    AnyWidget, BuildContext, ChildBuilder, ProviderHandle, Shortcuts, Stack, State, StateView,
+    StatefulWidget, Widget, ZeroSizedBox,
 };
 
-use super::progress_bar;
 use super::run_anything_popup::RunAnythingPopup;
+use super::search_layer::overlay_presentation;
 use crate::model::workspace::Workspace;
-use crate::ui::components::popup::OverlayTransition;
+use crate::ui::components::popup::Popup;
 
 /// Wraps its child and opens [`RunAnythingPopup`] on `DoubleCtrl`.
 #[derive(Clone, StatefulWidget)]
@@ -42,49 +41,7 @@ struct OpenSession {
 struct RunAnythingLayerState {
     child: ChildBuilder,
     session: Option<OpenSession>,
-    transition: OverlayTransition,
-    updater: Option<StateUpdater<Self>>,
-    ticking: bool,
-}
-
-impl RunAnythingLayerState {
-    fn ensure_ticking(&mut self) {
-        if self.ticking || !self.transition.is_animating() {
-            return;
-        }
-        let Some(updater) = self.updater.clone() else {
-            return;
-        };
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        self.ticking = true;
-        let sleeper = venus.clone();
-        venus.spawn(async move {
-            let keep_going = Rc::new(Cell::new(true));
-            loop {
-                let _ = sleeper.sleep(progress_bar::frame_tick()).await;
-                if !keep_going.get() {
-                    break;
-                }
-                let flag = Rc::clone(&keep_going);
-                let alive = updater.try_set_state(move |state| {
-                    let still_running = state.transition.advance(Instant::now());
-                    if !still_running {
-                        if !state.transition.is_visible() {
-                            state.session = None;
-                        }
-                        state.ticking = false;
-                        flag.set(false);
-                    }
-                });
-                if alive.is_none() {
-                    break;
-                }
-                aimer::events::window::request_animation_frame();
-            }
-        });
-    }
+    controller: AnimationController,
 }
 
 impl State<RunAnythingLayer> for RunAnythingLayerState {
@@ -92,14 +49,8 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
         Self {
             child: widget.child,
             session: None,
-            transition: OverlayTransition::settled(false),
-            updater: None,
-            ticking: false,
+            controller: AnimationController::new(Popup::ENTER_DURATION, curves::EASE_OUT),
         }
-    }
-
-    fn on_mount(&mut self, updater: StateUpdater<Self>) {
-        self.updater = Some(updater);
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -119,41 +70,56 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
                 )
             };
             updater.set_state(move |state| {
-                if state.session.is_none() || state.transition.progress() <= 0.001 {
+                if state.session.is_none()
+                    || state.controller.status() == AnimationStatus::Dismissed
+                {
                     state.session = Some(OpenSession {
                         root,
                         workspace_name,
                         recent,
                     });
+                    state.controller.reset();
+                    state.controller.forward_from_first_tick();
+                } else {
+                    state.controller.forward();
                 }
-                state.transition.set_target(true, Instant::now());
-                state.ensure_ticking();
             });
             aimer::events::window::request_animation_frame();
         };
 
-        let close_updater = this.updater();
         let popup: AnyWidget = match &this.session {
-            Some(session) if this.transition.is_visible() => {
-                let alpha = this.transition.progress();
-                let scale = this.transition.scale_from(RunAnythingLayer::SCALE_FROM);
+            Some(session) => {
+                let close_controller = this.controller.clone();
                 let card = RunAnythingPopup::new(
                     session.root.clone(),
                     session.workspace_name.clone(),
                     session.recent.clone(),
                     Rc::new(move || {
-                        close_updater.set_state(|state| {
-                            state.transition.set_target(false, Instant::now());
-                            state.ensure_ticking();
-                        });
-                        aimer::events::window::request_animation_frame();
+                        if !matches!(
+                            close_controller.status(),
+                            AnimationStatus::Reverse | AnimationStatus::Dismissed
+                        ) {
+                            close_controller.reverse();
+                            aimer::events::window::request_animation_frame();
+                        }
                     }),
                 );
-                Opacity::new()
-                    .opacity(alpha)
-                    .box_child(Scalable::new().scale(scale).child(card))
+                let dismiss_controller = this.controller.clone();
+                let dismiss_updater = this.updater();
+                AnimatedPaint::new(this.controller.clone(), card)
+                    .geometry_effect(move |progress, size, _origin| {
+                        if dismiss_controller.status() == AnimationStatus::Dismissed {
+                            dismiss_updater.try_set_state(|state| {
+                                if state.controller.status() == AnimationStatus::Dismissed {
+                                    state.session = None;
+                                }
+                            });
+                        }
+                        overlay_presentation(progress, size, RunAnythingLayer::SCALE_FROM)
+                    })
+                    .boxed()
             }
-            _ => ZeroSizedBox.boxed(),
+            None => ZeroSizedBox.boxed(),
         };
 
         Shortcuts::new()

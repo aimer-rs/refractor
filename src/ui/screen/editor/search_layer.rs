@@ -1,23 +1,24 @@
-use std::cell::Cell;
 use std::rc::Rc;
-use aimer::time::Instant;
 
-use super::progress_bar;
 use super::search_popup::SearchPopup;
 use crate::model::workspace::Workspace;
 use crate::services::search::Search;
-use crate::ui::components::popup::OverlayTransition;
+use crate::ui::components::popup::Popup;
+use aimer::animation::{AnimatedPaint, AnimationController, AnimationStatus, PaintPresentation, curves};
+use aimer::canvas::Mat3;
 use aimer::shortcut::ChordMods;
 use aimer::{
-    AnyWidget, BuildContext, ChildBuilder, Opacity, ProviderHandle, Scalable, Shortcuts, Stack,
-    State, StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox,
+    AnyWidget, BuildContext, ChildBuilder, ProviderHandle, ResolvedSize, Shortcuts, Stack, State,
+    StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
 
-/// Puts the search over its child: pressing `Shift` twice opens it with a scale-and-opacity
-/// transition, and what it needs is made then and not before, so a window that never searches
-/// pays nothing for it. While it is open the `Shift` that is held shows the preview of the hit.
+/// Puts the search over its child: pressing `Shift` twice opens it with a compositor-driven
+/// scale-and-opacity transition, and what it needs is made then and not before, so a window that
+/// never searches pays nothing for it. While it is open the `Shift` that is held shows the preview
+/// of the hit.
 ///
-/// The child is always the first of the layers, so that opening the search does not make it again.
+/// The child is always the first of the layers, and the enter/exit animation runs through
+/// [`AnimatedPaint`] on the retained render node so animating frames never rebuild the editor tree.
 #[derive(Clone, StatefulWidget)]
 pub struct SearchLayer {
     child: ChildBuilder,
@@ -34,53 +35,40 @@ impl SearchLayer {
     }
 }
 
+/// Computes the centered scale-and-opacity [`PaintPresentation`] for an overlay at `progress`
+/// (`0.0..=1.0`), interpolating scale from `scale_from` (hidden) to `1.0` (visible).
+pub(super) fn overlay_presentation(
+    progress: f32,
+    size: ResolvedSize,
+    scale_from: f32,
+) -> PaintPresentation {
+    let progress = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let scale = scale_from + (1.0 - scale_from) * progress;
+    let transform = if (scale - 1.0).abs() < f32::EPSILON {
+        Mat3::identity()
+    } else {
+        let cx = size.width * 0.5;
+        let cy = size.height * 0.5;
+        Mat3::translate(cx, cy)
+            .mul(&Mat3::scale(scale, scale))
+            .mul(&Mat3::translate(-cx, -cy))
+    };
+    PaintPresentation {
+        transform,
+        opacity: progress,
+        ..PaintPresentation::IDENTITY_OPAQUE
+    }
+}
+
 struct SearchLayerState {
     child: ChildBuilder,
     /// The search that is open (or fading out while closing).
     search: Option<Rc<Search>>,
-    transition: OverlayTransition,
-    updater: Option<StateUpdater<Self>>,
-    ticking: bool,
-}
-
-impl SearchLayerState {
-    fn ensure_ticking(&mut self) {
-        if self.ticking || !self.transition.is_animating() {
-            return;
-        }
-        let Some(updater) = self.updater.clone() else {
-            return;
-        };
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        self.ticking = true;
-        let sleeper = venus.clone();
-        venus.spawn(async move {
-            let keep_going = Rc::new(Cell::new(true));
-            loop {
-                let _ = sleeper.sleep(progress_bar::frame_tick()).await;
-                if !keep_going.get() {
-                    break;
-                }
-                let flag = Rc::clone(&keep_going);
-                let alive = updater.try_set_state(move |state| {
-                    let still_running = state.transition.advance(Instant::now());
-                    if !still_running {
-                        if !state.transition.is_visible() {
-                            state.search = None;
-                        }
-                        state.ticking = false;
-                        flag.set(false);
-                    }
-                });
-                if alive.is_none() {
-                    break;
-                }
-                aimer::events::window::request_animation_frame();
-            }
-        });
-    }
+    controller: AnimationController,
 }
 
 impl State<SearchLayer> for SearchLayerState {
@@ -88,14 +76,8 @@ impl State<SearchLayer> for SearchLayerState {
         Self {
             child: widget.child,
             search: None,
-            transition: OverlayTransition::settled(false),
-            updater: None,
-            ticking: false,
+            controller: AnimationController::new(Popup::ENTER_DURATION, curves::EASE_OUT),
         }
-    }
-
-    fn on_mount(&mut self, updater: StateUpdater<Self>) {
-        self.updater = Some(updater);
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -114,32 +96,45 @@ impl State<SearchLayer> for SearchLayerState {
             updater.set_state(move |state| {
                 if state.search.is_none() {
                     state.search = Some(Search::new(root, lsp));
+                    state.controller.reset();
+                    state.controller.forward_from_first_tick();
+                } else {
+                    state.controller.forward();
                 }
-                state.transition.set_target(true, Instant::now());
-                state.ensure_ticking();
             });
             aimer::events::window::request_animation_frame();
         };
-        let close_updater = this.updater();
         let popup: AnyWidget = match &this.search {
-            Some(search) if this.transition.is_visible() => {
-                let alpha = this.transition.progress();
-                let scale = this.transition.scale_from(SearchLayer::SCALE_FROM);
+            Some(search) => {
+                let close_controller = this.controller.clone();
                 let card = SearchPopup::new(
                     Rc::clone(search),
                     Rc::new(move || {
-                        close_updater.set_state(|state| {
-                            state.transition.set_target(false, Instant::now());
-                            state.ensure_ticking();
-                        });
-                        aimer::events::window::request_animation_frame();
+                        if !matches!(
+                            close_controller.status(),
+                            AnimationStatus::Reverse | AnimationStatus::Dismissed
+                        ) {
+                            close_controller.reverse();
+                            aimer::events::window::request_animation_frame();
+                        }
                     }),
                 );
-                Opacity::new()
-                    .opacity(alpha)
-                    .box_child(Scalable::new().scale(scale).child(card))
+                let dismiss_controller = this.controller.clone();
+                let dismiss_updater = this.updater();
+                AnimatedPaint::new(this.controller.clone(), card)
+                    .geometry_effect(move |progress, size, _origin| {
+                        if dismiss_controller.status() == AnimationStatus::Dismissed {
+                            dismiss_updater.try_set_state(|state| {
+                                if state.controller.status() == AnimationStatus::Dismissed {
+                                    state.search = None;
+                                }
+                            });
+                        }
+                        overlay_presentation(progress, size, SearchLayer::SCALE_FROM)
+                    })
+                    .boxed()
             }
-            _ => ZeroSizedBox.boxed(),
+            None => ZeroSizedBox.boxed(),
         };
         let watched = this.search.clone();
         Shortcuts::new()
@@ -155,5 +150,50 @@ impl State<SearchLayer> for SearchLayerState {
                     .add_child(AnyWidget::from(this.child.clone().boxed()))
                     .add_child(popup),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_presentation_interpolates_opacity_and_centered_scale() {
+        let size = ResolvedSize {
+            width: 800.0,
+            height: 600.0,
+        };
+
+        let start = overlay_presentation(0.0, size, SearchLayer::SCALE_FROM);
+        assert_eq!(start.opacity, 0.0);
+        assert!(start.is_finite());
+        let (cx, cy) = start.transform.transform_point(400.0, 300.0);
+        assert!((cx - 400.0).abs() < 1e-4 && (cy - 300.0).abs() < 1e-4);
+        let (x0, y0) = start.transform.transform_point(0.0, 0.0);
+        assert!((x0 - (-80.0)).abs() < 1e-4 && (y0 - (-60.0)).abs() < 1e-4);
+
+        let mid = overlay_presentation(0.5, size, SearchLayer::SCALE_FROM);
+        assert!((mid.opacity - 0.5).abs() < 1e-6);
+        let (mx, my) = mid.transform.transform_point(400.0, 300.0);
+        assert!((mx - 400.0).abs() < 1e-4 && (my - 300.0).abs() < 1e-4);
+
+        let end = overlay_presentation(1.0, size, SearchLayer::SCALE_FROM);
+        assert_eq!(end.opacity, 1.0);
+        assert_eq!(end.transform, Mat3::identity());
+    }
+
+    #[test]
+    fn overlay_presentation_clamps_out_of_range_and_non_finite_progress() {
+        let size = ResolvedSize {
+            width: 0.0,
+            height: 0.0,
+        };
+        assert_eq!(overlay_presentation(-0.5, size, SearchLayer::SCALE_FROM).opacity, 0.0);
+        let over = overlay_presentation(1.5, size, SearchLayer::SCALE_FROM);
+        assert_eq!(over.opacity, 1.0);
+        assert_eq!(over.transform, Mat3::identity());
+        let nan = overlay_presentation(f32::NAN, size, SearchLayer::SCALE_FROM);
+        assert_eq!(nan.opacity, 1.0);
+        assert_eq!(nan.transform, Mat3::identity());
     }
 }

@@ -1083,18 +1083,20 @@ fn gutter_markers(
     let updater = Rc::clone(&this.updater);
     let snapshots = Rc::clone(&this.snapshots);
     let pointer = Rc::clone(&this.pointer);
+    let book_scene = tinted(Icons::BOOK_OPEN, theme.marker).scene().clone();
+    let pen_scene = tinted(Icons::PEN_LINE, theme.marker).scene().clone();
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
     Some(GutterMarkers::new(MARKER_SIZE, move |line| {
         let text = snapshots.of(&document.controller);
         if let Some(rendered) = syntax.doc_block_at(&text, line) {
-            let (icon, color) = if rendered {
-                (Icons::BOOK_OPEN, theme.marker)
+            let scene = if rendered {
+                book_scene.clone()
             } else {
-                (Icons::PEN_LINE, theme.marker)
+                pen_scene.clone()
             };
             let (syntax, updater) = (syntax.clone(), Rc::clone(&updater));
             return Some(GutterMarker::new(
-                tinted(icon, color).scene().clone(),
+                scene,
                 move || {
                     syntax.toggle_doc_block(line);
                     if let Some(updater) = updater.borrow().as_ref() {

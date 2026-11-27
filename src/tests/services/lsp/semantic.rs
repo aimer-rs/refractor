@@ -212,3 +212,47 @@ fn what_is_asked_of_a_server_that_says_its_tokens_are_not_as_they_were_is_told_t
     settle(&venus);
     assert_eq!((told.get(), gone.get()), (2, 1));
 }
+
+#[test]
+fn decode_tokens_matches_position_byte_of_across_utf16_surrogates_crlf_and_bounds() {
+    use crate::services::lsp::position::{self, Position};
+
+    let sample = "let a = \"é😀b\"; let x = 1;\r\nfn foo() {}\r\n";
+    let snapshot = TextSnapshot::from_text(sample);
+    let raw = vec![
+        protocol::RawToken { line: 0, start: 0, length: 3, kind: 0, modifiers: 0 },   // let
+        protocol::RawToken { line: 0, start: 4, length: 1, kind: 1, modifiers: 0 },   // a
+        protocol::RawToken { line: 0, start: 8, length: 6, kind: 2, modifiers: 0 },   // "é😀b" (1+1+2+1+1 = 6 utf-16 units)
+        protocol::RawToken { line: 0, start: 16, length: 3, kind: 0, modifiers: 0 },  // let
+        protocol::RawToken { line: 0, start: 20, length: 1, kind: 1, modifiers: 0 },  // x
+        protocol::RawToken { line: 0, start: 10, length: 2, kind: 1, modifiers: 0 },  // out-of-order (inside surrogate)
+        protocol::RawToken { line: 1, start: 0, length: 2, kind: 0, modifiers: 0 },   // fn
+        protocol::RawToken { line: 1, start: 3, length: 3, kind: 2, modifiers: 1 },   // foo
+        protocol::RawToken { line: 99, start: 0, length: 2, kind: 0, modifiers: 0 },  // past EOF
+    ];
+
+    for encoding in [Encoding::Utf8, Encoding::Utf16] {
+        let expected: Vec<_> = raw
+            .iter()
+            .filter_map(|t| {
+                let start = position::byte_of(
+                    &snapshot,
+                    Position { line: t.line, character: t.start },
+                    encoding,
+                );
+                let end = position::byte_of(
+                    &snapshot,
+                    Position { line: t.line, character: t.start.saturating_add(t.length) },
+                    encoding,
+                );
+                (end > start).then_some(SemanticToken {
+                    range: start..end,
+                    kind: t.kind,
+                    modifiers: t.modifiers,
+                })
+            })
+            .collect();
+        let actual = decode_tokens(&snapshot, encoding, raw.clone());
+        assert_eq!(actual, expected, "mismatch for encoding {encoding:?}");
+    }
+}
