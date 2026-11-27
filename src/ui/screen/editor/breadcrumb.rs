@@ -1,6 +1,6 @@
 use crate::ui::components::icon::{icon, material};
 use crate::ui::components::pad::pad;
-use crate::model::document::Document;
+use refractor_text::document::Document;
 use crate::ui::file_icons::file_icon;
 use crate::ui::fonts;
 use crate::ui::screen::editor::lsp_badge::LspBadge;
@@ -35,7 +35,7 @@ impl Breadcrumb {
         }
     }
 
-    pub const HEIGHT: i32 = 20;
+    pub const HEIGHT: i32 = 24;
 }
 
 struct BreadcrumbState {

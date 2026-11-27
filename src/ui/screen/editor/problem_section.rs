@@ -4,7 +4,7 @@
 use crate::ui::components::pad::pad;
 use crate::ui::fonts;
 use crate::ui::hover::{Card, Fix, HoverCell, Problem};
-use crate::services::lsp::Weight;
+use refractor_lsp::Weight;
 use crate::ui::theme::CodeTheme;
 use aimer::console::info;
 use aimer::decoration::Decoration;

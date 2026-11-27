@@ -3,10 +3,10 @@ pub mod menu_commands;
 
 use self::file_opener::FileOpener;
 use self::menu_commands::MenuCommands;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 use crate::ui::screen::editor::EditorScreen;
 use crate::ui::screen::workspaces::WorkspacesScreen;
-use crate::services::settings::{Settings, ThemeMode};
+use refractor_base::settings::{Settings, ThemeMode};
 use crate::ui::theme::CodeTheme;
 use aimer::animation::curves;
 use aimer::style::AnimatedTheme;

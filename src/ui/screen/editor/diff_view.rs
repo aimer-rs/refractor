@@ -6,24 +6,26 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use aimer::animation::{AnimatedPaint, AnimationController, PaintPresentation, curves};
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
-use aimer::time::{Duration, Instant};
+use aimer::time::Duration;
 use aimer::{
     AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
     CustomPaint, Dimension, Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row,
     ScrollAxis, ScrollBehavior, ScrollController, Scrollable, Shortcuts, SizedBox, Stack, State,
-    StateUpdater, StateView, StatefulWidget, Text, Vec2d, Venus, Widget, ZeroSizedBox, list,
+    StateUpdater, StateView, StatefulWidget, Text, Vec2d, Widget, ZeroSizedBox, list,
 };
 
 use super::context_menu;
 
-use crate::model::syntax::SyntaxPalette;
-use crate::model::workspace::diff::{DiffViewMode, LoadedDiff};
-use crate::model::workspace::{Workspace, notifier};
-use crate::services::settings::{Settings, ThemeMode};
+use refractor_text::syntax::SyntaxPalette;
+use refractor_workspace::workspace::diff::{DiffViewMode, LoadedDiff};
+use refractor_workspace::workspace::{Workspace, notifier};
+use refractor_base::settings::{Settings, ThemeMode};
 use crate::ui::fonts;
 use crate::ui::screen::editor::diff_canvas::{
-    DiffCanvasPainter, DiffColors, DiffRenderData, SIDE_GUTTER_WIDTH, UNIFIED_GUTTER_WIDTH,
+    DiffCanvasPainter, DiffColors, DiffPulsePainter, DiffRenderData, SIDE_GUTTER_WIDTH,
+    UNIFIED_GUTTER_WIDTH,
 };
 use crate::ui::screen::editor::diff_highlight::highlight_lines;
 use crate::ui::screen::editor::diff_selection::{
@@ -41,8 +43,6 @@ const LINE_HEIGHT_RATIO: f32 = 1.55;
 const BOTTOM_PAD_ROWS: f32 = 6.0;
 /// Duration of the pink highlight pulse when jumping to the next or previous difference.
 const HUNK_PULSE_DURATION: Duration = Duration::from_millis(520);
-/// Frame interval for the hunk jump pulse animation (~60 fps).
-const HUNK_PULSE_FRAME: Duration = Duration::from_millis(16);
 
 /// Smooth pulse curve for difference navigation: fast ramp up, ease-out fade to 0.
 pub(crate) fn pulse_intensity(t: f32) -> f32 {
@@ -110,7 +110,6 @@ pub struct DiffView;
 struct DiffViewState {
     focus: FocusNode,
     pointer_state: Rc<DiffPointerState>,
-    updater: Rc<RefCell<Option<StateUpdater<Self>>>>,
     scroll: ScrollController,
     scroll_left_x: ScrollController,
     scroll_right_x: ScrollController,
@@ -119,8 +118,7 @@ struct DiffViewState {
     scroll_y: f32,
     scroll_x: f32,
     current_hunk: Option<usize>,
-    pulse_alpha: f32,
-    pulse_gen: Rc<Cell<u64>>,
+    pulse_controller: AnimationController,
     hovered_tool: Option<ToolbarButtonId>,
     selection: Option<DiffSelection>,
     last_revision: u64,
@@ -136,7 +134,6 @@ impl State<DiffView> for DiffViewState {
         Self {
             focus: FocusNode::new(),
             pointer_state: Rc::default(),
-            updater: Rc::default(),
             scroll: ScrollController::new(),
             scroll_left_x: ScrollController::new(),
             scroll_right_x: ScrollController::new(),
@@ -144,8 +141,7 @@ impl State<DiffView> for DiffViewState {
             scroll_y: 0.0,
             scroll_x: 0.0,
             current_hunk: None,
-            pulse_alpha: 0.0,
-            pulse_gen: Rc::new(Cell::new(0)),
+            pulse_controller: AnimationController::new(HUNK_PULSE_DURATION, curves::LINEAR),
             hovered_tool: None,
             selection: None,
             last_revision: 0,
@@ -161,7 +157,6 @@ impl State<DiffView> for DiffViewState {
     }
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
-        *self.updater.borrow_mut() = Some(updater.clone());
         self.focus.request_focus();
         let up_v = updater.clone();
         self.scroll.on_scroll(move |offset: Vec2d| {
@@ -253,6 +248,7 @@ impl State<DiffView> for DiffViewState {
         let mut effective_scroll_x = this.scroll_x;
         if this.last_revision != revision {
             this.focus.request_focus();
+            this.pulse_controller.reset();
             expanded_blocks.clear();
             expand_gen = expand_gen.wrapping_add(1);
             current_hunk = None;
@@ -407,8 +403,7 @@ impl State<DiffView> for DiffViewState {
         let make_step_hunk = |delta: isize| {
             let render = render_opt.clone();
             let scroll = this.scroll.clone();
-            let pulse_gen = Rc::clone(&this.pulse_gen);
-            let updater_cell = Rc::clone(&this.updater);
+            let pulse_controller = this.pulse_controller.clone();
             Rc::new(move || {
                 let Some(render) = render.as_ref() else {
                     return;
@@ -433,38 +428,12 @@ impl State<DiffView> for DiffViewState {
                 let target_y = ((target_row - 3.0).max(0.0)) * line_height;
                 scroll.jump_to(Vec2d { x: 0.0, y: target_y });
 
-                let pulse_id = pulse_gen.get().wrapping_add(1);
-                pulse_gen.set(pulse_id);
+                pulse_controller.reset();
+                pulse_controller.forward_from_first_tick();
                 this.set_state(move |state| {
                     state.current_hunk = Some(next);
                     state.scroll_y = target_y;
-                    state.pulse_alpha = pulse_intensity(0.05);
                 });
-
-                if let (Some(venus), Some(updater)) =
-                    (Venus::current(), updater_cell.borrow().clone())
-                {
-                    let pulse_gen = Rc::clone(&pulse_gen);
-                    let sleeper = venus.clone();
-                    venus.spawn(async move {
-                        let started = Instant::now();
-                        loop {
-                            let _ = sleeper.sleep(HUNK_PULSE_FRAME).await;
-                            if pulse_gen.get() != pulse_id {
-                                break;
-                            }
-                            let elapsed = started.elapsed().as_secs_f32();
-                            let t = elapsed / HUNK_PULSE_DURATION.as_secs_f32();
-                            let alpha = pulse_intensity(t);
-                            updater.set_state(move |state| {
-                                state.pulse_alpha = alpha;
-                            });
-                            if t >= 1.0 {
-                                break;
-                            }
-                        }
-                    });
-                }
             }) as Rc<dyn Fn()>
         };
 
@@ -580,8 +549,6 @@ impl State<DiffView> for DiffViewState {
                 scroll_y: effective_scroll_y,
                 left_scroll_x: effective_scroll_x,
                 right_scroll_x: effective_scroll_x,
-                current_hunk,
-                pulse_alpha: this.pulse_alpha,
                 selection,
             };
 
@@ -788,17 +755,41 @@ impl State<DiffView> for DiffViewState {
                 }
             });
 
-            Stack::new()
-                .add_child(
+            let canvas_layer = CustomPaint::new()
+                .width(Dimension::Percent(100.0))
+                .height(Dimension::Percent(100.0))
+                .painter(painter)
+                .boxed();
+            let pulse_layer = current_hunk.map(|hunk_idx| {
+                AnimatedPaint::new(
+                    this.pulse_controller.clone(),
                     CustomPaint::new()
                         .width(Dimension::Percent(100.0))
                         .height(Dimension::Percent(100.0))
-                        .painter(painter),
+                        .painter(DiffPulsePainter {
+                            data: Rc::clone(&render),
+                            mode,
+                            theme,
+                            line_height,
+                            scroll_y: effective_scroll_y,
+                            hunk_idx,
+                        }),
                 )
-                .add_child(scroll_layer)
-                .add_child(h_scroll_layer)
-                .add_child(pointer_layer)
+                .inert()
+                .effect(|progress| PaintPresentation {
+                    opacity: pulse_intensity(progress),
+                    ..PaintPresentation::IDENTITY_OPAQUE
+                })
                 .boxed()
+            });
+            layer_diff_viewport(
+                canvas_layer,
+                pulse_layer,
+                scroll_layer.boxed(),
+                h_scroll_layer,
+                pointer_layer.boxed(),
+            )
+            .boxed()
         } else {
             empty_notice(notice_opt.as_deref().unwrap_or("No diff available"), theme).boxed()
         };
@@ -880,6 +871,26 @@ impl State<DiffView> for DiffViewState {
     }
 }
 
+fn layer_diff_viewport(
+    canvas_layer: AnyWidget,
+    pulse_layer: Option<AnyWidget>,
+    scroll_layer: AnyWidget,
+    h_scroll_layer: AnyWidget,
+    pointer_layer: AnyWidget,
+) -> impl Widget {
+    let mut stack = Stack::new().add_child(canvas_layer);
+    if let Some(pulse) = pulse_layer {
+        stack = stack.add_child(pulse);
+    }
+    // Place `pointer_layer` below the `Scrollable` layers so clicking or dragging the vertical or
+    // horizontal scrollbars reaches the `Scrollable` first, while non-scrollbar clicks pass
+    // through to `DiffPointerLayer` for text selection and collapsed-block expansion.
+    stack
+        .add_child(pointer_layer)
+        .add_child(h_scroll_layer)
+        .add_child(scroll_layer)
+}
+
 fn empty_notice(message: &str, theme: CodeTheme) -> impl Widget + use<> {
     SizedBox::new()
         .width(Dimension::Percent(100.0))
@@ -906,5 +917,217 @@ mod tests {
         assert!((pulse_intensity(0.18) - 1.0).abs() < 1e-4);
         assert!(pulse_intensity(0.09) > 0.5 && pulse_intensity(0.09) < 1.0);
         assert!(pulse_intensity(0.5) > 0.0 && pulse_intensity(0.5) < 1.0);
+    }
+
+    #[test]
+    fn scrollbar_drag_scrolls_viewport_while_code_drag_selects_text() {
+        use std::cell::Cell;
+        use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
+        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+        use aimer::{AimerApp, HeadlessOptions};
+        use refractor_text::diff::FileDiff;
+
+        let text = (0..120)
+            .map(|i| format!("let value_{i} = \"a fairly long line of rust code for testing\";"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let diff = FileDiff::compute(&text, &text);
+        let side_by_side = diff.side_by_side_layout(false, &HashSet::new());
+        let unified = diff.unified_layout(false, &HashSet::new());
+        let render = Rc::new(DiffRenderData {
+            left_tokens: vec![Vec::new(); diff.left_lines.len()],
+            right_tokens: vec![Vec::new(); diff.right_lines.len()],
+            max_left_cols: DiffRenderData::compute_max_cols(&diff.left_lines),
+            max_right_cols: DiffRenderData::compute_max_cols(&diff.right_lines),
+            diff,
+            side_by_side,
+            unified,
+        });
+
+        let scroll_v = ScrollController::new();
+        let scroll_lx = ScrollController::new();
+        let scroll_rx = ScrollController::new();
+        let scrolled_y = Rc::new(Cell::new(0.0_f32));
+        let scrolled_y_cb = Rc::clone(&scrolled_y);
+        scroll_v.on_scroll(move |offset: Vec2d| {
+            scrolled_y_cb.set(offset.y);
+        });
+        let scrolled_x = Rc::new(Cell::new(0.0_f32));
+        let scrolled_x_cb = Rc::clone(&scrolled_x);
+        scroll_lx.on_scroll(move |offset: Vec2d| {
+            scrolled_x_cb.set(offset.x);
+        });
+
+        let selected_count = Rc::new(Cell::new(0usize));
+        let selected_cb = Rc::clone(&selected_count);
+
+        let hit_ctx = Rc::new(HitContext {
+            data: Rc::clone(&render),
+            mode: DiffViewMode::SideBySide,
+            font_size: 13.0,
+            line_height: 20.0,
+            scroll_y: 0.0,
+            left_scroll_x: 0.0,
+            right_scroll_x: 0.0,
+        });
+        let pointer_state = Rc::new(DiffPointerState::default());
+        let pointer_layer = DiffPointerLayer::new(hit_ctx, pointer_state, move |action| {
+            if matches!(action, DiffPointerAction::Press { .. }) {
+                selected_cb.set(selected_cb.get() + 1);
+            }
+        });
+
+        let scroll_layer = Scrollable::new()
+            .controller(scroll_v)
+            .axis(ScrollAxis::Vertical)
+            .scroll_behavior(ScrollBehavior::no_bounce())
+            .child(SizedBox::new().width(Dimension::Percent(100.0)).height(2520.0));
+
+        let h_scroll_layer = SizedBox::new()
+            .width(Dimension::Percent(100.0))
+            .height(Dimension::Percent(100.0))
+            .box_child(Row::new().children(list![
+                Expanded::new().child(
+                    Scrollable::new()
+                        .controller(scroll_lx)
+                        .axis(ScrollAxis::Horizontal)
+                        .scroll_behavior(ScrollBehavior::no_bounce())
+                        .child(SizedBox::new().width(900.0).height(Dimension::Percent(100.0))),
+                ),
+                SizedBox::new()
+                    .width(SIDE_GUTTER_WIDTH)
+                    .height(Dimension::Percent(100.0)),
+                Expanded::new().child(
+                    Scrollable::new()
+                        .controller(scroll_rx)
+                        .axis(ScrollAxis::Horizontal)
+                        .scroll_behavior(ScrollBehavior::no_bounce())
+                        .child(SizedBox::new().width(900.0).height(Dimension::Percent(100.0))),
+                ),
+            ]))
+            .boxed();
+
+        let root = layer_diff_viewport(
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .height(Dimension::Percent(100.0))
+                .boxed(),
+            None,
+            scroll_layer.boxed(),
+            h_scroll_layer,
+            pointer_layer.boxed(),
+        );
+
+        let mut app = AimerApp::start_headless_with(
+            root,
+            HeadlessOptions {
+                size: PhysicalSize::new(600, 300),
+                scale_factor: 1.0,
+            },
+        );
+        app.pump_frames(2);
+
+        let device_id = DeviceId::dummy();
+        // Drag the vertical scrollbar thumb along the right edge (x = 594, y = 16 -> 30 -> 180).
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(594.0, 16.0),
+        });
+        app.pump_frames(1);
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        });
+        app.pump_frames(1);
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(594.0, 30.0),
+        });
+        app.pump_frames(1);
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(594.0, 180.0),
+        });
+        app.pump_frames(2);
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        });
+        app.pump_frames(1);
+
+        assert!(
+            scrolled_y.get() > 100.0,
+            "dragging the vertical scrollbar should scroll the diff viewport, got scroll_y={}",
+            scrolled_y.get()
+        );
+        assert_eq!(
+            selected_count.get(),
+            0,
+            "dragging the vertical scrollbar must not start text selection"
+        );
+
+        // Drag the left pane's horizontal scrollbar thumb along the bottom edge (y = 294).
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(20.0, 294.0),
+        });
+        app.pump_frames(1);
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        });
+        app.pump_frames(1);
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(36.0, 294.0),
+        });
+        app.pump_frames(1);
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(140.0, 294.0),
+        });
+        app.pump_frames(2);
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        });
+        app.pump_frames(1);
+
+        assert!(
+            scrolled_x.get() > 50.0,
+            "dragging the horizontal scrollbar should scroll horizontally, got scroll_x={}",
+            scrolled_x.get()
+        );
+        assert_eq!(
+            selected_count.get(),
+            0,
+            "dragging the horizontal scrollbar must not start text selection"
+        );
+
+        // Clicking inside the left code pane still triggers text selection.
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(80.0, 60.0),
+        });
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        });
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Left,
+        });
+        app.pump_frames(1);
+        assert_eq!(
+            selected_count.get(),
+            1,
+            "clicking inside code pane should still reach DiffPointerLayer"
+        );
     }
 }

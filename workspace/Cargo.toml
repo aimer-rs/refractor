@@ -1,0 +1,24 @@
+[package]
+name = "refractor-workspace"
+version.workspace = true
+edition.workspace = true
+description = "The open folder of Refractor: tabs, the file tree, git and language server state, shells and the saved session"
+
+[dependencies]
+aimer = { workspace = true, features = ["provider"] }
+ignore.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+notify.workspace = true
+saltty.workspace = true
+refractor-base.workspace = true
+refractor-cargo.workspace = true
+refractor-git.workspace = true
+refractor-lsp.workspace = true
+refractor-search.workspace = true
+refractor-text.workspace = true
+
+[dev-dependencies]
+refractor-base = { workspace = true, features = ["test-util"] }
+refractor-lsp = { workspace = true, features = ["test-util"] }

@@ -14,11 +14,11 @@ use aimer::Color;
 use aimer::input::input::{SpanStyle, StyledRange, TextSnapshot, Underline, Underlines};
 use aimer::input::{ControllerListener, TextEditingController};
 
-use crate::services::cargo::check::Severity;
-use crate::services::cargo::model::Manifest;
-use crate::services::cargo::schema::ManifestKind;
-use crate::ui::components::popup::Redraw;
-use crate::services::lsp::{Diagnostic, Lsp, Weight};
+use refractor_cargo::check::Severity;
+use refractor_cargo::model::Manifest;
+use refractor_cargo::schema::ManifestKind;
+use refractor_base::redraw::Redraw;
+use refractor_lsp::{Diagnostic, Lsp, Weight};
 
 /// The colors of the lines, by how wrong the thing is.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -5,10 +5,10 @@ use super::tree_drag::{
 use super::tree_view::{
     AnimatedCollapse, FolderAnimation, ROW_HEIGHT, chevron, chevron_spacer, row_shell,
 };
-use crate::model::tree::Row;
-use crate::model::workspace::{Workspace, notifier};
-use crate::services::git::Change;
-use crate::services::tree_ops;
+use refractor_base::tree::Row;
+use refractor_workspace::workspace::{Workspace, notifier};
+use refractor_git::Change;
+use refractor_workspace::tree_ops;
 use crate::ui::components::icon::material;
 use crate::ui::components::popup::Popup;
 use crate::ui::file_icons::{file_icon, folder_icon};
@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn clicking_folder_in_file_tree_animates_expand_and_collapse_heights() {
-        use crate::model::tree::Scratch;
+        use refractor_base::scratch::Scratch;
         use crate::ui::screen::editor::file_tree::FileTree;
         use aimer::Provider;
         use aimer::quiver::winit::event::{ElementState, MouseButton};

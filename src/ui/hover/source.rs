@@ -11,7 +11,7 @@ use aimer::input::TextEditingController;
 use aimer::input::input::HoverSpot;
 
 use super::{Card, Fix, Problem};
-use crate::services::lsp::Lsp;
+use refractor_lsp::Lsp;
 use crate::ui::problem_lines::ProblemLines;
 
 /// The card for a place, asked for when the pointer rests on it.

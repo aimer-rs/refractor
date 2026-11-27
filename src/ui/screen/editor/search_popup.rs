@@ -2,10 +2,10 @@ use super::search_go::{self, Later};
 use super::search_preview::{self, SearchPreview};
 use super::search_row::{ROW_HEIGHT, SearchRow};
 use super::search_tabs::{self, SearchTabs};
-use crate::model::workspace::{
+use refractor_workspace::workspace::{
     Workspace, notifier, open_git_commit, open_git_push, refresh_status,
 };
-use crate::services::search::{Hit, Search, Tab};
+use refractor_search::{Hit, Search, Tab};
 use crate::ui::components::icon::icon;
 use crate::ui::components::popup::Popup;
 use crate::ui::components::rule;
@@ -51,10 +51,6 @@ fn dragged(offset: (f32, f32), delta: (f32, f32)) -> (f32, f32) {
     )
 }
 
-/// How much of the room above and below the popup is above it, when it has not been dragged: a quarter, which is a little higher
-/// than the middle, where the eye looks for a search. The room is shared out by the flex of the two spaces, `ABOVE` to the rest.
-const ABOVE: f32 = 0.25;
-
 /// How tall the popup is, in logical pixels: its tabs, field, list, preview when it is shown, and footer, the lines between them
 /// and the line round it.
 fn card_height(previewing: bool) -> f32 {
@@ -77,26 +73,6 @@ fn card_height(previewing: bool) -> f32 {
 /// this, and not from how tall it is at the time.
 fn anchor_height() -> f32 {
     card_height(true).max(card_height(false))
-}
-
-/// The padding that moves the popup by `offset` from where it rests: across, it is centred, and down, it has `ABOVE` of the room
-/// over it. What is put on one side of the card takes room from both spaces round it, so the padding is worked out to leave the
-/// card exactly `offset` from where it would be: twice the distance across; and down, the distance over what is left of the
-/// room that is not above, or, going up, the distance over `ABOVE`.
-fn centering_padding(offset: (f32, f32)) -> LayoutSpacing {
-    let side = |distance: f32| distance.round() as u32;
-    let across = (offset.0.abs() * 2.0).round() as u32;
-    let mut padding = LayoutSpacing::new();
-    padding = if offset.0 >= 0.0 {
-        padding.left(across)
-    } else {
-        padding.right(across)
-    };
-    if offset.1 >= 0.0 {
-        padding.top(side(offset.1 / (1.0 - ABOVE)))
-    } else {
-        padding.bottom(side(-offset.1 / ABOVE))
-    }
 }
 
 /// How tall the list is: always as tall as it may be, whatever it has in it. The popup is centred, so a list that grew with what is
@@ -443,9 +419,10 @@ impl State<SearchPopup> for SearchPopupState {
                         .height(Dimension::Percent(100.0))
                 })
         };
+        let above = Popup::vertical_above(Popup::watch_fullscreen(ctx));
         Container::new().child(
             Stack::new().add_child(barrier).add_child(
-                // A quarter of the room is over the popup and the rest under it: the two spaces share it by their flex.
+                // Windowed: a quarter of the room is over the popup; fullscreen: half, centering it.
                 SizedBox::new()
                     .width(Dimension::Percent(100.0))
                     .height(Dimension::Percent(100.0))
@@ -454,14 +431,14 @@ impl State<SearchPopup> for SearchPopupState {
                             .horizontal_alignment(BoxAlignment::Center)
                             .children([
                                 Expanded::new()
-                                    .flex(ABOVE)
+                                    .flex(above)
                                     .child(ZeroSizedBox)
                                     .boxed(),
                                 // The room that is shared out is what is left of the window by the tallest the card can be, and the card is at the
                                 // top of it: so the top edge of the card is where it is whether or not the preview is shown, which only makes
                                 // the card longer.
                                 Container::new()
-                                    .padding(centering_padding(this.offset))
+                                    .padding(Popup::centering_padding(this.offset, above))
                                     .fit_content()
                                     .child(
                                         SizedBox::new()
@@ -470,7 +447,7 @@ impl State<SearchPopup> for SearchPopupState {
                                     )
                                     .boxed(),
                                 Expanded::new()
-                                    .flex(1.0 - ABOVE)
+                                    .flex(1.0 - above)
                                     .child(ZeroSizedBox)
                                     .boxed(),
                             ]),
@@ -559,23 +536,24 @@ mod tests {
 
     #[test]
     fn the_padding_of_a_card_that_is_centred_makes_room_on_the_side_it_moves_from() {
+        let windowed = Popup::vertical_above(false);
         // Twice the distance on one side, so that what is centred is that far from the middle; none on the other.
         assert_eq!(
-            centering_padding((0.0, 0.0)),
+            Popup::centering_padding((0.0, 0.0), windowed),
             LayoutSpacing::new().left(0).top(0)
         );
         // Across the room is shared by halves: twice the distance. Down it is shared a quarter above, so the padding above that
         // leaves the card 30 lower is 30 over three quarters, and the padding below that leaves it 30 higher is 30 over a quarter.
         assert_eq!(
-            centering_padding((20.0, 30.0)),
+            Popup::centering_padding((20.0, 30.0), windowed),
             LayoutSpacing::new().left(40).top(40)
         );
         assert_eq!(
-            centering_padding((-20.0, -30.0)),
+            Popup::centering_padding((-20.0, -30.0), windowed),
             LayoutSpacing::new().right(40).bottom(120)
         );
         assert_eq!(
-            centering_padding((-10.4, 0.0)),
+            Popup::centering_padding((-10.4, 0.0), windowed),
             LayoutSpacing::new().right(21).top(0)
         );
     }

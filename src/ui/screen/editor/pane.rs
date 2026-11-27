@@ -5,29 +5,30 @@ use super::hover_card::HoverCard;
 use super::pointer_track::PointerTrack;
 use super::rename_card::RenameCard;
 use super::usages_card::UsagesCard;
-use crate::model::auto_indent::AutoIndent;
-use crate::model::auto_pair::AutoPair;
-use crate::model::completion::Completer;
+use refractor_text::auto_indent::AutoIndent;
+use refractor_text::auto_pair::AutoPair;
+use refractor_text::completion::Completer;
 use crate::ui::components::marker::tinted;
 use crate::ui::components::popup::Popup;
-use crate::model::document::{Document, Language};
-use crate::model::find::{highlight_occurrences, occurrence_query};
+use refractor_text::document::Document;
+use refractor_base::language::Language;
+use refractor_text::find::{highlight_occurrences, occurrence_query};
 use crate::ui::fonts;
 use crate::ui::hints::{HintColors, Hints};
 use crate::ui::hover::{self, HoverCell};
 use crate::ui::indent_guides::{Block, GuideStyle, IndentGuides};
-use crate::model::line_comment::LineComment;
-use crate::model::param_hint::ParamHintCell;
+use refractor_text::line_comment::LineComment;
+use refractor_text::param_hint::ParamHintCell;
 use crate::ui::problem_lines::{LineColors, ProblemLines};
 use crate::ui::rename::RenamePrompt;
 use crate::ui::screen::editor::breadcrumb::Breadcrumb;
 use crate::ui::semantic::Semantic;
-use crate::services::settings::{Settings, ThemeMode};
-use crate::model::syntax::{SyntaxHighlighter, SyntaxPalette};
-use crate::services::cargo::highlight::TomlHighlighter;
+use refractor_base::settings::{Settings, ThemeMode};
+use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_cargo::highlight::TomlHighlighter;
 use crate::ui::theme::CodeTheme;
 use crate::ui::usages::{LinkColors, Taken, Usages};
-use crate::model::workspace::{Workspace, notifier};
+use refractor_workspace::workspace::{Workspace, notifier};
 use aimer::events::element::NamedKey;
 use aimer::input::input::{
     CaretMark, CaretMarks, GutterMarker, GutterMarkers, LineBar, LineBars, LineLabels,
@@ -118,6 +119,10 @@ struct EditorPaneState {
     find_listener: RefCell<Option<ControllerListener>>,
     /// Semantic TOML color overlay (table headers, crate names, features, versions, booleans).
     toml_hl: Rc<TomlHighlighter>,
+    /// Cached `Cargo.toml` version inlays keyed by `(snapshot, fg, bg)` so `Inlays::id()` stays
+    /// stable across `EditorPane` rebuilds and never invalidates `TextArea`'s geometry cache.
+    cargo_inlays:
+        RefCell<Option<(TextSnapshot, Color, Color, Option<aimer::input::input::Inlays>)>>,
 }
 
 impl State<EditorPane> for EditorPaneState {
@@ -148,6 +153,7 @@ impl State<EditorPane> for EditorPaneState {
             find_watching: Cell::new(false),
             find_listener: RefCell::new(None),
             toml_hl: Rc::default(),
+            cargo_inlays: RefCell::new(None),
         }
     }
 
@@ -223,7 +229,7 @@ impl State<EditorPane> for EditorPaneState {
             self.usages.schedule(Usages::SHOWN_DELAY);
             self.hints.schedule(Hints::SHOWN_DELAY);
             self.semantic.schedule(Semantic::SHOWN_DELAY);
-        } else if self.document.manifest_kind().is_some() {
+        } else if refractor_cargo::schema::ManifestKind::of_document(&self.document).is_some() {
             // The lines under what the schema finds wrong: the pane is built again, which draws them, when they change.
             self.problem_lines
                 .on_change(Popup::redraw_watcher(updater.clone(), |state| {
@@ -287,7 +293,7 @@ impl State<EditorPane> for EditorPaneState {
         if let Some(syntax) = &this.document.syntax {
             syntax.set_code_size(font_size as f32);
             // A long line of a doc comment wraps to a column that reads well, not to the whole window.
-            syntax.set_doc_max_width(Some(crate::ui::doc_comments::DocRenderer::READABLE_WIDTH));
+            syntax.set_doc_max_width(Some(refractor_docs::doc_comments::DocRenderer::READABLE_WIDTH));
         }
         let mut area = TextArea::new()
             // The mark of the language server floats over the top-right of the text: the pointer is an arrow there.
@@ -529,7 +535,7 @@ impl State<EditorPane> for EditorPaneState {
             // sight, and a plain new line would end the comment without anyone seeing it.
             // Anywhere else a new line is as deep as the one before it, and a level deeper in a block.
             area = area.line_break_prefix(move |before| {
-                crate::ui::doc_comments::continuation(before)
+                refractor_docs::doc_comments::continuation(before)
                     .or_else(|| pairs.then(|| AutoIndent::continuation(before, tab_spaces)))
             });
             area = area.line_bars(line_bars(&this, mode, font_size, tab_spaces));
@@ -621,7 +627,7 @@ impl State<EditorPane> for EditorPaneState {
                 syntax.set_doc_on_link(move |link| {
                     let text = link_snapshots.of(&link_controller);
                     open_link(
-                        crate::ui::doc_comments::line_bytes(&text, link.line).start + link.column,
+                        refractor_docs::doc_comments::line_bytes(&text, link.line).start + link.column,
                     );
                 });
                 area =
@@ -764,7 +770,7 @@ impl State<EditorPane> for EditorPaneState {
                 labels.label_of(line)
             }));
         }
-        if let Some(manifest_kind) = this.document.manifest_kind() {
+        if let Some(manifest_kind) = refractor_cargo::schema::ManifestKind::of_document(&this.document) {
             // A Cargo/Aimer/Rust config manifest has no server: the schema says what is wrong and what each key is, and the lines and the card are made of that.
             this.problem_lines.attach_manifest_kind(
                 manifest_kind,
@@ -777,29 +783,38 @@ impl State<EditorPane> for EditorPaneState {
                 },
             );
             area = area.underlines(this.problem_lines.underlines());
-            if manifest_kind == crate::services::cargo::schema::ManifestKind::Cargo {
+            if manifest_kind == refractor_cargo::schema::ManifestKind::Cargo {
                 let snap = this.snapshots.of(&this.document.controller);
-                let items: Vec<aimer::input::input::Inlay> = this
-                    .problem_lines
-                    .manifest()
-                    .inlays(&snap)
-                    .into_iter()
-                    .map(|(at, label)| {
-                        aimer::input::input::Inlay::new(
-                            at,
-                            label,
-                            theme.hint_text.with_alpha(0.65),
-                        )
-                        .background(theme.hint_background.with_alpha(0.14))
-                        .padded(true, false)
-                    })
-                    .collect();
-                if !items.is_empty() {
-                    area = area.inlays(Some(
-                        aimer::input::input::Inlays::new(items)
-                            .of_text(snap)
-                            .family(fonts::ui_family()),
-                    ));
+                let fg = theme.hint_text.with_alpha(0.65);
+                let bg = theme.hint_background.with_alpha(0.14);
+                let cached_inlays = {
+                    let mut slot = this.cargo_inlays.borrow_mut();
+                    let hit = slot
+                        .as_ref()
+                        .is_some_and(|(kept, kfg, kbg, _)| kept.ptr_eq(&snap) && *kfg == fg && *kbg == bg);
+                    if !hit {
+                        let items: Vec<aimer::input::input::Inlay> = this
+                            .problem_lines
+                            .manifest()
+                            .inlays(&snap)
+                            .iter()
+                            .map(|(at, label)| {
+                                aimer::input::input::Inlay::new(*at, label.clone(), fg)
+                                    .background(bg)
+                                    .padded(true, false)
+                            })
+                            .collect();
+                        let built = (!items.is_empty()).then(|| {
+                            aimer::input::input::Inlays::new(items)
+                                .of_text(snap.clone())
+                                .family(fonts::ui_family())
+                        });
+                        *slot = Some((snap, fg, bg, built));
+                    }
+                    slot.as_ref().and_then(|(_, _, _, inlays)| inlays.clone())
+                };
+                if let Some(inlays) = cached_inlays {
+                    area = area.inlays(Some(inlays));
                 }
             }
             let (lines, controller, snapshots) = (
@@ -855,7 +870,7 @@ impl State<EditorPane> for EditorPaneState {
                     let scan = lines
                         .manifest()
                         .scan(&snapshots.of(&controller))?;
-                    crate::services::cargo::navigate::jump_at_for_kind(
+                    refractor_cargo::navigate::jump_at_for_kind(
                         manifest_kind,
                         &scan.entries,
                         byte,
@@ -877,8 +892,8 @@ impl State<EditorPane> for EditorPaneState {
                     let notify = notifier(&store);
                     store.update(|space| {
                         let _ = match &jump.target {
-                            crate::services::cargo::navigate::Target::File(file) => space.open(file, notify),
-                            crate::services::cargo::navigate::Target::Here(at) => {
+                            refractor_cargo::navigate::Target::File(file) => space.open(file, notify),
+                            refractor_cargo::navigate::Target::Here(at) => {
                                 space.go_to_bytes(&path, *at..*at, notify)
                             }
                         };
@@ -1019,7 +1034,7 @@ impl State<EditorPane> for EditorPaneState {
 }
 
 /// The language server of the workspace.
-fn store_lsp(ctx: &BuildContext) -> crate::services::lsp::Lsp {
+fn store_lsp(ctx: &BuildContext) -> refractor_lsp::Lsp {
     ProviderHandle::<Workspace>::of(ctx)
         .read()
         .lsp()
@@ -1106,7 +1121,7 @@ fn gutter_markers(
             ));
         }
         if let Some(scene) = &cpu_scene {
-            if crate::services::cfg_target::is_target_cfg_at(&text, line) {
+            if refractor_lsp::cfg_target::is_target_cfg_at(&text, line) {
                 let pointer = Rc::clone(&pointer);
                 let store = store.clone();
                 return Some(GutterMarker::new(scene.clone(), move || {
@@ -1129,7 +1144,7 @@ fn line_bars(
     let syntax = this.document.syntax.clone()?;
     let document = Rc::clone(&this.document);
     let snapshots = Rc::clone(&this.snapshots);
-    let doc_color = crate::ui::markdown::doc_color(mode).with_alpha(0.7);
+    let doc_color = refractor_docs::markdown::doc_color(mode).with_alpha(0.7);
     // Prose has no indents to guide.
     let guided = this.document.language != Language::Markdown;
     let style = GuideStyle {
@@ -1172,7 +1187,7 @@ fn line_bars(
         if let Some(indent) = syntax.doc_bar(&text, line) {
             bars.push(LineBar::new(
                 doc_color,
-                crate::ui::doc_comments::indent_px(indent, font_size as f32).round() as u32,
+                refractor_docs::doc_comments::indent_px(indent, font_size as f32).round() as u32,
             ));
         }
     }))

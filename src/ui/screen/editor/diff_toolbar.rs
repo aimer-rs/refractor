@@ -13,8 +13,8 @@ use aimer::{
     Icons, Positioned, ProviderHandle, Row, SizedBox, StaticSvg, Text, Widget, list,
 };
 
-use crate::model::workspace::Workspace;
-use crate::model::workspace::diff::DiffViewMode;
+use refractor_workspace::workspace::Workspace;
+use refractor_workspace::workspace::diff::DiffViewMode;
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;

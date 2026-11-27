@@ -1,7 +1,7 @@
 //! Going to where a name is defined: a force click on a name in a Rust file asks the language server where it is, and goes
 //! there.
 
-use crate::services::lsp::{Lsp, Place};
+use refractor_lsp::{Lsp, Place};
 use crate::ui::usages::Usages;
 use aimer::input::input::{FieldSpot, TextSnapshot};
 use std::path::Path;
@@ -59,7 +59,7 @@ pub fn is_the_name_itself(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::lsp::Position;
+    use refractor_lsp::Position;
     use std::cell::Cell;
     use std::path::PathBuf;
     use std::rc::Rc;
@@ -144,8 +144,8 @@ mod tests {
 
     #[test]
     fn clicking_a_variable_or_associated_const_definition_lists_its_usages_instead_of_jumping() {
-        use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
-        use crate::services::settings::ThemeMode;
+        use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
+        use refractor_base::settings::ThemeMode;
         use crate::ui::usages::LinkColors;
         use aimer::Color;
         use aimer::input::TextEditingController;
@@ -276,7 +276,7 @@ mod tests {
 
     #[test]
     fn clicking_a_use_of_a_name_goes_to_its_definition() {
-        use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
+        use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
         use aimer::input::TextEditingController;
         use serde_json::json;
 

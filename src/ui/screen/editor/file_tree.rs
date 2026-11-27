@@ -1,14 +1,14 @@
 use super::context_menu::show_tree_menu;
 use super::file_row::{FileRow, HEIGHT as ROW_HEIGHT};
 use super::tree_drag::{DraggedEntries, accept_drop};
-use crate::model::tree::Row;
-use crate::model::workspace::{Workspace, notifier, run_tree_action};
-use crate::services::tree_ops;
+use refractor_base::tree::Row;
+use refractor_workspace::workspace::{Workspace, notifier, run_tree_action};
+use refractor_workspace::tree_ops;
 use crate::ui::components::pad::pad;
 use crate::ui::fonts;
 use crate::ui::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::ui::theme::CodeTheme;
-use crate::ui::tree_menu::Action as TreeAction;
+use refractor_workspace::tree_menu::Action as TreeAction;
 use aimer::decoration::Decoration;
 use aimer::dnd::{DragTarget, DragTargetState};
 use aimer::events::pointer::PointerButton;

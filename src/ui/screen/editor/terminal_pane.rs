@@ -9,9 +9,9 @@ use aimer::{
 };
 use saltty::widget::TerminalView;
 
-use crate::model::workspace::Workspace;
-use crate::services::settings::Settings;
-use crate::services::terminal::terminal_theme;
+use refractor_workspace::workspace::Workspace;
+use refractor_base::settings::Settings;
+use crate::ui::terminal_theme::terminal_theme;
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
 

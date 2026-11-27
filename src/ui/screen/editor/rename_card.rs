@@ -1,9 +1,9 @@
 use crate::ui::components::popup::{Anchor, Popup};
 use crate::ui::fonts;
-use crate::services::lsp::Lsp;
+use refractor_lsp::Lsp;
 use crate::ui::rename::{Asking, RenamePrompt, Verdict, judge};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{Workspace, notifier};
+use refractor_workspace::workspace::{Workspace, notifier};
 use aimer::FocusNode;
 use aimer::events::element::NamedKey;
 use aimer::input::input::TextField;

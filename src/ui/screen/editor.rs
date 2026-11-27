@@ -58,9 +58,9 @@ use self::side_panel::{SidePanel, edge};
 use self::status_bar::StatusBar;
 use self::terminal_close_card::TerminalCloseCard;
 use self::tree_prompt_card::TreePromptCard;
-use crate::services::settings::{AutoSave, Settings};
+use refractor_base::settings::{AutoSave, Settings};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{
+use refractor_workspace::workspace::{
     Workspace, open_git_commit, open_git_push, refresh_status, save_document,
     schedule_clear_file_activity, toggle_git_panel,
 };
@@ -117,7 +117,7 @@ impl StatelessWidget for EditorScreen {
                     let mut seq = None;
                     reporting.update(|space| {
                         space.report_external(document, &found);
-                        if matches!(found, crate::services::file_sync::Synced::Reloaded) {
+                        if matches!(found, refractor_text::file_sync::Synced::Reloaded) {
                             seq = space.file_activity().map(|activity| activity.seq);
                         }
                     });
@@ -274,7 +274,7 @@ fn handle_escape(store: &ProviderHandle<Workspace>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tree::Scratch;
+    use refractor_base::scratch::Scratch;
 
     #[test]
     fn escape_dismisses_tree_prompt_before_clearing_tree_selection() {

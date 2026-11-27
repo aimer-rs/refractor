@@ -2,7 +2,7 @@ use super::tab::{HEIGHT, Tab};
 use super::tab_drag::{TabAutoScroll, TabBarViewport};
 use crate::ui::components::rule;
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 use aimer::style::Theme;
 use aimer::{
     BuildContext, Column, Container, Dimension, ProviderContext, Row, ScrollBehavior,

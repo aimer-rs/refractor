@@ -20,10 +20,10 @@ use aimer::share::{ShareRef, Shared};
 use aimer::{Color, ScrollController, SpanStyle, Venus};
 
 use self::spans::spans;
-use crate::ui::components::popup::Redraw;
-use crate::services::lsp::{Lens, LensLoad, Lsp, Place, Status};
-use crate::services::settings::ThemeMode;
-use crate::model::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_base::redraw::Redraw;
+use refractor_lsp::{Lens, LensLoad, Lsp, Place, Status};
+use refractor_base::settings::ThemeMode;
+use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
 
 /// What a list of usages says of one of them: where it is, and the line of code it is on.
 #[derive(Clone, Debug, PartialEq)]
@@ -724,7 +724,7 @@ impl Usages {
         let column = |line: &str, character: u32| {
             lsp.byte_of(
                 &TextSnapshot::from_text(line),
-                crate::services::lsp::Position { line: 0, character },
+                refractor_lsp::Position { line: 0, character },
             )
         };
         // The file of this pane is the one the pane has, and the others that are open are the workspace's.

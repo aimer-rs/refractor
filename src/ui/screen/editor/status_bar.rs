@@ -1,8 +1,9 @@
 use super::context_menu::show_target_menu;
 use super::progress_bar::ProgressBar;
-use crate::model::document::{Document, Language};
-use crate::model::workspace::Workspace;
-use crate::services::lsp::{Status, Summary};
+use refractor_text::document::Document;
+use refractor_base::language::Language;
+use refractor_workspace::workspace::Workspace;
+use refractor_lsp::{Status, Summary};
 use crate::ui::components::icon::{icon, icon_stroked};
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;
@@ -95,7 +96,7 @@ impl StatelessWidget for StatusBar {
                 .map(|branch| (branch, space.git_dirty()))
         });
         let message = ctx.select::<Workspace, Option<String>>(|space| space.message.clone());
-        let server = ctx.select::<Workspace, Option<crate::services::lsp::Summary>>(|space| {
+        let server = ctx.select::<Workspace, Option<refractor_lsp::Summary>>(|space| {
             space.lsp_summary()
         });
         let target = ctx.select::<Workspace, Option<String>>(|space| space.lsp_target());

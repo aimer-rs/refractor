@@ -2,15 +2,13 @@
 //! one file per style serves every weight, and both are listed under `[fonts]` in `Aimer.toml`
 //! rather than embedded in the code.
 
-use aimer::style::TextStyle;
 use aimer::{BundleFont, FontFamily, FontStyle, FontWeight};
 
 /// Typed handles for the entries under `[fonts]` in `Aimer.toml`.
 #[aimer::assets]
 struct Assets;
 
-const CODE: &str = "JetBrains Mono";
-const UI: &str = "Inter";
+pub use refractor_docs::fonts::{CODE, UI, code_family, ui, ui_family};
 
 /// The faces of a family: an upright and an italic variable font. Each registers once, as regular
 /// weight; the weight a piece of text asks for selects the `wght` instance of that face.
@@ -43,22 +41,6 @@ pub fn register() {
             }
         }
     }
-}
-
-/// The family code is set in: JetBrains Mono, or the generic monospace font if it is not registered.
-pub fn code_family() -> FontFamily {
-    aimer::FontRegistry::family(CODE).unwrap_or(FontFamily::MONOSPACE)
-}
-
-/// The family the window is set in: Inter, or the generic sans-serif font if it is not registered.
-pub fn ui_family() -> FontFamily {
-    aimer::FontRegistry::family(UI).unwrap_or(FontFamily::SANS_SERIF)
-}
-
-/// A text style for the window's own text, in Inter. Every piece of text that is not code starts
-/// from this, since the framework has no way to change the font of all of it at once.
-pub fn ui() -> TextStyle {
-    TextStyle::new().font_family(ui_family())
 }
 
 #[cfg(test)]

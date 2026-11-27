@@ -1,0 +1,9 @@
+[package]
+name = "refractor-docs"
+version.workspace = true
+edition.workspace = true
+description = "Documentation and Markdown as the editor shows them, and the families of fonts they are set in"
+
+[dependencies]
+aimer = { workspace = true, features = ["markdown"] }
+refractor-base.workspace = true

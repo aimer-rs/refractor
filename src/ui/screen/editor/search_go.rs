@@ -1,7 +1,7 @@
 //! What choosing a hit of the search does: goes to the file, the line or the definition, or does the action.
 
-use crate::services::search::{ActionId, Hit, Target};
-use crate::model::workspace::Workspace;
+use refractor_search::{ActionId, Hit, Target};
+use refractor_workspace::workspace::Workspace;
 use std::rc::Rc;
 
 /// What is left to do after a hit was applied to the workspace, which the workspace cannot do by itself: it is told by what
@@ -62,9 +62,9 @@ pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) -> Later {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::lsp::{Place, Position};
-    use crate::services::search::Kind;
-    use crate::model::tree::Scratch;
+    use refractor_lsp::{Place, Position};
+    use refractor_search::Kind;
+    use refractor_base::scratch::Scratch;
 
     fn notify() -> Rc<dyn Fn()> {
         Rc::new(|| {})

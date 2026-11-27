@@ -25,7 +25,7 @@ use crate::ui::components::popup::Popup;
 use crate::ui::file_icons::{file_icon, folder_icon};
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{Workspace, notifier, refresh_status};
+use refractor_workspace::workspace::{Workspace, notifier, refresh_status};
 
 /// Payload carried while dragging one or more file or folder rows in the file tree.
 #[derive(Clone, Debug, PartialEq, Eq)]

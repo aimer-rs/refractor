@@ -3,14 +3,13 @@
 //! Both hang from a place in the text, are kept inside the field, look as one family, and are drawn again when what they show
 //! changes. That is said here once; what each shows, and when, is its own.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use aimer::time::{Duration, Instant};
 
-use aimer::StateUpdater;
+use aimer::{BuildContext, StateUpdater};
 use aimer::animation::curves;
 use aimer::modal::ModalAnimation;
-use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration};
+use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing};
 
 use crate::ui::theme::CodeTheme;
 
@@ -34,6 +33,49 @@ impl Popup {
     pub const ENTER_DURATION: Duration = Duration::from_millis(160);
     pub const EXIT_DURATION: Duration = Duration::from_millis(160);
     pub const MODAL_SCALE_FROM: f32 = 0.98;
+    /// Fraction of remaining vertical space placed above a floating launcher popup (`SearchPopup`,
+    /// `RunAnythingPopup`) in windowed mode: a quarter, slightly higher than the middle.
+    pub const ABOVE_WINDOWED: f32 = 0.25;
+    /// Fraction of remaining vertical space placed above a floating launcher popup in fullscreen
+    /// mode: half, placing the popup vertically centered.
+    pub const ABOVE_FULLSCREEN: f32 = 0.5;
+
+    /// Returns the vertical spacer flex fraction above a floating launcher popup: centered in
+    /// fullscreen mode and slightly toward the top when windowed.
+    pub const fn vertical_above(fullscreen: bool) -> f32 {
+        if fullscreen {
+            Self::ABOVE_FULLSCREEN
+        } else {
+            Self::ABOVE_WINDOWED
+        }
+    }
+
+    /// Reads whether the host window is currently in fullscreen mode and rebuilds the widget only
+    /// when that fullscreen state changes.
+    pub fn watch_fullscreen(ctx: &BuildContext) -> bool {
+        let window = ctx.window().clone();
+        ctx.select_window_metrics(move |_| window.is_fullscreen())
+    }
+
+    /// Computes the padding that shifts a flex-anchored floating popup by `offset` from its resting
+    /// position (horizontally centered, vertically resting with `above` of the remaining room above
+    /// it). Padding on one side takes space from both spacers around the card, so each axis scales
+    /// `offset` by the inverse of the opposite spacer's share.
+    pub fn centering_padding(offset: (f32, f32), above: f32) -> LayoutSpacing {
+        let side = |distance: f32| distance.round() as u32;
+        let across = (offset.0.abs() * 2.0).round() as u32;
+        let mut padding = LayoutSpacing::new();
+        padding = if offset.0 >= 0.0 {
+            padding.left(across)
+        } else {
+            padding.right(across)
+        };
+        if offset.1 >= 0.0 {
+            padding.top(side(offset.1 / (1.0 - above)))
+        } else {
+            padding.bottom(side(-offset.1 / above))
+        }
+    }
 
     /// Paint-only fade-and-scale enter/leave transition shared by Refractor's modal dialogs.
     pub fn modal_animation() -> ModalAnimation {
@@ -94,49 +136,6 @@ impl Popup {
             }
             alive
         })
-    }
-}
-
-/// What a model of a popup tells the widget that draws it, which sets it, when it changes.
-#[derive(Default)]
-pub struct Redraw {
-    hook: RefCell<Option<Rc<dyn Fn()>>>,
-    /// The hooks that say whether what they draw is still there, which are all called, and are dropped when it is not.
-    watchers: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
-}
-
-impl Redraw {
-    /// Sets what is called to draw again, replacing the one before.
-    pub fn set(&self, hook: Rc<dyn Fn()>) {
-        *self.hook.borrow_mut() = Some(hook);
-    }
-
-    /// Adds what is called to draw again, which says whether what it draws is still there. Every one that is added is called,
-    /// and one that says it is gone is not called again: a widget that is built again with the pane that holds it is made anew,
-    /// and the one before, which may be the only one that is on screen, is not forgotten for the one that was made last.
-    pub fn add(&self, hook: Rc<dyn Fn() -> bool>) {
-        self.watchers.borrow_mut().push(hook);
-    }
-
-    /// Calls what there is.
-    pub fn fire(&self) {
-        // Cloned out of the cells first: what draws again may read the model, or set another hook.
-        let hook = self.hook.borrow().clone();
-        if let Some(hook) = hook {
-            hook();
-        }
-        let watchers: Vec<_> = self.watchers.borrow().clone();
-        if watchers.is_empty() {
-            return;
-        }
-        let alive: Vec<bool> = watchers
-            .iter()
-            .map(|watcher| watcher())
-            .collect();
-        let mut kept = alive.iter();
-        self.watchers
-            .borrow_mut()
-            .retain(|_| kept.next().copied().unwrap_or(true));
     }
 }
 
@@ -251,7 +250,6 @@ impl OverlayTransition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
     const WIDTH: f32 = 500.0;
     const HEIGHT: f32 = 300.0;
@@ -311,54 +309,6 @@ mod tests {
     }
 
     #[test]
-    fn every_hook_that_was_added_is_called_and_one_that_says_it_is_gone_is_called_no_more() {
-        let redraw = Redraw::default();
-        let (first, second) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-        let (a, b) = (Rc::clone(&first), Rc::clone(&second));
-        let second_alive = Rc::new(Cell::new(true));
-        let still = Rc::clone(&second_alive);
-        redraw.add(Rc::new(move || {
-            a.set(a.get() + 1);
-            true
-        }));
-        redraw.add(Rc::new(move || {
-            b.set(b.get() + 1);
-            still.get()
-        }));
-        redraw.fire();
-        assert_eq!(
-            (first.get(), second.get()),
-            (1, 1),
-            "both are called, and not only the last that was added"
-        );
-        second_alive.set(false);
-        redraw.fire();
-        redraw.fire();
-        assert_eq!(
-            (first.get(), second.get()),
-            (3, 2),
-            "the one that is gone is called once more, to say so, and no more"
-        );
-    }
-
-    #[test]
-    fn a_model_tells_what_draws_it_once_for_each_call_and_nothing_where_nothing_draws_it() {
-        let redraw = Redraw::default();
-        redraw.fire();
-        let drawn = Rc::new(Cell::new(0));
-        let counted = Rc::clone(&drawn);
-        redraw.set(Rc::new(move || counted.set(counted.get() + 1)));
-        redraw.fire();
-        redraw.fire();
-        assert_eq!(drawn.get(), 2);
-        // What draws again may set the hook again, which is not held against it.
-        let again = Rc::new(Redraw::default());
-        let inner = Rc::clone(&again);
-        again.set(Rc::new(move || inner.set(Rc::new(|| {}))));
-        again.fire();
-    }
-
-    #[test]
     fn overlay_transition_enters_reverses_mid_flight_and_exits_smoothly() {
         let t0 = Instant::now();
         let mut tr = OverlayTransition::settled(false);
@@ -384,5 +334,43 @@ mod tests {
         assert_eq!(tr.progress(), 0.0);
         assert_eq!(tr.scale(), Popup::MODAL_SCALE_FROM);
         assert_eq!(tr.scale_from(1.2), 1.2);
+    }
+
+    #[test]
+    fn floating_popups_rest_high_when_windowed_and_centered_in_fullscreen() {
+        assert_eq!(Popup::vertical_above(false), 0.25);
+        assert_eq!(Popup::vertical_above(true), 0.5);
+
+        let windowed = Popup::vertical_above(false);
+        assert_eq!(
+            Popup::centering_padding((0.0, 0.0), windowed),
+            LayoutSpacing::new().left(0).top(0)
+        );
+        assert_eq!(
+            Popup::centering_padding((20.0, 30.0), windowed),
+            LayoutSpacing::new().left(40).top(40)
+        );
+        assert_eq!(
+            Popup::centering_padding((-20.0, -30.0), windowed),
+            LayoutSpacing::new().right(40).bottom(120)
+        );
+        assert_eq!(
+            Popup::centering_padding((-10.4, 0.0), windowed),
+            LayoutSpacing::new().right(21).top(0)
+        );
+
+        let fullscreen = Popup::vertical_above(true);
+        assert_eq!(
+            Popup::centering_padding((0.0, 0.0), fullscreen),
+            LayoutSpacing::new().left(0).top(0)
+        );
+        assert_eq!(
+            Popup::centering_padding((20.0, 30.0), fullscreen),
+            LayoutSpacing::new().left(40).top(60)
+        );
+        assert_eq!(
+            Popup::centering_padding((-20.0, -30.0), fullscreen),
+            LayoutSpacing::new().right(40).bottom(60)
+        );
     }
 }

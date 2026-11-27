@@ -1,8 +1,8 @@
 use super::context_menu::show_tab_menu;
 use super::file_row::change_color;
 use super::tab_drag::{DraggedTab, TabAutoScroll, TabDragArea};
-use crate::model::workspace::Workspace;
-use crate::services::git::Change;
+use refractor_workspace::workspace::Workspace;
+use refractor_git::Change;
 use crate::ui::components::dot::dot;
 use crate::ui::components::icon::{icon, material};
 use crate::ui::components::pad::pad;

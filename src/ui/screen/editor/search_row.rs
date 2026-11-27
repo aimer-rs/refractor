@@ -3,7 +3,7 @@ use crate::ui::components::icon::{icon, material};
 use crate::ui::components::popup::Popup;
 use crate::ui::file_icons::file_icon;
 use crate::ui::fonts;
-use crate::services::search::{Hit, Kind};
+use refractor_search::{Hit, Kind};
 use crate::ui::theme::CodeTheme;
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;

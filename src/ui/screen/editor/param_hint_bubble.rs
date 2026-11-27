@@ -5,10 +5,10 @@
 
 use crate::ui::components::popup::{Anchor, Popup};
 use crate::ui::fonts;
-use crate::services::lsp::SignatureHelp;
+use refractor_lsp::SignatureHelp;
 use crate::ui::semantic::Scheme;
-use crate::services::settings::ThemeMode;
-use crate::model::syntax::SyntaxPalette;
+use refractor_base::settings::ThemeMode;
+use refractor_text::syntax::SyntaxPalette;
 use crate::ui::theme::CodeTheme;
 use aimer::style::{FontWeight, LayoutSpacing, TextAlign, TextOverflow, TextStyle};
 use aimer::{

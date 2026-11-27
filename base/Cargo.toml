@@ -1,0 +1,14 @@
+[package]
+name = "refractor-base"
+version.workspace = true
+edition.workspace = true
+description = "What every other Refractor crate may use: settings, the file tree, languages, redraw hooks"
+
+[features]
+# `Scratch`, a temporary folder, for the tests of the crates that depend on this one.
+test-util = []
+
+[dependencies]
+aimer = { workspace = true }
+serde.workspace = true
+toml.workspace = true

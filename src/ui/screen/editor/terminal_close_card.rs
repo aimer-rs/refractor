@@ -12,7 +12,7 @@ use aimer::{
     StatefulWidget, Text, Widget, ZeroSizedBox,
 };
 
-use crate::model::workspace::{PendingTerminalClose, Workspace};
+use refractor_workspace::workspace::{PendingTerminalClose, Workspace};
 use crate::ui::components::icon::icon;
 use crate::ui::components::popup::Popup;
 use crate::ui::fonts;

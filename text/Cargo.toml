@@ -1,0 +1,17 @@
+[package]
+name = "refractor-text"
+version.workspace = true
+edition.workspace = true
+description = "The text of an open file and what is done to it: editing rules, syntax, completion, find, diffs and the file's sync with the disk"
+
+[dependencies]
+aimer = { workspace = true, features = ["markdown"] }
+arborium.workspace = true
+refractor-base.workspace = true
+refractor-docs.workspace = true
+refractor-lsp.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+refractor-base = { workspace = true, features = ["test-util"] }
+refractor-lsp = { workspace = true, features = ["test-util"] }

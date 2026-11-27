@@ -21,15 +21,15 @@ use crate::ui::components::pad::pad;
 use crate::ui::components::popup::Popup;
 use crate::ui::components::rule;
 use crate::ui::fonts;
-use crate::services::git::{self, CommitSummary, GitPrompt};
+use refractor_git::{self as git, CommitSummary, GitPrompt};
 use crate::ui::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{Workspace, refresh_git_panel, refresh_status, save_document};
+use refractor_workspace::workspace::{Workspace, refresh_git_panel, refresh_status, save_document};
 
 const FIELD_HEIGHT: u32 = 32;
 const OUTGOING_LIST_HEIGHT: u32 = 88;
 
-/// The Git Commit & Push panel shown inside the left sidebar when [`crate::model::workspace::SidePanelTab::Git`] is active.
+/// The Git Commit & Push panel shown inside the left sidebar when [`refractor_workspace::workspace::SidePanelTab::Git`] is active.
 #[derive(Clone, StatefulWidget)]
 pub struct GitPanel {
     prompt: Rc<GitPrompt>,

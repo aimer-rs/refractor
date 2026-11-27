@@ -12,7 +12,7 @@ use aimer::{
     AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, FocusNode, Icons, Key, Row, ScrollBehavior, Scrollable, SizedBox, Text, Widget, list,
 };
 
-use crate::services::git::log::{BranchEntry, BranchFilter, RefKind};
+use refractor_git::log::{BranchEntry, BranchFilter, RefKind};
 use crate::ui::components::icon::{icon, material};
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;

@@ -18,8 +18,8 @@ use aimer::{
     CanvasPainter, Color, CustomPaint, Dimension, ResolvedSize, SvgDocument, Vec2d, Widget,
 };
 
-use crate::services::git::log::{LogCommit, RefKind};
-use crate::services::git::log_graph::GraphRow;
+use refractor_git::log::{LogCommit, RefKind};
+use refractor_git::log_graph::GraphRow;
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
 

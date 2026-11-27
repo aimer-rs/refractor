@@ -21,9 +21,9 @@ use super::tree_view::{
 use crate::ui::components::icon::{icon, material};
 use crate::ui::file_icons::{file_icon, folder_icon};
 use crate::ui::fonts;
-use crate::services::git::{Change, CommitFileEntry, GitPrompt};
+use refractor_git::{Change, CommitFileEntry, GitPrompt};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 
 /// Aggregate checkbox state for a folder in the Git changes tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +152,7 @@ impl DirBuilder {
 }
 
 /// Groups flat Git `entries` into a nested tree of folders and files, sorted folders-first then files
-/// in case-insensitive alphabetical order (matching [`crate::model::tree::read_dir`]).
+/// in case-insensitive alphabetical order (matching [`refractor_base::tree::read_dir`]).
 pub fn build_change_tree(entries: &[CommitFileEntry]) -> Vec<ChangeNode> {
     let mut root = DirBuilder::default();
     for entry in entries {
@@ -459,9 +459,9 @@ impl State<GitTreeRow> for GitTreeRowState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::git::operations::ChangedFile;
+    use refractor_git::operations::ChangedFile;
     use crate::ui::screen::editor::tree_view::ROW_HEIGHT;
-    use crate::model::tree::Scratch;
+    use refractor_base::scratch::Scratch;
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;

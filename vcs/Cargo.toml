@@ -1,0 +1,15 @@
+[package]
+name = "refractor-git"
+version.workspace = true
+edition.workspace = true
+description = "What Refractor asks of git: the status of a folder, diffs, the log and its graph, commits and pushes"
+
+[dependencies]
+aimer.workspace = true
+git2.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+refractor-base.workspace = true
+
+[dev-dependencies]
+refractor-base = { workspace = true, features = ["test-util"] }

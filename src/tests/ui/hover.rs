@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
-use crate::services::lsp::Weight;
+use refractor_lsp::Weight;
 
 #[test]
 fn the_code_blocks_that_follow_each_other_are_one_block_with_a_blank_line_between_their_parts() {

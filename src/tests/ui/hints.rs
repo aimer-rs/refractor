@@ -7,7 +7,7 @@ use aimer::input::TextEditingController;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
 
 const FILE: &str = "/project/src/main.rs";
 const TEXT: &str = "fn main() {\n    let x = vec![1u32];\n    take(x);\n}\n";

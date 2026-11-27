@@ -9,7 +9,7 @@ use aimer::FontStyle;
 use aimer::FontWeight;
 use arborium::tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
 
-use crate::model::syntax::SyntaxPalette;
+use refractor_text::syntax::SyntaxPalette;
 
 /// Maximum total byte size of a diff side that gets tree-sitter syntax highlighting.
 const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;

@@ -9,11 +9,11 @@ use super::pane::EditorPane;
 use super::problems_panel::{PANEL_HEIGHT, PANEL_MAX, PANEL_MIN, ProblemsPanel};
 use super::tab_bar::TabBar;
 use super::terminal_panel::TerminalPanel;
-use crate::model::document::Document;
+use refractor_text::document::Document;
 use crate::ui::fonts;
 use crate::ui::screen::settings::SettingsPage;
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
 use aimer::{
     AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext,

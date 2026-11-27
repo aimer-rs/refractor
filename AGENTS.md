@@ -5,6 +5,32 @@ Refractor is a code editor built with the Aimer framework. It lives beside the f
 `AGENTS.md` takes precedence for files in its directory. The framework has its own `AGENTS.md`
 (`../aimer/AGENTS.md`), which governs work done there.
 
+## Workspace layout
+
+The repository is a Cargo workspace. The root package, `refractor`, is the app: `src/main.rs` and everything that draws
+(`src/ui`). It keeps its name and its `cdylib` + `staticlib` crate types, because `builds/` link `librefractor`, and it owns
+`Aimer.toml` and the fonts and icons it lists. Everything that does not draw is a crate in a folder of the repository root, one for
+each responsibility. The folder has the short name and the package keeps the `refractor-` prefix
+(`lsp/` is `refractor-lsp`). A crate may depend only on the crates above it here:
+
+| Crate (folder) | Owns |
+|---|---|
+| `refractor-base` (`base/`) | settings, the file tree rows, `Language`, `Redraw`, and `Scratch` (a temporary folder, behind `test-util`) |
+| `refractor-lsp` (`lsp/`) | the language server client and `cfg_target`; `fake` (a scripted server) behind `test-util` |
+| `refractor-git` (`vcs/`) | status, diffs, the log and its graph, commits |
+| `refractor-search` (`search/`) | the file index, fuzzy matching, text search, actions |
+| `refractor-docs` (`docs/`) | doc comments, Markdown, the font families (registering the font files stays in the app) |
+| `refractor-text` (`text/`) | `Document`, syntax, completion, editing rules, find, diffs of text, file sync, auto-save |
+| `refractor-cargo` (`manifest/`) | `Cargo.toml` and the other tool configuration files |
+| `refractor-workspace` (`workspace/`) | the open folder: tabs, the tree, session, watchers, shells, and the menu and prompt state it is asked in |
+
+- Dependencies point downward only: `base` ← `lsp`, `git`, `docs` ← `search`, `text` ← `cargo` ← `workspace` ← the app.
+  `ui` is never a dependency of a crate. When a crate needs something from above, move the small type down; do not add an edge.
+- Pin a third-party crate once, in `[workspace.dependencies]`, and use `.workspace = true`. A crate lists only the `aimer`
+  features it uses; the app turns on all of them.
+- A crate's tests live in its own `src/tests/`, wired in with `#[path]` as before. Another crate's tests reach a helper
+  through the `test-util` feature, as a dev-dependency.
+
 ## Critical Considerations
 
 An editor is a performance-sensitive application: the user types, scrolls and selects all day, and every
@@ -140,13 +166,13 @@ Additional rules:
 Run commands from the repository root. Prefer `cargo-nextest` when it is available.
 
 ```bash
-# A focused test
-cargo nextest run test_name
+# A focused test, in any crate
+cargo nextest run --workspace test_name
 
-# All of this crate's tests
-cargo nextest run
+# All the tests of the workspace; `-p refractor-lsp` runs the tests of one crate
+cargo nextest run --workspace
 
-cargo check --tests
+cargo check --workspace --tests
 
 ```
 

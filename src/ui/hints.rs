@@ -13,9 +13,9 @@ use aimer::input::TextEditingController;
 use aimer::input::input::{Inlay, Inlays, TextSnapshot};
 use aimer::{Color, Venus};
 
-use crate::ui::components::popup::Redraw;
+use refractor_base::redraw::Redraw;
 use crate::ui::fonts;
-use crate::services::lsp::{Hint, HintKind, Lsp, Status};
+use refractor_lsp::{Hint, HintKind, Lsp, Status};
 
 /// What the hints are drawn in.
 #[derive(Clone, Copy, Debug, PartialEq)]

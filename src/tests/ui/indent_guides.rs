@@ -1,7 +1,7 @@
 use aimer::input::input::{LineBar, TextSnapshot};
 
 use super::*;
-use crate::model::syntax::SyntaxPalette;
+use refractor_text::syntax::SyntaxPalette;
 
 const CODE: &str = "fn f() {\n    let a = 1;\n\n    if a > 0 {\n        g();\n\n        h();\n    }\n}\n\nfn k() {}\n";
 

@@ -4,7 +4,7 @@ use crate::ui::components::popup::Popup;
 use crate::ui::file_icons::file_icon;
 use crate::ui::theme::CodeTheme;
 use crate::ui::usages::{UsageRow, Usages};
-use crate::model::workspace::{Workspace, notifier};
+use refractor_workspace::workspace::{Workspace, notifier};
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;

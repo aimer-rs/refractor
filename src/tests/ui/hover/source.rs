@@ -5,8 +5,8 @@ use aimer::input::TextEditingController;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::services::lsp::Weight;
-use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_lsp::Weight;
+use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
 use crate::ui::problem_lines::LineColors;
 
 const FILE: &str = "/project/src/main.rs";

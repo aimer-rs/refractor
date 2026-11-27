@@ -1,5 +1,5 @@
 use crate::ui::fonts;
-use crate::services::search::Tab;
+use refractor_search::Tab;
 use crate::ui::theme::CodeTheme;
 use aimer::input::button::Button;
 use aimer::style::{FontWeight, LayoutSpacing, Theme};

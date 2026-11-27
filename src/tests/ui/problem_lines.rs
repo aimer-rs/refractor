@@ -5,8 +5,8 @@ use aimer::input::TextEditingController;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::services::lsp::Severity;
-use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_lsp::Severity;
+use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
 
 const FILE: &str = "/project/src/main.rs";
 const TEXT: &str = "fn main() {\n    let x = 1;\n    let é = 2;\n}\n";

@@ -4,7 +4,7 @@ use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule::{self};
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::{SidePanelTab, Workspace, toggle_git_panel};
+use refractor_workspace::workspace::{SidePanelTab, Workspace, toggle_git_panel};
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};

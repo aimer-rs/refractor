@@ -6,11 +6,11 @@ use aimer::input::input::TextSnapshot;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::services::lsp::Position;
-use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
-use crate::services::settings::ThemeMode;
-use crate::model::syntax::{SyntaxHighlighter, SyntaxPalette};
-use crate::model::tree::Scratch;
+use refractor_lsp::Position;
+use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_base::settings::ThemeMode;
+use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_base::scratch::Scratch;
 
 fn spot() -> FieldSpot {
     FieldSpot {

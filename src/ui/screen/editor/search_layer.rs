@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use super::search_popup::SearchPopup;
-use crate::model::workspace::Workspace;
-use crate::services::search::Search;
+use refractor_workspace::workspace::Workspace;
+use refractor_search::Search;
 use crate::ui::components::popup::Popup;
 use aimer::animation::{AnimatedPaint, AnimationController, AnimationStatus, PaintPresentation, curves};
 use aimer::canvas::Mat3;

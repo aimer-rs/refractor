@@ -1,10 +1,10 @@
-use crate::services::settings::ThemeMode;
+use refractor_base::settings::ThemeMode;
 use aimer::{Color, Theme};
 
 /// The colors of the editor. Derives `Theme` so `AnimatedTheme` can provide it to the tree.
 ///
 /// There is a dark theme and a light one, chosen in the settings: the syntax colors in
-/// [`crate::model::syntax::SyntaxPalette`] are chosen for the backgrounds of the one they are named after.
+/// [`refractor_text::syntax::SyntaxPalette`] are chosen for the backgrounds of the one they are named after.
 #[derive(Clone, Copy, Debug, PartialEq, Theme)]
 pub struct CodeTheme {
     /// The strips along the top and the bottom: the tabs and the status bar.
@@ -68,10 +68,10 @@ impl CodeTheme {
         }
     }
 
-    /// The color of the indent guide at `level`, cycling through [`crate::model::syntax::SyntaxPalette`]'s rainbow levels
+    /// The color of the indent guide at `level`, cycling through [`refractor_text::syntax::SyntaxPalette`]'s rainbow levels
     /// and interpolating between the dark and light palettes as the theme transitions.
     pub fn indent_guide(&self, level: usize) -> Color {
-        use crate::model::syntax::SyntaxPalette;
+        use refractor_text::syntax::SyntaxPalette;
 
         let dark_r = f32::from(Self::dark().sidebar.to_rgba().0);
         let light_r = f32::from(Self::light().sidebar.to_rgba().0);

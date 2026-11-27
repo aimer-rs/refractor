@@ -12,7 +12,7 @@ use aimer::input::TextEditingController;
 use aimer::input::input::FieldSpot;
 use aimer::{FocusNode, Venus};
 
-use crate::ui::components::popup::Redraw;
+use refractor_base::redraw::Redraw;
 
 /// What is asked: which name, where the question hangs from, and what is typed in answer.
 pub struct Asking {

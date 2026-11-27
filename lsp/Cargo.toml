@@ -1,0 +1,18 @@
+[package]
+name = "refractor-lsp"
+version.workspace = true
+edition.workspace = true
+description = "The language server client of Refractor, in the terms of the editor: byte ranges of the text"
+
+[features]
+# `fake`, a server that answers what a test says, for the tests of the crates that depend on this one.
+test-util = []
+
+[dependencies]
+aimer.workspace = true
+lsp-types.workspace = true
+serde_json.workspace = true
+refractor-base.workspace = true
+
+[dev-dependencies]
+refractor-base = { workspace = true, features = ["test-util"] }

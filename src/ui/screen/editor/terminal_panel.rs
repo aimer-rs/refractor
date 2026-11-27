@@ -14,7 +14,7 @@ use aimer::{
 };
 
 use super::terminal_pane::TerminalPane;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;

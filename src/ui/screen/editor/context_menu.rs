@@ -2,7 +2,7 @@
 //! name, going to where it is defined and renaming it, after them. Which rows there are is [`crate::ui::editor_menu`]'s to say; this does what
 //! each of them is for.
 
-use crate::model::syntax::SyntaxHighlighter;
+use refractor_text::syntax::SyntaxHighlighter;
 use crate::ui::components::marker::tinted;
 use crate::ui::components::popup::Popup;
 use crate::ui::editor_menu::{Action, Facts, Layout, Row, layout, name_of};
@@ -73,10 +73,10 @@ pub fn tree_items(
     theme: CodeTheme,
     selection_count: usize,
     can_paste: bool,
-    on_action: Rc<dyn Fn(crate::ui::tree_menu::Action)>,
+    on_action: Rc<dyn Fn(refractor_workspace::tree_menu::Action)>,
 ) -> Vec<ContextMenuItem> {
     let mac = cfg!(any(target_os = "macos", target_os = "ios"));
-    crate::ui::tree_menu::layout(selection_count, can_paste)
+    refractor_workspace::tree_menu::layout(selection_count, can_paste)
         .into_iter()
         .map(|row| {
             let color = if row.enabled { theme.text } else { theme.muted };
@@ -103,7 +103,7 @@ pub fn show_tree_menu(
     theme: CodeTheme,
     at: aimer::Vec2d,
     target: Option<(std::path::PathBuf, bool)>,
-    store: aimer::ProviderHandle<crate::model::workspace::Workspace>,
+    store: aimer::ProviderHandle<refractor_workspace::workspace::Workspace>,
 ) {
     let (selection_count, can_paste) = {
         let space = store.read();
@@ -114,8 +114,8 @@ pub fn show_tree_menu(
         };
         (count, space.can_paste())
     };
-    let on_action: Rc<dyn Fn(crate::ui::tree_menu::Action)> = Rc::new(move |action| {
-        crate::model::workspace::run_tree_action(action, target.clone(), &store);
+    let on_action: Rc<dyn Fn(refractor_workspace::tree_menu::Action)> = Rc::new(move |action| {
+        refractor_workspace::workspace::run_tree_action(action, target.clone(), &store);
     });
     let _ = aimer::ContextMenu::new()
         .shape(aimer::ContextMenuShape::List)
@@ -128,11 +128,11 @@ pub fn show_tree_menu(
 /// The rows of a tab's context menu, styled for `theme`, with `facts` describing the clicked tab and the rest of the tab bar.
 pub fn tab_items(
     theme: CodeTheme,
-    facts: crate::ui::tab_menu::Facts,
-    on_action: Rc<dyn Fn(crate::ui::tab_menu::Action)>,
+    facts: refractor_workspace::tab_menu::Facts,
+    on_action: Rc<dyn Fn(refractor_workspace::tab_menu::Action)>,
 ) -> Vec<ContextMenuItem> {
     let mac = cfg!(any(target_os = "macos", target_os = "ios"));
-    crate::ui::tab_menu::layout(facts)
+    refractor_workspace::tab_menu::layout(facts)
         .into_iter()
         .map(|row| {
             let color = if row.enabled { theme.text } else { theme.muted };
@@ -159,10 +159,10 @@ pub fn show_tab_menu(
     theme: CodeTheme,
     at: aimer::Vec2d,
     id: u64,
-    store: aimer::ProviderHandle<crate::model::workspace::Workspace>,
+    store: aimer::ProviderHandle<refractor_workspace::workspace::Workspace>,
 ) {
     let facts = store.read().tab_menu_facts(id);
-    let on_action: Rc<dyn Fn(crate::ui::tab_menu::Action)> = Rc::new(move |action| {
+    let on_action: Rc<dyn Fn(refractor_workspace::tab_menu::Action)> = Rc::new(move |action| {
         store.update(|space| space.run_tab_action(action, id));
     });
     let _ = aimer::ContextMenu::new()
@@ -222,14 +222,14 @@ pub fn target_items(
 pub fn show_target_menu(
     theme: CodeTheme,
     at: aimer::Vec2d,
-    store: aimer::ProviderHandle<crate::model::workspace::Workspace>,
+    store: aimer::ProviderHandle<refractor_workspace::workspace::Workspace>,
 ) {
     let (root, lsp) = {
         let space = store.read();
         (space.root.clone(), space.lsp())
     };
-    let targets = crate::services::cfg_target::installed_targets(&root);
-    let host = crate::services::cfg_target::host_target(&root);
+    let targets = refractor_lsp::cfg_target::installed_targets(&root);
+    let host = refractor_lsp::cfg_target::host_target(&root);
     let active = lsp.target();
     let on_select: Rc<dyn Fn(Option<String>)> = Rc::new(move |target| {
         lsp.set_target(target);
@@ -415,9 +415,9 @@ mod tests {
 
     #[test]
     fn the_file_tree_menu_items_have_icons_hints_and_lines_between_their_groups() {
-        let noop: Rc<dyn Fn(crate::ui::tree_menu::Action)> = Rc::new(|_| {});
+        let noop: Rc<dyn Fn(refractor_workspace::tree_menu::Action)> = Rc::new(|_| {});
         let on_row = tree_items(CodeTheme::dark(), 1, true, Rc::clone(&noop));
-        assert_eq!(on_row.len(), crate::ui::tree_menu::Action::ALL.len());
+        assert_eq!(on_row.len(), refractor_workspace::tree_menu::Action::ALL.len());
         assert!(on_row.iter().all(|item| item.is_enabled()));
         let has_icon: Vec<bool> = on_row
             .iter()
@@ -467,10 +467,10 @@ mod tests {
 
     #[test]
     fn the_tab_menu_items_have_icons_labels_and_a_line_before_pin() {
-        let noop: Rc<dyn Fn(crate::ui::tab_menu::Action)> = Rc::new(|_| {});
+        let noop: Rc<dyn Fn(refractor_workspace::tab_menu::Action)> = Rc::new(|_| {});
         let items = tab_items(
             CodeTheme::dark(),
-            crate::ui::tab_menu::Facts {
+            refractor_workspace::tab_menu::Facts {
                 pinned: false,
                 can_pin: true,
                 unpinned_tabs: 2,
@@ -496,7 +496,7 @@ mod tests {
 
         let pinned = tab_items(
             CodeTheme::dark(),
-            crate::ui::tab_menu::Facts {
+            refractor_workspace::tab_menu::Facts {
                 pinned: true,
                 can_pin: true,
                 unpinned_tabs: 0,

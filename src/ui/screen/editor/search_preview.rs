@@ -1,5 +1,5 @@
 use crate::ui::fonts;
-use crate::services::search::Preview;
+use refractor_search::Preview;
 use crate::ui::theme::CodeTheme;
 use aimer::style::{LayoutSpacing, TextAlign, TextOverflow, TextStyle, Theme};
 use aimer::{

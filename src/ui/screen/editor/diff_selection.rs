@@ -13,8 +13,8 @@ use aimer::{
     PointerKey, Rebuildable, ResolvedSize, Size, SizedBox, Vec2d, VisitorElement, Widget,
 };
 
-use crate::model::diff::{PaneRow, UnifiedRow};
-use crate::model::workspace::diff::DiffViewMode;
+use refractor_text::diff::{PaneRow, UnifiedRow};
+use refractor_workspace::workspace::diff::DiffViewMode;
 use crate::ui::screen::editor::diff_canvas::{
     CODE_PAD_LEFT, DiffRenderData, MONO_ADVANCE_RATIO, SIDE_GUTTER_WIDTH, UNIFIED_GUTTER_WIDTH,
 };
@@ -680,7 +680,7 @@ impl Rebuildable for RawDiffPointerLayer {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::diff::FileDiff;
+    use refractor_text::diff::FileDiff;
     use std::collections::HashSet;
 
     fn sample_render() -> DiffRenderData {

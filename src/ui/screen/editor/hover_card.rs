@@ -1,8 +1,8 @@
 use super::problem_section::{card_width, estimated_height as problems_height, problem_section};
 use crate::ui::components::popup::{Anchor, Popup};
 use crate::ui::hover::{Card, HoverCell};
-use crate::ui::markdown;
-use crate::services::settings::ThemeMode;
+use refractor_docs::markdown;
+use refractor_base::settings::ThemeMode;
 use crate::ui::theme::CodeTheme;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{LayoutSpacing, Theme};

@@ -1,6 +1,6 @@
-use crate::services::recent_workspaces::RecentWorkspaces;
-use crate::services::session::Session;
-use crate::model::workspace::{Workspace, notifier, open_workspace, refresh_status};
+use refractor_workspace::recent_workspaces::RecentWorkspaces;
+use refractor_workspace::session::Session;
+use refractor_workspace::workspace::{Workspace, notifier, open_workspace, refresh_status};
 use aimer::events::file_open::{self, FileGuard};
 use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, State, StateView, StatefulWidget, Venus,

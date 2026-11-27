@@ -25,8 +25,8 @@ use aimer::{
     StateView, StatefulWidget, StaticSvg, Text, Venus, Widget, ZeroSizedBox,
 };
 
-use crate::model::workspace::{Workspace, notifier, open_workspace};
-use crate::services::recent_workspaces::{RecentWorkspace, RecentWorkspaces};
+use refractor_workspace::workspace::{Workspace, notifier, open_workspace};
+use refractor_workspace::recent_workspaces::{RecentWorkspace, RecentWorkspaces};
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::fonts;

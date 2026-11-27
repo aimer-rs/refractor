@@ -20,9 +20,9 @@ use aimer::input::TextEditingController;
 use aimer::input::input::{SpanStyle, StyledRange, TextSnapshot};
 
 pub use self::scheme::{Look, Rule, Scheme};
-use crate::ui::components::popup::Redraw;
-use crate::services::lsp::{Lsp, SemanticTokens, Status};
-use crate::services::settings::ThemeMode;
+use refractor_base::redraw::Redraw;
+use refractor_lsp::{Lsp, SemanticTokens, Status};
+use refractor_base::settings::ThemeMode;
 
 /// A token that a rule is for: its bytes, and which of the styles of the model it is drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

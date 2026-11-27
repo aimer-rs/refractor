@@ -17,11 +17,11 @@ use aimer::{
 
 use crate::ui::components::popup::Popup;
 use crate::ui::fonts;
-use crate::model::go_to_line::{
+use refractor_text::go_to_line::{
     GoToLineAsking, GoToLinePrompt, LineColVerdict, parse_line_column, resolve_byte_offset,
 };
 use crate::ui::theme::CodeTheme;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 
 const WIDTH: f32 = 380.0;
 const FIELD_HEIGHT: u32 = 32;

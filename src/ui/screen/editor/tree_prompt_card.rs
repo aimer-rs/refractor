@@ -24,14 +24,14 @@ use aimer::{
     StatefulWidget, Text, Widget, ZeroSizedBox,
 };
 
-use crate::model::workspace::{Workspace, notifier, refresh_status};
-use crate::services::tree_ops::{NameVerdict, validate_name};
+use refractor_workspace::workspace::{Workspace, notifier, refresh_status};
+use refractor_workspace::tree_ops::{NameVerdict, validate_name};
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::components::popup::Popup;
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
-use crate::ui::tree_prompt::{TreeAsking, TreePrompt, TreePromptKind};
+use refractor_workspace::tree_prompt::{TreeAsking, TreePrompt, TreePromptKind};
 
 /// Width of the prompt card in logical pixels.
 const WIDTH: f32 = 380.0;

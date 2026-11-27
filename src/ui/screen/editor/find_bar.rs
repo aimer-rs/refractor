@@ -1,9 +1,11 @@
 //! Floating in-editor Find bar (`CmdOrCtrl+F`) anchored at the top-right of the editor area.
 
-use aimer::time::Instant;
-use std::cell::Cell;
 use std::rc::Rc;
 
+use aimer::animation::{
+    AnimatedPaint, AnimationController, AnimationStatus, PaintPresentation, curves,
+};
+use aimer::canvas::Mat3;
 use aimer::decoration::Decoration;
 use aimer::events::element::NamedKey;
 use aimer::input::button::Button;
@@ -12,18 +14,17 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Expanded, Icons, Key, Opacity,
-    Positioned, ProviderHandle, Row, Scalable, SizedBox, Stack, State, StateUpdater, StateView,
-    StatefulWidget, Text, Venus, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Expanded, Icons, Key, Positioned,
+    ProviderHandle, Row, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Text,
+    Widget, ZeroSizedBox,
 };
 
 use super::lsp_badge::{LspBadge, RIGHT as BADGE_RIGHT, TOP as BADGE_TOP};
-use super::progress_bar;
-use crate::model::find::FindState;
-use crate::model::workspace::Workspace;
+use refractor_text::find::FindState;
+use refractor_workspace::workspace::Workspace;
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
-use crate::ui::components::popup::{OverlayTransition, Popup};
+use crate::ui::components::popup::Popup;
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
 use aimer::Center;
@@ -37,9 +38,18 @@ const FIELD_HEIGHT: u32 = 26;
 /// Vertical gap kept between the Find bar and the pushed-down LSP badge.
 const BADGE_PUSH_GAP: f32 = 8.0;
 
-/// Computes the vertical offset of [`LspBadge`] for a given Find bar transition `progress` (`0.0..=1.0`).
-fn pushed_badge_top(progress: f32) -> f32 {
-    BADGE_TOP as f32 + (BAR_HEIGHT as f32 + BADGE_PUSH_GAP) * progress.clamp(0.0, 1.0)
+/// Computes the compositor presentation that pushes [`LspBadge`] downward while the Find bar opens.
+fn badge_push_presentation(progress: f32) -> PaintPresentation {
+    let p = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dy = (BAR_HEIGHT as f32 + BADGE_PUSH_GAP) * p;
+    PaintPresentation {
+        transform: Mat3::translate(0.0, dy),
+        ..PaintPresentation::IDENTITY_OPAQUE
+    }
 }
 
 /// Hosts both [`LspBadge`] and [`FindBar`] over the editor pane, animating the Find bar's scale
@@ -61,63 +71,41 @@ impl FindOverlay {
 
 struct FindOverlayState {
     find: Rc<FindState>,
-    transition: OverlayTransition,
+    controller: AnimationController,
+    open: bool,
+    mounted: bool,
     updater: Option<StateUpdater<Self>>,
-    ticking: bool,
 }
 
 impl FindOverlayState {
     fn sync_open(&mut self) {
         let open = self.find.is_open();
-        if self.transition.set_target(open, Instant::now()) {
-            self.ensure_ticking();
-            aimer::events::window::request_animation_frame();
-        }
-    }
-
-    fn ensure_ticking(&mut self) {
-        if self.ticking || !self.transition.is_animating() {
+        if open == self.open {
             return;
         }
-        let Some(updater) = self.updater.clone() else {
-            return;
-        };
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        self.ticking = true;
-        let sleeper = venus.clone();
-        venus.spawn(async move {
-            let keep_going = Rc::new(Cell::new(true));
-            loop {
-                let _ = sleeper.sleep(progress_bar::frame_tick()).await;
-                if !keep_going.get() {
-                    break;
-                }
-                let flag = Rc::clone(&keep_going);
-                let alive = updater.try_set_state(move |state| {
-                    if !state.transition.advance(Instant::now()) {
-                        state.ticking = false;
-                        flag.set(false);
-                    }
-                });
-                if alive.is_none() {
-                    break;
-                }
-                aimer::events::window::request_animation_frame();
-            }
-        });
+        self.open = open;
+        if open {
+            self.mounted = true;
+            self.controller.forward_from_first_tick();
+        } else if self.mounted {
+            self.controller.reverse();
+        }
     }
 }
 
 impl State<FindOverlay> for FindOverlayState {
     fn create(widget: FindOverlay) -> Self {
         let open = widget.find.is_open();
+        let controller = AnimationController::new(Popup::ENTER_DURATION, curves::EASE_OUT);
+        if open {
+            controller.set_value(1.0);
+        }
         Self {
             find: widget.find,
-            transition: OverlayTransition::settled(open),
+            controller,
+            open,
+            mounted: open,
             updater: None,
-            ticking: false,
         }
     }
 
@@ -134,19 +122,27 @@ impl State<FindOverlay> for FindOverlayState {
     }
 
     fn build(this: StateView<Self>, _ctx: &BuildContext) -> impl Widget {
-        let progress = this.transition.progress();
-        let badge_top = pushed_badge_top(progress).round() as u32;
-        let find_layer: AnyWidget = if this.transition.is_visible() {
-            let scale = this.transition.scale_from(1.2);
+        let find_layer: AnyWidget = if this.mounted {
+            let controller = this.controller.clone();
+            let dismiss_controller = controller.clone();
+            let dismiss_updater = this.updater.clone();
             Positioned::new()
                 .top(TOP)
                 .right(RIGHT)
                 .child(
-                    Opacity::new().opacity(progress).child(
-                        Scalable::new()
-                            .scale(scale)
-                            .child(FindBar::new(Rc::clone(&this.find))),
-                    ),
+                    AnimatedPaint::new(controller, FindBar::new(Rc::clone(&this.find)))
+                        .geometry_effect(move |progress, size, _origin| {
+                            if dismiss_controller.status() == AnimationStatus::Dismissed
+                                && let Some(updater) = dismiss_updater.as_ref()
+                            {
+                                let _ = updater.try_set_state(|state| {
+                                    if !state.open {
+                                        state.mounted = false;
+                                    }
+                                });
+                            }
+                            super::search_layer::overlay_presentation(progress, size, 1.2)
+                        }),
                 )
                 .boxed()
         } else {
@@ -156,9 +152,12 @@ impl State<FindOverlay> for FindOverlayState {
         Stack::new()
             .add_child(
                 Positioned::new()
-                    .top(badge_top)
+                    .top(BADGE_TOP)
                     .right(BADGE_RIGHT)
-                    .child(LspBadge),
+                    .child(
+                        AnimatedPaint::new(this.controller.clone(), LspBadge)
+                            .effect(badge_push_presentation),
+                    ),
             )
             .add_child(find_layer)
     }
@@ -419,5 +418,21 @@ mod tests {
         assert_eq!(count_label(false, None, 0).as_deref(), Some("No results"));
         assert_eq!(count_label(false, Some(0), 5).as_deref(), Some("1/5"));
         assert_eq!(count_label(false, Some(4), 5).as_deref(), Some("5/5"));
+    }
+
+    #[test]
+    fn badge_push_presentation_translates_badge_downward_and_clamps_progress() {
+        let closed = badge_push_presentation(0.0);
+        assert_eq!(closed.transform, Mat3::translate(0.0, 0.0));
+        assert_eq!(closed.opacity, 1.0);
+
+        let open = badge_push_presentation(1.0);
+        assert_eq!(
+            open.transform,
+            Mat3::translate(0.0, BAR_HEIGHT as f32 + BADGE_PUSH_GAP)
+        );
+
+        let invalid = badge_push_presentation(f32::NAN);
+        assert_eq!(invalid.transform, Mat3::translate(0.0, 0.0));
     }
 }

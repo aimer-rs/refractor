@@ -3,30 +3,31 @@
 //! spinner while the server is still starting or working.
 
 use super::spinner::Spinner;
-use crate::model::workspace::{
+use refractor_workspace::workspace::{
     FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
 };
-use crate::services::lsp::{Status, Summary};
+use refractor_lsp::{Status, Summary};
 use crate::ui::components::icon::icon_stroked;
 use crate::ui::components::pad::pad;
 use crate::ui::fonts;
-use crate::ui::screen::editor::progress_bar;
 use crate::ui::theme::CodeTheme;
+use aimer::animation::{
+    AnimatedPaint, AnimationController, AnimationStatus, PaintPresentation, curves,
+};
+use aimer::canvas::Mat3;
 use aimer::console::cursor::{CursorIcon, set_cursor};
-use aimer::console::info;
 use aimer::decoration::BoxDecoration;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, Theme};
+use aimer::time::{Duration, Instant};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Opacity, Positioned,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Positioned,
     ProviderContext, ProviderHandle, Row, SizedBox, Stack, State as WidgetState, StateUpdater,
     StateView, StatefulWidget, StatelessWidget, StaticSvg, Text, Venus, Widget, ZeroSizedBox,
 };
 use std::cell::Cell;
 use std::f32::consts::TAU;
-use std::rc::Rc;
-use aimer::time::{Duration, Instant};
 
 /// What the server is doing about the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,7 +300,7 @@ fn target_offsets(segments: &[Segment]) -> Vec<(Segment, f32)> {
 
 /// One animated card slot tracked by its [`SegmentKind`] so entering, exiting, and shifting
 /// cards smoothly move between right-edge offsets and fade in/out.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct AnimatedSlot {
     segment: Segment,
     /// Current distance from the right edge of the badge row (logical px).
@@ -312,12 +313,16 @@ struct AnimatedSlot {
     target_alpha: f32,
     /// When the current move/fade transition began (`None` when settled).
     started: Option<Instant>,
+    /// Compositor controller driving this slot's slide and fade without widget rebuilds.
+    controller: AnimationController,
     /// `true` while fading and sliding out after leaving the active segment list.
     exiting: bool,
 }
 
 impl AnimatedSlot {
     fn settled(segment: Segment, right: f32) -> Self {
+        let controller = AnimationController::new(ITEM_ANIM_DURATION, curves::LINEAR);
+        controller.set_value(1.0);
         Self {
             segment,
             right,
@@ -327,6 +332,7 @@ impl AnimatedSlot {
             from_alpha: 1.0,
             target_alpha: 1.0,
             started: None,
+            controller,
             exiting: false,
         }
     }
@@ -339,6 +345,8 @@ impl AnimatedSlot {
         } else {
             MOVE_OFFSET
         };
+        let controller = AnimationController::new(ITEM_ANIM_DURATION, curves::LINEAR);
+        controller.forward_from_first_tick();
         Self {
             segment,
             right: from_right,
@@ -348,8 +356,33 @@ impl AnimatedSlot {
             from_alpha: 0.0,
             target_alpha: 1.0,
             started: Some(now),
+            controller,
             exiting: false,
         }
+    }
+}
+
+/// Computes the compositor presentation for one [`AnimatedSlot`] at linear controller `progress`.
+fn slot_presentation(
+    from_right: f32,
+    target_right: f32,
+    from_alpha: f32,
+    target_alpha: f32,
+    progress: f32,
+) -> PaintPresentation {
+    let p = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let eased = ease_out_cubic(p);
+    let current_right = from_right + (target_right - from_right) * eased;
+    let dx = target_right - current_right;
+    let opacity = (from_alpha + (target_alpha - from_alpha) * eased).clamp(0.0, 1.0);
+    PaintPresentation {
+        transform: Mat3::translate(dx, 0.0),
+        opacity,
+        ..PaintPresentation::IDENTITY_OPAQUE
     }
 }
 
@@ -416,7 +449,6 @@ struct AnimatedMarkState {
     slots: Vec<AnimatedSlot>,
     hovered: Option<Segment>,
     updater: Option<StateUpdater<Self>>,
-    ticking: bool,
 }
 
 impl AnimatedMarkState {
@@ -514,7 +546,6 @@ impl AnimatedMarkState {
         let next_segments =
             segments_of_with_reload(effective_look.as_ref(), activity, needs_reload);
         self.sync_slots(&next_segments, now);
-        self.ensure_ticking();
     }
 
     fn sync_slots(&mut self, next_segments: &[Segment], now: Instant) {
@@ -540,6 +571,8 @@ impl AnimatedMarkState {
                     slot.from_alpha = slot.alpha;
                     slot.target_alpha = 1.0;
                     slot.started = Some(now);
+                    slot.controller.reset();
+                    slot.controller.forward_from_first_tick();
                 }
             } else {
                 self.slots
@@ -564,6 +597,8 @@ impl AnimatedMarkState {
                     0.0
                 };
                 slot.started = Some(now);
+                slot.controller.reset();
+                slot.controller.forward_from_first_tick();
             }
         }
     }
@@ -591,45 +626,17 @@ impl AnimatedMarkState {
             .retain(|slot| !(slot.exiting && slot.started.is_none() && slot.alpha <= 0.005));
     }
 
+    fn prune_completed_exiting(&mut self) {
+        self.slots.retain(|slot| {
+            !(slot.exiting && slot.controller.status() == AnimationStatus::Completed)
+        });
+    }
+
+    #[cfg(test)]
     fn needs_animation(&self) -> bool {
         self.slots
             .iter()
             .any(|slot| slot.started.is_some())
-    }
-
-    fn ensure_ticking(&mut self) {
-        if self.ticking || !self.needs_animation() {
-            return;
-        }
-        let Some(updater) = self.updater.clone() else {
-            return;
-        };
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        self.ticking = true;
-        let sleeper = venus.clone();
-        venus.spawn(async move {
-            let keep_going = Rc::new(Cell::new(true));
-            loop {
-                let _ = sleeper.sleep(progress_bar::frame_tick()).await;
-                if !keep_going.get() {
-                    break;
-                }
-                let flag = Rc::clone(&keep_going);
-                let alive = updater.try_set_state(move |state| {
-                    state.advance_slots(Instant::now());
-                    if !state.needs_animation() {
-                        flag.set(false);
-                        state.ticking = false;
-                    }
-                });
-                if alive.is_none() {
-                    break;
-                }
-                aimer::events::window::request_animation_frame();
-            }
-        });
     }
 }
 
@@ -659,13 +666,11 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
             slots,
             hovered: None,
             updater: None,
-            ticking: false,
         }
     }
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
         self.updater = Some(updater);
-        self.ensure_ticking();
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -726,14 +731,14 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
-        if this.slots.is_empty() || this.slots.iter().all(|slot| slot.alpha <= 0.01) {
+        if this.slots.is_empty() {
             BOUNDS.set(None);
             return ZeroSizedBox.notype();
         }
         let container_width = this
             .slots
             .iter()
-            .map(|slot| slot.right + slot.segment.card_width() as f32)
+            .map(|slot| slot.from_right.max(slot.target_right) + slot.segment.card_width() as f32)
             .fold(0.0_f32, f32::max);
         BOUNDS.set(Some((container_width.ceil() as u32, SIZE)));
 
@@ -741,10 +746,9 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
         for slot in this.slots.iter() {
             let segment = slot.segment;
             let width = segment.card_width() as f32;
-            let left = (container_width - slot.right - width).max(0.0);
-            let alpha = slot.alpha.clamp(0.0, 1.0);
+            let left = (container_width - slot.target_right - width).max(0.0);
             let child: AnyWidget = if slot.exiting {
-                card(segment, width, alpha, &theme, false)
+                card(segment, width, &theme, false)
             } else {
                 let click_store = store.clone();
                 let click_hover = this.clone();
@@ -772,17 +776,37 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
                                     click_store.update(|space| space.toggle_problems());
                                 }
                             })
-                            .build(move |state| {
-                                card(segment, width, alpha, &theme, state.is_hovered)
-                            }),
+                            .build(move |state| card(segment, width, &theme, state.is_hovered)),
                     )
                     .notype()
             };
+
+            let from_right = slot.from_right;
+            let target_right = slot.target_right;
+            let from_alpha = slot.from_alpha;
+            let target_alpha = slot.target_alpha;
+            let exiting = slot.exiting;
+            let controller = slot.controller.clone();
+            let done_controller = controller.clone();
+            let done_updater = this.updater.clone();
+            let mut animated = AnimatedPaint::new(controller, child).effect(move |progress| {
+                if exiting
+                    && done_controller.status() == AnimationStatus::Completed
+                    && let Some(updater) = done_updater.as_ref()
+                {
+                    let _ = updater.try_set_state(|state| state.prune_completed_exiting());
+                }
+                slot_presentation(from_right, target_right, from_alpha, target_alpha, progress)
+            });
+            if exiting {
+                animated = animated.inert();
+            }
+
             stack = stack.add_child(
                 Positioned::new()
                     .left(left)
                     .top(0.0)
-                    .child(child),
+                    .child(animated),
             );
         }
 
@@ -837,26 +861,21 @@ fn badge_tooltip(label: String, theme: &CodeTheme) -> AnyWidget {
 }
 
 /// One individual rounded card in the row.
-fn card(segment: Segment, width: f32, alpha: f32, theme: &CodeTheme, hovered: bool) -> AnyWidget {
+fn card(segment: Segment, width: f32, theme: &CodeTheme, hovered: bool) -> AnyWidget {
     let accent = segment.color(theme);
-    let surface = theme
-        .editor
-        .lerp(
-            accent,
-            if hovered {
-                CARD_TINT_HOVERED
-            } else {
-                CARD_TINT
-            },
-        )
-        .with_alpha(alpha);
-    let border = accent.with_alpha(
-        (if hovered {
-            CARD_BORDER_HOVERED
+    let surface = theme.editor.lerp(
+        accent,
+        if hovered {
+            CARD_TINT_HOVERED
         } else {
-            CARD_BORDER
-        }) * alpha,
+            CARD_TINT
+        },
     );
+    let border = accent.with_alpha(if hovered {
+        CARD_BORDER_HOVERED
+    } else {
+        CARD_BORDER
+    });
     let decoration = BoxDecoration::new()
         .background_color(surface)
         .border_radius(5.0)
@@ -866,7 +885,7 @@ fn card(segment: Segment, width: f32, alpha: f32, theme: &CodeTheme, hovered: bo
                 .style(BorderStyle::Solid)
                 .stroke(1.0),
         ));
-    let content = part(segment, theme, alpha);
+    let content = part(segment, theme);
     let padding = if segment.content_width() == ICON {
         pad(INSET, INSET, INSET, INSET)
     } else {
@@ -882,9 +901,8 @@ fn card(segment: Segment, width: f32, alpha: f32, theme: &CodeTheme, hovered: bo
 }
 
 /// Content inside one card.
-fn part(segment: Segment, theme: &CodeTheme, alpha: f32) -> AnyWidget {
+fn part(segment: Segment, theme: &CodeTheme) -> AnyWidget {
     let counted = |glyph, color: aimer::Color, count: usize| {
-        let color = color.with_alpha(alpha);
         Row::new()
             .vertical_alignment(BoxAlignment::Center)
             .gaps(LayoutSpacing::all(COUNT_GAP))
@@ -901,31 +919,15 @@ fn part(segment: Segment, theme: &CodeTheme, alpha: f32) -> AnyWidget {
             ])
             .notype()
     };
-    Opacity::new()
-        .opacity(alpha)
-        .box_child(match segment {
-            Segment::Reload => icon_stroked(
-                Icons::REFRESH_CCW,
-                ICON,
-                theme.marker.with_alpha(alpha),
-                2.0,
-            )
-            .notype(),
-            Segment::Activity(activity) => FileActivityIcon::new(activity).notype(),
-            Segment::Check => {
-                icon_stroked(Icons::CHECK, ICON, theme.success.with_alpha(alpha), 2.0).notype()
-            }
-            Segment::Failed => icon_stroked(
-                Icons::CIRCLE_ALERT,
-                ICON,
-                theme.warning.with_alpha(alpha),
-                2.0,
-            )
-            .notype(),
-            Segment::Spinner => Spinner::new(ICON - 1).notype(),
-            Segment::Errors(count) => counted(Icons::CIRCLE_X, theme.warning, count),
-            Segment::Warnings(count) => counted(Icons::TRIANGLE_ALERT, theme.caution, count),
-        })
+    match segment {
+        Segment::Reload => icon_stroked(Icons::REFRESH_CCW, ICON, theme.marker, 2.0).notype(),
+        Segment::Activity(activity) => FileActivityIcon::new(activity).notype(),
+        Segment::Check => icon_stroked(Icons::CHECK, ICON, theme.success, 2.0).notype(),
+        Segment::Failed => icon_stroked(Icons::CIRCLE_ALERT, ICON, theme.warning, 2.0).notype(),
+        Segment::Spinner => Spinner::new(ICON - 1).notype(),
+        Segment::Errors(count) => counted(Icons::CIRCLE_X, theme.warning, count),
+        Segment::Warnings(count) => counted(Icons::TRIANGLE_ALERT, theme.caution, count),
+    }
 }
 
 /// Static hard-drive body shared by Lucide's `hard-drive-upload` and `hard-drive-download` icons.
@@ -944,8 +946,6 @@ static HARD_DRIVE_DOWNLOAD_ARROW: StaticSvg = StaticSvg::new(
     r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v8"/><path d="m16 6-4 4-4-4"/></svg>"#,
 );
 
-/// Frame interval for the file save/sync arrow animation (~30 fps).
-const ACTIVITY_FRAME: Duration = Duration::from_millis(33);
 /// Maximum vertical travel (logical px) for the moving arrow above the static hard-drive body.
 const ACTIVITY_TRAVEL: f32 = 3.2;
 
@@ -968,6 +968,21 @@ fn activity_frame(kind: FileActivityKind, progress: f32) -> (f32, f32) {
     )
 }
 
+/// Computes the compositor presentation for the moving arrow in [`FileActivityIcon`].
+fn activity_presentation(kind: FileActivityKind, progress: f32) -> PaintPresentation {
+    let p = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (alpha, arrow_y) = activity_frame(kind, p);
+    PaintPresentation {
+        transform: Mat3::translate(0.0, arrow_y),
+        opacity: alpha,
+        ..PaintPresentation::IDENTITY_OPAQUE
+    }
+}
+
 /// Animated `hard-drive-upload` (sync) or `hard-drive-download` (save) icon inside the LSP badge.
 #[derive(Clone, StatefulWidget)]
 struct FileActivityIcon {
@@ -986,54 +1001,35 @@ impl FileActivityIcon {
 
 struct FileActivityIconState {
     activity: FileActivity,
-    started: Instant,
-    progress: f32,
+    controller: AnimationController,
 }
 
 impl WidgetState<FileActivityIcon> for FileActivityIconState {
     fn create(widget: FileActivityIcon) -> Self {
+        let controller = AnimationController::new(FILE_ACTIVITY_DURATION, curves::LINEAR);
+        controller.forward_from_first_tick();
         Self {
             activity: widget.activity,
-            started: Instant::now(),
-            progress: 0.0,
+            controller,
         }
     }
 
-    fn on_mount(&mut self, updater: StateUpdater<Self>) {
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        let started = self.started;
-        let duration = FILE_ACTIVITY_DURATION.as_secs_f32();
-        let sleeper = venus.clone();
-        venus.spawn(async move {
-            loop {
-                let _ = sleeper.sleep(ACTIVITY_FRAME).await;
-                let progress = (started.elapsed().as_secs_f32() / duration).clamp(0.0, 1.0);
-                let alive = updater.try_set_state(move |state| {
-                    state.progress = progress;
-                });
-                if alive.is_none() || progress >= 1.0 {
-                    break;
-                }
-                aimer::events::window::request_animation_frame();
-            }
-        });
-    }
-
     fn adopt_config_from(&mut self, new: Self) {
-        self.activity = new.activity;
+        if self.activity != new.activity {
+            self.activity = new.activity;
+            self.controller.reset();
+            self.controller.forward_from_first_tick();
+        }
     }
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
-        let (arrow_alpha, arrow_y) = activity_frame(this.activity.kind, this.progress);
-        let arrow_glyph = match this.activity.kind {
+        let kind = this.activity.kind;
+        let arrow_glyph = match kind {
             FileActivityKind::Sync => &HARD_DRIVE_UPLOAD_ARROW,
             FileActivityKind::Save => &HARD_DRIVE_DOWNLOAD_ARROW,
         };
         let body_color = theme.info;
-        let arrow_color = theme.info.with_alpha(arrow_alpha);
         SizedBox::new()
             .width(ICON - 2)
             .height(ICON)
@@ -1041,10 +1037,11 @@ impl WidgetState<FileActivityIcon> for FileActivityIconState {
                 Stack::new()
                     .add_child(icon_stroked(&HARD_DRIVE_BODY, ICON, body_color, 2.0))
                     .add_child(
-                        Positioned::new()
-                            .top(arrow_y)
-                            .left(0.0)
-                            .child(icon_stroked(arrow_glyph, ICON, arrow_color, 2.0)),
+                        AnimatedPaint::new(
+                            this.controller.clone(),
+                            icon_stroked(arrow_glyph, ICON, body_color, 2.0),
+                        )
+                        .effect(move |progress| activity_presentation(kind, progress)),
                     ),
             )
     }
@@ -1324,6 +1321,21 @@ mod tests {
         assert!(y_sync < 0.0, "sync (upload) nudges upward: {y_sync}");
         assert!((0.5..=1.0).contains(&alpha_save));
         assert!((0.5..=1.0).contains(&alpha_sync));
+
+        let pres_save = activity_presentation(FileActivityKind::Save, 0.25);
+        assert_eq!(pres_save.transform, Mat3::translate(0.0, y_save));
+        assert_eq!(pres_save.opacity, alpha_save);
+    }
+
+    #[test]
+    fn slot_presentation_translates_from_previous_offset_to_resting_position() {
+        let start = slot_presentation(0.0, 40.0, 0.0, 1.0, 0.0);
+        assert_eq!(start.transform, Mat3::translate(40.0, 0.0));
+        assert_eq!(start.opacity, 0.0);
+
+        let end = slot_presentation(0.0, 40.0, 0.0, 1.0, 1.0);
+        assert_eq!(end.transform, Mat3::translate(0.0, 0.0));
+        assert_eq!(end.opacity, 1.0);
     }
 
     #[test]

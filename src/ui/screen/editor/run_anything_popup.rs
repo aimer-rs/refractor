@@ -22,8 +22,8 @@ use aimer::{
     StateUpdater, StateView, StatefulWidget, Text, TextSpan, Vec2d, Venus, Widget, ZeroSizedBox,
 };
 
-use crate::model::workspace::Workspace;
-use crate::services::run_anything::{self, CommandEntry, CommandIcon, CommandKind};
+use refractor_workspace::workspace::Workspace;
+use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind};
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::components::popup::Popup;
@@ -44,7 +44,6 @@ impl RunAnythingPopup {
     const WIDTH: f32 = 560.0;
     const DRAG_X: f32 = 640.0;
     const DRAG_Y: f32 = 360.0;
-    const ABOVE: f32 = 0.25;
     const HEADER_HEIGHT: u32 = 30;
     const FIELD_HEIGHT: u32 = 36;
     const FIELD_TEXT_TOP: u32 = (Self::FIELD_HEIGHT - 18) / 2;
@@ -86,22 +85,6 @@ fn dragged(offset: (f32, f32), delta: (f32, f32)) -> (f32, f32) {
         (offset.0 + delta.0).clamp(-RunAnythingPopup::DRAG_X, RunAnythingPopup::DRAG_X),
         (offset.1 + delta.1).clamp(-RunAnythingPopup::DRAG_Y, RunAnythingPopup::DRAG_Y),
     )
-}
-
-fn centering_padding(offset: (f32, f32)) -> LayoutSpacing {
-    let side = |distance: f32| distance.round() as u32;
-    let across = (offset.0.abs() * 2.0).round() as u32;
-    let mut padding = LayoutSpacing::new();
-    padding = if offset.0 >= 0.0 {
-        padding.left(across)
-    } else {
-        padding.right(across)
-    };
-    if offset.1 >= 0.0 {
-        padding.top(side(offset.1 / (1.0 - RunAnythingPopup::ABOVE)))
-    } else {
-        padding.bottom(side(-offset.1 / RunAnythingPopup::ABOVE))
-    }
 }
 
 struct RunAnythingPopupState {
@@ -593,6 +576,8 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                 })
         };
 
+        let above = Popup::vertical_above(Popup::watch_fullscreen(ctx));
+
         Stack::new().children([
                 barrier.boxed(),
                 SizedBox::new()
@@ -603,10 +588,10 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                             .horizontal_alignment(BoxAlignment::Center)
                             .children([
                                 Expanded::new()
-                                    .flex(RunAnythingPopup::ABOVE)
+                                    .flex(above)
                                     .box_child(ZeroSizedBox),
                                 Container::new()
-                                    .padding(centering_padding(this.offset))
+                                    .padding(Popup::centering_padding(this.offset, above))
                                     .fit_content()
                                     .box_child(
                                         SizedBox::new()
@@ -614,7 +599,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                                             .child(card),
                                     ),
                                 Expanded::new()
-                                    .flex(1.0 - RunAnythingPopup::ABOVE)
+                                    .flex(1.0 - above)
                                     .box_child(ZeroSizedBox),
                             ]),
                     ),
@@ -739,7 +724,7 @@ fn command_row_widget(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tree::Scratch;
+    use refractor_base::scratch::Scratch;
 
     #[test]
     fn keyboard_navigation_and_tab_completion_work_on_history_and_completions() {

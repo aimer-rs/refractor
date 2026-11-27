@@ -13,8 +13,8 @@ use std::ops::Range;
 
 use aimer::input::input::{LineBar, TextSnapshot};
 
-use crate::ui::doc_comments;
-use crate::model::syntax::SyntaxPalette;
+use refractor_docs::doc_comments;
+use refractor_text::syntax::SyntaxPalette;
 
 /// The block the caret is in: the level of its guide, and the lines that the guide is bright on.
 #[derive(Clone, Debug, PartialEq, Eq)]

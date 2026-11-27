@@ -14,10 +14,10 @@ use aimer::{
     ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, Text, Widget, list,
 };
 
-use crate::model::workspace::Workspace;
-use crate::services::git::Change;
-use crate::services::git::log::{LogCommit, format_commit_date};
-use crate::services::git::operations::{ChangedFile, CommitSummary};
+use refractor_workspace::workspace::Workspace;
+use refractor_git::Change;
+use refractor_git::log::{LogCommit, format_commit_date};
+use refractor_git::operations::{ChangedFile, CommitSummary};
 use crate::ui::components::icon::{icon, material};
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;

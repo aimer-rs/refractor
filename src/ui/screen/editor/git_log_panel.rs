@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use aimer::events::pointer::PointerButton;
@@ -20,21 +20,23 @@ use aimer::{
     AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, ContextMenu,
     ContextMenuItem, ContextMenuShape, Dimension, Direction, Expanded, FocusNode, Icons, Key,
     ProviderContext, ProviderHandle, Resizable, Row, ScrollAxis, ScrollBehavior, ScrollController,
-    Scrollable, SizedBox, State, StateView, StatefulWidget, Text, Vec2d, Widget, list,
+    Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, Text, Vec2d, Venus,
+    Widget, list,
 };
 
 use super::context_menu;
 use super::git_log_branches::{BRANCHES_PANE_WIDTH, branches_pane};
 use super::git_log_details::{DETAILS_PANE_WIDTH, details_pane};
 use super::git_log_graph::{COMMIT_ROW_HEIGHT, CommitListItem, commit_list_row};
-use crate::model::workspace::Workspace;
-use crate::services::git::diff::commit_changed_files;
-use crate::services::git::log::{
+use super::spinner::Spinner;
+use refractor_workspace::workspace::Workspace;
+use refractor_git::diff::commit_changed_files;
+use refractor_git::log::{
     BranchFilter, DEFAULT_LOG_LIMIT, DateFilter, GitLogData, filter_commits, format_commit_date,
     load_git_log, now_epoch_seconds,
 };
-use crate::services::git::log_graph::compute_graph_layout;
-use crate::services::git::operations::ChangedFile;
+use refractor_git::log_graph::compute_graph_layout;
+use refractor_git::operations::ChangedFile;
 use crate::ui::components::icon::icon;
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;
@@ -46,10 +48,10 @@ pub const PANEL_HEIGHT: f32 = 280.0;
 pub const PANEL_MIN: f32 = 160.0;
 pub const PANEL_MAX: f32 = 640.0;
 
+#[derive(Clone)]
 struct LogCache {
     root: PathBuf,
     branch_filter: BranchFilter,
-    reload_gen: u64,
     data: Rc<GitLogData>,
 }
 
@@ -57,7 +59,7 @@ struct LogCache {
 struct FilterKey {
     root: PathBuf,
     branch_filter: BranchFilter,
-    reload_gen: u64,
+    data_gen: u64,
     commit_query: String,
     use_regex: bool,
     case_sensitive: bool,
@@ -71,9 +73,55 @@ struct FilteredCache {
     items: Rc<Vec<CommitListItem>>,
 }
 
+#[derive(Clone)]
 struct SelectedFilesCache {
+    root: PathBuf,
     commit_id: String,
     files: Vec<ChangedFile>,
+}
+
+thread_local! {
+    /// Persists the most recently loaded git log across panel close/reopen so reopening shows
+    /// cached commits immediately on frame 1 while refreshing in the background.
+    static PERSISTENT_LOG_CACHE: RefCell<Option<LogCache>> = const { RefCell::new(None) };
+    /// Persists the most recently loaded changed-file list across close/reopen.
+    static PERSISTENT_FILES_CACHE: RefCell<Option<SelectedFilesCache>> = const { RefCell::new(None) };
+}
+
+fn cached_log_for(root: &Path, branch_filter: &BranchFilter) -> Option<Rc<GitLogData>> {
+    PERSISTENT_LOG_CACHE.with(|cell| {
+        cell.borrow().as_ref().and_then(|c| {
+            (c.root == root && c.branch_filter == *branch_filter).then(|| Rc::clone(&c.data))
+        })
+    })
+}
+
+fn store_cached_log(root: PathBuf, branch_filter: BranchFilter, data: Rc<GitLogData>) {
+    PERSISTENT_LOG_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(LogCache {
+            root,
+            branch_filter,
+            data,
+        });
+    });
+}
+
+fn cached_files_for(root: &Path, commit_id: &str) -> Option<Vec<ChangedFile>> {
+    PERSISTENT_FILES_CACHE.with(|cell| {
+        cell.borrow().as_ref().and_then(|c| {
+            (c.root == root && c.commit_id == commit_id).then(|| c.files.clone())
+        })
+    })
+}
+
+fn store_cached_files(root: PathBuf, commit_id: String, files: Vec<ChangedFile>) {
+    PERSISTENT_FILES_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(SelectedFilesCache {
+            root,
+            commit_id,
+            files,
+        });
+    });
 }
 
 /// Independent bottom tool panel displaying repository branches, a virtualized multi-lane commit
@@ -82,6 +130,7 @@ struct SelectedFilesCache {
 pub struct GitLogPanel;
 
 struct GitLogPanelState {
+    updater: Option<StateUpdater<Self>>,
     branch_search_ctrl: TextEditingController,
     branch_search_focus: FocusNode,
     branch_query: String,
@@ -98,14 +147,116 @@ struct GitLogPanelState {
     selected_commit_id: Option<String>,
     scroll: ScrollController,
     reload_gen: u64,
-    log_cache: Rc<RefCell<Option<LogCache>>>,
+    data_gen: u64,
+    log_data: Option<Rc<GitLogData>>,
+    loading_log: bool,
+    log_request_gen: u64,
+    requested_log_key: Rc<RefCell<Option<(PathBuf, BranchFilter, u64)>>>,
     filtered_cache: Rc<RefCell<Option<FilteredCache>>>,
-    files_cache: Rc<RefCell<Option<SelectedFilesCache>>>,
+    selected_files: Vec<ChangedFile>,
+    files_request_gen: u64,
+    requested_files_key: Rc<RefCell<Option<(PathBuf, String)>>>,
+}
+
+impl GitLogPanelState {
+    fn schedule_log_load(
+        updater: StateUpdater<Self>,
+        root: PathBuf,
+        branch_filter: BranchFilter,
+        request_gen: u64,
+    ) {
+        let Some(venus) = Venus::current() else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bg_root = root.clone();
+        let bg_filter = branch_filter.clone();
+        std::thread::spawn(move || {
+            let loaded =
+                load_git_log(&bg_root, &bg_filter, DEFAULT_LOG_LIMIT).unwrap_or_default();
+            let _ = tx.send(loaded);
+        });
+        let sleeper = venus.clone();
+        venus.spawn(async move {
+            loop {
+                match rx.try_recv() {
+                    Ok(loaded) => {
+                        let data = Rc::new(loaded);
+                        store_cached_log(root, branch_filter, Rc::clone(&data));
+                        let _ = updater.try_set_state(move |state| {
+                            if state.log_request_gen == request_gen {
+                                state.log_data = Some(data);
+                                state.data_gen = state.data_gen.wrapping_add(1);
+                                state.loading_log = false;
+                            }
+                        });
+                        aimer::events::window::request_animation_frame();
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        let _ = sleeper
+                            .sleep(aimer::time::Duration::from_millis(16))
+                            .await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        let _ = updater.try_set_state(move |state| {
+                            if state.log_request_gen == request_gen {
+                                state.loading_log = false;
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    fn schedule_files_load(
+        updater: StateUpdater<Self>,
+        root: PathBuf,
+        commit_id: String,
+        request_gen: u64,
+    ) {
+        let Some(venus) = Venus::current() else {
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let bg_root = root.clone();
+        let bg_commit = commit_id.clone();
+        std::thread::spawn(move || {
+            let files = commit_changed_files(&bg_root, &bg_commit).unwrap_or_default();
+            let _ = tx.send(files);
+        });
+        let sleeper = venus.clone();
+        venus.spawn(async move {
+            loop {
+                match rx.try_recv() {
+                    Ok(files) => {
+                        store_cached_files(root, commit_id, files.clone());
+                        let _ = updater.try_set_state(move |state| {
+                            if state.files_request_gen == request_gen {
+                                state.selected_files = files;
+                            }
+                        });
+                        aimer::events::window::request_animation_frame();
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        let _ = sleeper
+                            .sleep(aimer::time::Duration::from_millis(16))
+                            .await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+    }
 }
 
 impl State<GitLogPanel> for GitLogPanelState {
     fn create(_widget: GitLogPanel) -> Self {
         Self {
+            updater: None,
             branch_search_ctrl: TextEditingController::new(),
             branch_search_focus: FocusNode::new(),
             branch_query: String::new(),
@@ -122,13 +273,21 @@ impl State<GitLogPanel> for GitLogPanelState {
             selected_commit_id: None,
             scroll: ScrollController::new(),
             reload_gen: 1,
-            log_cache: Rc::default(),
+            data_gen: 0,
+            log_data: None,
+            loading_log: false,
+            log_request_gen: 0,
+            requested_log_key: Rc::default(),
             filtered_cache: Rc::default(),
-            files_cache: Rc::default(),
+            selected_files: Vec::new(),
+            files_request_gen: 0,
+            requested_files_key: Rc::default(),
         }
     }
 
-    fn on_mount(&mut self, _updater: aimer::StateUpdater<Self>) {}
+    fn on_mount(&mut self, updater: StateUpdater<Self>) {
+        self.updater = Some(updater);
+    }
 
     fn adopt_config_from(&mut self, _new: Self) {}
 
@@ -137,37 +296,50 @@ impl State<GitLogPanel> for GitLogPanelState {
         let store = ProviderHandle::<Workspace>::of(ctx);
         let root = ctx.select::<Workspace, PathBuf>(|space| space.root.clone());
 
-        // 1. Reload git log only when root, branch filter, or manual refresh changes (Rc-shared).
-        let log_data: Rc<GitLogData> = {
-            let mut cache = this.log_cache.borrow_mut();
-            let stale = match cache.as_ref() {
-                Some(c) => {
-                    c.root != root
-                        || c.branch_filter != this.branch_filter
-                        || c.reload_gen != this.reload_gen
-                }
-                None => true,
-            };
-            if stale {
-                let loaded = Rc::new(
-                    load_git_log(&root, &this.branch_filter, DEFAULT_LOG_LIMIT).unwrap_or_default(),
-                );
-                *cache = Some(LogCache {
-                    root: root.clone(),
-                    branch_filter: this.branch_filter.clone(),
-                    reload_gen: this.reload_gen,
-                    data: loaded,
-                });
-            }
-            Rc::clone(&cache.as_ref().expect("log cache populated").data)
+        // 1. Trigger an asynchronous git log load whenever root, branch filter, or manual refresh
+        // changes. If a persistent cached snapshot exists for `(root, branch_filter)`, display it
+        // immediately on frame 1 while the background refresh runs.
+        let desired_log_key = (root.clone(), this.branch_filter.clone(), this.reload_gen);
+        let needs_log_fetch = this.requested_log_key.borrow().as_ref() != Some(&desired_log_key);
+        let immediate_cached_log = if this.log_data.is_none() {
+            cached_log_for(&root, &this.branch_filter)
+        } else {
+            None
         };
+        if needs_log_fetch && let Some(updater) = this.updater.clone() {
+            *this.requested_log_key.borrow_mut() = Some(desired_log_key);
+            let next_gen = this.log_request_gen.wrapping_add(1);
+            let cached_for_state = immediate_cached_log.clone();
+            let show_loading = this.log_data.is_none() && cached_for_state.is_none();
+            let req_root = root.clone();
+            let req_filter = this.branch_filter.clone();
+            updater.try_set_state(move |state| {
+                state.log_request_gen = next_gen;
+                if state.log_data.is_none()
+                    && let Some(data) = cached_for_state
+                {
+                    state.log_data = Some(data);
+                    state.data_gen = state.data_gen.wrapping_add(1);
+                }
+                state.loading_log = show_loading;
+            });
+            GitLogPanelState::schedule_log_load(updater, req_root, req_filter, next_gen);
+        }
+
+        let empty_log = Rc::new(GitLogData::default());
+        let log_data: Rc<GitLogData> = this
+            .log_data
+            .clone()
+            .or(immediate_cached_log)
+            .unwrap_or(empty_log);
+        let is_loading = (this.loading_log || needs_log_fetch) && log_data.commits.is_empty();
 
         // 2. Recompute filtered commits, graph layout, and formatted dates only when filter inputs
-        // change — never on scroll, hover, or commit selection.
+        // or loaded data change — never on scroll, hover, or commit selection.
         let filter_key = FilterKey {
             root: root.clone(),
             branch_filter: this.branch_filter.clone(),
-            reload_gen: this.reload_gen,
+            data_gen: this.data_gen,
             commit_query: this.commit_query.clone(),
             use_regex: this.use_regex,
             case_sensitive: this.case_sensitive,
@@ -223,21 +395,42 @@ impl State<GitLogPanel> for GitLogPanelState {
         let selected_commit = selected_idx.and_then(|i| items.get(i).map(|it| &it.commit));
         let selected_id = selected_commit.map(|c| c.id.clone());
 
-        // 3. Load changed files for the selected commit (cached by commit id).
+        // 3. Load changed files for the selected commit asynchronously (using persistent cache on
+        // hit so reopening or re-selecting is instant without blocking the UI thread).
         let selected_files: Vec<ChangedFile> = if let Some(commit) = selected_commit {
-            let mut fcache = this.files_cache.borrow_mut();
-            let stale = fcache.as_ref().is_none_or(|c| c.commit_id != commit.id);
-            if stale {
-                let files = commit_changed_files(&root, &commit.id).unwrap_or_default();
-                *fcache = Some(SelectedFilesCache {
-                    commit_id: commit.id.clone(),
-                    files,
-                });
+            let desired_files_key = (root.clone(), commit.id.clone());
+            let needs_files_fetch =
+                this.requested_files_key.borrow().as_ref() != Some(&desired_files_key);
+            if needs_files_fetch {
+                *this.requested_files_key.borrow_mut() = Some(desired_files_key);
+                if let Some(cached) = cached_files_for(&root, &commit.id) {
+                    if let Some(updater) = this.updater.clone() {
+                        let cached_clone = cached.clone();
+                        updater.try_set_state(move |state| {
+                            state.files_request_gen = state.files_request_gen.wrapping_add(1);
+                            state.selected_files = cached_clone;
+                        });
+                    }
+                    cached
+                } else {
+                    if let Some(updater) = this.updater.clone() {
+                        let next_gen = this.files_request_gen.wrapping_add(1);
+                        updater.try_set_state(move |state| {
+                            state.files_request_gen = next_gen;
+                            state.selected_files.clear();
+                        });
+                        GitLogPanelState::schedule_files_load(
+                            updater,
+                            root.clone(),
+                            commit.id.clone(),
+                            next_gen,
+                        );
+                    }
+                    Vec::new()
+                }
+            } else {
+                this.selected_files.clone()
             }
-            fcache
-                .as_ref()
-                .map(|c| c.files.clone())
-                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -446,7 +639,24 @@ impl State<GitLogPanel> for GitLogPanelState {
                     ),
             );
 
-        let center_body: AnyWidget = if items.is_empty() {
+        let center_body: AnyWidget = if is_loading {
+            Container::new()
+                .width(Dimension::Percent(100.0))
+                .height(Dimension::Percent(100.0))
+                .child(
+                    Center::new().child(
+                        Row::new()
+                            .vertical_alignment(BoxAlignment::Center)
+                            .gaps(LayoutSpacing::all(8))
+                            .children(list![
+                                Spinner::new(16),
+                                Text::new("Loading git log…")
+                                    .text_style(fonts::ui().font_size(12).color(theme.muted)),
+                            ]),
+                    ),
+                )
+                .boxed()
+        } else if items.is_empty() {
             Container::new()
                 .width(Dimension::Percent(100.0))
                 .height(Dimension::Percent(100.0))
@@ -695,7 +905,7 @@ impl State<FilterDropdownButton> for FilterDropdownButtonState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::git::log::{LogCommit, RefBadge, RefKind};
+    use refractor_git::log::{LogCommit, RefBadge, RefKind};
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::style::AnimatedTheme;
     use aimer::time::{Duration, Instant};
@@ -816,5 +1026,29 @@ mod tests {
             stats.build.samples,
             stats.encode.average().as_secs_f64() * 1000.0,
         );
+    }
+
+    #[test]
+    fn persistent_caches_retain_log_and_files_by_root_and_key() {
+        let root_a = PathBuf::from("/tmp/repo-a");
+        let root_b = PathBuf::from("/tmp/repo-b");
+        let data = Rc::new(GitLogData {
+            head_oid: Some("abc".into()),
+            head_branch: Some("main".into()),
+            branches: Vec::new(),
+            commits: Vec::new(),
+            authors: vec!["Alice".into()],
+        });
+
+        store_cached_log(root_a.clone(), BranchFilter::All, Rc::clone(&data));
+        let hit = cached_log_for(&root_a, &BranchFilter::All).expect("cache hit for same root/filter");
+        assert!(Rc::ptr_eq(&hit, &data));
+        assert!(cached_log_for(&root_a, &BranchFilter::Head).is_none());
+        assert!(cached_log_for(&root_b, &BranchFilter::All).is_none());
+
+        store_cached_files(root_a.clone(), "deadbeef".into(), Vec::new());
+        assert!(cached_files_for(&root_a, "deadbeef").is_some());
+        assert!(cached_files_for(&root_a, "cafebabe").is_none());
+        assert!(cached_files_for(&root_b, "deadbeef").is_none());
     }
 }

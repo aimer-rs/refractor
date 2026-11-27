@@ -7,8 +7,8 @@ use aimer::input::TextEditingController;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::services::lsp::fake::{Fake, installed, lsp_with, settle};
-use crate::services::lsp::{Legend, SemanticToken};
+use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_lsp::{Legend, SemanticToken};
 
 const FILE: &str = "/project/src/main.rs";
 const TEXT: &str = "fn main() {\n    let mut count = 1;\n    let total = 2;\n}\n";

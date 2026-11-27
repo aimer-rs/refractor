@@ -1,0 +1,17 @@
+[package]
+name = "refractor-search"
+version.workspace = true
+edition.workspace = true
+description = "Search over everything of the folder that the editor can go to: files, text, symbols and actions"
+
+[dependencies]
+aimer.workspace = true
+ignore.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+refractor-base.workspace = true
+refractor-lsp.workspace = true
+
+[dev-dependencies]
+refractor-lsp = { workspace = true, features = ["test-util"] }

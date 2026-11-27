@@ -12,7 +12,7 @@ use aimer::{
 
 use super::run_anything_popup::RunAnythingPopup;
 use super::search_layer::overlay_presentation;
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 use crate::ui::components::popup::Popup;
 
 /// Wraps its child and opens [`RunAnythingPopup`] on `DoubleCtrl`.

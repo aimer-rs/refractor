@@ -11,8 +11,8 @@ use aimer::time::Duration;
 use aimer::Venus;
 use aimer::input::input::HoverSpot;
 
-use crate::ui::components::popup::Redraw;
-use crate::services::lsp::{Hover, Weight};
+use refractor_base::redraw::Redraw;
+use refractor_lsp::{Hover, Weight};
 
 mod source;
 

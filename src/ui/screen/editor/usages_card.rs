@@ -3,7 +3,7 @@ use crate::ui::components::popup::{Anchor, Popup};
 use crate::ui::fonts;
 use crate::ui::theme::CodeTheme;
 use crate::ui::usages::{Heading, UsageEntry, UsageList, Usages};
-use crate::model::workspace::Workspace;
+use refractor_workspace::workspace::Workspace;
 use aimer::share::ShareRef;
 use aimer::style::{LayoutSpacing, TextOverflow, TextStyle, Theme};
 use aimer::{
@@ -263,7 +263,7 @@ fn reveal_offset(index: usize, offset: f32, viewport: f32, row: f32) -> Option<f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::lsp::{Place, Position};
+    use refractor_lsp::{Place, Position};
     use crate::ui::usages::UsageRow;
     use aimer::input::input::FieldSpot;
     use aimer::share::{ShareRef, Shared};

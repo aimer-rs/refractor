@@ -4,7 +4,7 @@
 //! `variable` that is `mutable`. The rule of a token is the one of its kind whose modifiers it all has, and of those the one that
 //! asks for the most. What no rule is for is left as the grammar colored it.
 
-use crate::services::settings::ThemeMode;
+use refractor_base::settings::ThemeMode;
 use aimer::Color;
 use aimer::FontWeight;
 use aimer::input::input::SpanStyle;

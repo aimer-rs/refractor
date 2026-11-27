@@ -1,10 +1,11 @@
-mod model;
-mod services;
 mod ui;
 
-use crate::model::workspace::Workspace;
-use crate::services::settings::Settings;
+use std::borrow::Cow;
+
+use refractor_workspace::workspace::Workspace;
+use refractor_base::settings::Settings;
 use crate::ui::app_shell::AppShell;
+use aimer::console::info;
 use aimer::native::macos_windowing::MacosWindowing;
 use aimer::quiver::window_attr::WindowAttr;
 use aimer::*;
@@ -13,25 +14,30 @@ use aimer::*;
 #[aimer::main]
 fn main() {
     let workspace = Workspace::initial();
-    let workspace_path = workspace.root.clone();
+    let mut workspace_path = workspace.root.as_path().to_string_lossy();
+    if workspace_path.is_empty() {
+        workspace_path = Cow::Borrowed("no-open-any-workspace-mainmenu");
+    }
+    
+    let remember_key = format!(
+        "refractor-main{}-{}",
+        if cfg!(debug_assertions) { "-debug" } else { "" },
+        workspace_path
+    );
+    
+    info!("Remember key: {remember_key}");
 
     ui::fonts::register();
     ui::app_shell::menu_commands::install();
-    
-    
+
     AimerApp::new()
         .window(
             WindowAttr::new()
                 .title("Refractor")
                 .inner_size(1100, 720)
                 .min_inner_size(640, 400)
-                .remember(format!(
-                    "refractor-main{}-{}",
-                    if cfg!(debug_assertions) {"-debug"} else {""},
-                    workspace_path.to_string_lossy()
-                )),
+                .remember(remember_key),
         )
-        
         .setup(|| {
             // The title bar is drawn over the page, so the editor's own title strip runs to the top.
             MacosWindowing::new()

@@ -9,7 +9,7 @@ use self::sidebar::SettingsSidebar;
 use self::stepper::Stepper;
 use crate::ui::components::pad::pad;
 use crate::ui::components::rule;
-use crate::services::settings::{AutoSave, Formatter, Settings, ThemeMode};
+use refractor_base::settings::{AutoSave, Formatter, Settings, ThemeMode};
 use crate::ui::theme::CodeTheme;
 use aimer::style::Theme;
 use aimer::{

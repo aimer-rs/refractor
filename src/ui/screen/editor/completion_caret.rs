@@ -1,11 +1,11 @@
 use super::param_hint_bubble::param_hint_layer;
-use crate::model::completion::{Call, Label, Menu, MenuCell};
+use refractor_text::completion::{Call, Label, Menu, MenuCell};
 use crate::ui::components::badge::{Badge, Glyph, Hue};
 use crate::ui::components::popup::{Anchor, Popup};
 use crate::ui::fonts;
-use crate::services::lsp::{Item, ItemKind};
-use crate::model::param_hint::ParamHintCell;
-use crate::services::settings::ThemeMode;
+use refractor_lsp::{Item, ItemKind};
+use refractor_text::param_hint::ParamHintCell;
+use refractor_base::settings::ThemeMode;
 use crate::ui::theme::CodeTheme;
 use aimer::decoration::Decoration;
 use aimer::input::input::{CaretContext, DefaultCaret};
@@ -489,7 +489,7 @@ mod tests {
         10.0 * ROW_PITCH as f32 + 2.0 * PADDING as f32 + FOOTER_HEIGHT as f32 + 1.0;
 
     fn item_of(kind: ItemKind, label: &str, detail: Option<&str>) -> Item {
-        use crate::services::lsp::Edit;
+        use refractor_lsp::Edit;
         Item {
             label: label.to_owned(),
             kind,

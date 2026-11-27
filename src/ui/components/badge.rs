@@ -2,7 +2,7 @@
 //! of it. The menu of completions and the search draw the same, so that a function is the same green mark in both.
 
 use crate::ui::fonts;
-use crate::services::lsp::ItemKind;
+use refractor_lsp::ItemKind;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, TextAlign, TextStyle};
 use aimer::{BuildContext, Center, Color, Container, StatelessWidget, Text, Widget};
 

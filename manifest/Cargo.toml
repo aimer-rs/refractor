@@ -1,0 +1,16 @@
+[package]
+name = "refractor-cargo"
+version.workspace = true
+edition.workspace = true
+description = "Support for Cargo.toml and the other tool configuration files: schemas, completion, checks, navigation to crates"
+
+[dependencies]
+aimer.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+refractor-base.workspace = true
+refractor-lsp.workspace = true
+refractor-text.workspace = true
+
+[dev-dependencies]
+refractor-base = { workspace = true, features = ["test-util"] }

@@ -1,25 +1,20 @@
 //! A macOS-styled pill progress bar for the status bar: determinate when the language server
 //! reports a percentage, and a smooth ease-in-out sweeping capsule while indeterminate.
 
-use aimer::console::info;
-use aimer::screen::RefreshRate;
-use aimer::time::Duration;
-use std::cell::Cell;
 use std::f32::consts::PI;
-use std::rc::Rc;
 
 use crate::ui::theme::CodeTheme;
+use aimer::animation::{
+    AnimatedPaint, AnimationController, ElementBounds, PaintPresentation, curves,
+};
+use aimer::canvas::Mat3;
 use aimer::decoration::BoxDecoration;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, Theme};
+use aimer::time::Duration;
 use aimer::{
-    BuildContext, Container, Key, Row, SizedBox, Stack, State, StateUpdater, StateView,
-    StatefulWidget, Venus, Widget, ZeroSizedBox,
+    BuildContext, Container, Key, ResolvedSize, SizedBox, Stack, State, StateView, StatefulWidget,
+    Widget, ZeroSizedBox,
 };
-
-thread_local! {
-    static FRAME_TIME : Cell<Duration> = Cell::new(Duration::from_micros(1666));
-    static FRAME_RATE : Cell<u32> = Cell::new(60);
-}
 
 /// Default track width in logical pixels, matching macOS compact status-bar progress indicators.
 const DEFAULT_WIDTH: f32 = 160.0;
@@ -30,13 +25,13 @@ const INDETERMINATE_RATIO: f32 = 0.2;
 /// Capsule scale at the track edges (80% of base width).
 const INDETERMINATE_EDGE_SCALE: f32 = 0.50;
 /// Capsule scale at the middle of the sweep (150% of base width).
-const INDETERMINATE_PEAK_SCALE: f32 = 2.3;
+const INDETERMINATE_PEAK_SCALE: f32 = 2.6;
 /// Linear weight of the normal-fast-normal speed curve (blended with cubic ease-in-out).
-const NORMAL_SPEED_WEIGHT: f32 = 0.55;
+const NORMAL_SPEED_WEIGHT: f32 = 0.65;
 /// Full back-and-forth sweep period for the indeterminate capsule, in seconds.
-const PERIOD_SECS: f32 = 1.0;
-/// Exponential smoothing factor per tick for determinate value transitions.
-const SMOOTHING: f32 = 0.58;
+const PERIOD_SECS: f32 = 2.0;
+/// Duration of smooth determinate progress transitions.
+const DETERMINATE_DURATION: Duration = Duration::from_millis(280);
 /// Stop animating determinate progress once within this distance of the target.
 const CONVERGE_EPSILON: f32 = 0.003;
 
@@ -105,24 +100,47 @@ pub(crate) fn bar_geometry(
     }
 }
 
-/// Advances the indeterminate phase by one animation tick, wrapping in `[0.0, 1.0)`.
-fn advance_phase(phase: f32) -> f32 {
-    let next = phase + frame_tick().as_secs_f32() / PERIOD_SECS;
-    next - next.floor()
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ProgressMode {
+    Indeterminate,
+    Determinate { from: f32, to: f32 },
 }
 
-/// Steps a determinate displayed fraction smoothly toward `target`, snapping once close enough.
-fn step_toward(current: f32, target: f32) -> f32 {
-    let target = if target.is_finite() {
-        target.clamp(0.0, 1.0)
+/// Computes the compositor [`PaintPresentation`] for the active progress pill.
+///
+/// The bar itself is a single full-width retained child; [`PaintPresentation::reveal`] with
+/// `corner_radius = height / 2` clips it to the exact pill bounds on the GPU with zero widget
+/// rebuilds per frame.
+fn progress_presentation(
+    size: ResolvedSize,
+    mode: ProgressMode,
+    progress: f32,
+) -> PaintPresentation {
+    let p = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
     } else {
         0.0
     };
-    let delta = target - current;
-    if delta.abs() <= CONVERGE_EPSILON {
-        target
-    } else {
-        current + delta * SMOOTHING
+    let (left, fill_width) = match mode {
+        ProgressMode::Indeterminate => bar_geometry(size.width, size.height, None, p),
+        ProgressMode::Determinate { from, to } => {
+            let fraction = from + (to - from) * p;
+            bar_geometry(size.width, size.height, Some(fraction), 0.0)
+        }
+    };
+    if fill_width <= 0.0 || size.height <= 0.0 {
+        return PaintPresentation {
+            transform: Mat3::identity(),
+            opacity: 0.0,
+            corner_radius: 0.0,
+            reveal: None,
+        };
+    }
+    PaintPresentation {
+        transform: Mat3::identity(),
+        opacity: 1.0,
+        corner_radius: size.height * 0.5,
+        reveal: Some(ElementBounds::new(left, 0.0, fill_width, size.height)),
     }
 }
 
@@ -157,98 +175,35 @@ impl ProgressBar {
 
 struct ProgressBarState {
     fraction: Option<f32>,
-    displayed: f32,
-    phase: f32,
+    from_fraction: f32,
+    target_fraction: f32,
     width: f32,
     height: f32,
-    updater: Option<StateUpdater<Self>>,
-    ticking: bool,
-}
-
-pub fn frame_tick() -> Duration {
-    let frame = RefreshRate::current();
-
-    if FRAME_RATE.get() != frame {
-        let frame_time = Duration::from_micros(1_000_000 / frame as u64);
-        FRAME_TIME.set(frame_time);
-        FRAME_RATE.set(frame);
-        return frame_time;
-    }
-
-    FRAME_TIME.get()
-}
-
-impl ProgressBarState {
-    fn needs_animation(&self) -> bool {
-        match self.fraction {
-            None => true,
-            Some(target) => (target - self.displayed).abs() > CONVERGE_EPSILON,
-        }
-    }
-
-    fn ensure_ticking(&mut self) {
-        if self.ticking || !self.needs_animation() {
-            return;
-        }
-        let Some(updater) = self.updater.clone() else {
-            return;
-        };
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        self.ticking = true;
-        let sleeper = venus.clone();
-        venus.spawn(async move {
-            // `try_set_state` queues the mutation for the next frame, so keep_going starts `true`
-            // and is only flipped to `false` by the mutation once the animation finishes.
-            let keep_going = Rc::new(Cell::new(true));
-            loop {
-                let _ = sleeper.sleep(frame_tick()).await;
-                if !keep_going.get() {
-                    break;
-                }
-                let flag = Rc::clone(&keep_going);
-                let alive = updater.try_set_state(move |state| {
-                    let more = match state.fraction {
-                        None => {
-                            state.phase = advance_phase(state.phase);
-                            true
-                        }
-                        Some(target) => {
-                            state.displayed = step_toward(state.displayed, target);
-                            state.needs_animation()
-                        }
-                    };
-                    if !more {
-                        flag.set(false);
-                        state.ticking = false;
-                    }
-                });
-                if alive.is_none() {
-                    break;
-                }
-                aimer::events::window::request_animation_frame();
-            }
-        });
-    }
+    indeterminate: AnimationController,
+    determinate: AnimationController,
 }
 
 impl State<ProgressBar> for ProgressBarState {
     fn create(widget: ProgressBar) -> Self {
+        let indeterminate =
+            AnimationController::new(Duration::from_secs_f32(PERIOD_SECS), curves::LINEAR);
+        indeterminate.set_repeat(true);
+        let determinate = AnimationController::new(DETERMINATE_DURATION, curves::EASE_OUT);
+        let initial = widget.fraction.unwrap_or(0.0);
+        if widget.fraction.is_none() {
+            indeterminate.forward_from_first_tick();
+        } else {
+            determinate.set_value(1.0);
+        }
         Self {
             fraction: widget.fraction,
-            displayed: widget.fraction.unwrap_or(0.0),
-            phase: 0.0,
+            from_fraction: initial,
+            target_fraction: initial,
             width: widget.width,
             height: widget.height,
-            updater: None,
-            ticking: false,
+            indeterminate,
+            determinate,
         }
-    }
-
-    fn on_mount(&mut self, updater: StateUpdater<Self>) {
-        self.updater = Some(updater);
-        self.ensure_ticking();
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -257,69 +212,88 @@ impl State<ProgressBar> for ProgressBarState {
         if self.fraction != new.fraction {
             let was_indeterminate = self.fraction.is_none();
             self.fraction = new.fraction;
-            if let Some(target) = self.fraction {
-                if was_indeterminate {
-                    // Start smoothly from the beginning when transitioning from indeterminate.
-                    self.displayed = target;
+            match self.fraction {
+                None => {
+                    self.determinate.reset();
+                    self.indeterminate.reset();
+                    self.indeterminate.forward_from_first_tick();
+                }
+                Some(target) => {
+                    self.indeterminate.reset();
+                    if was_indeterminate {
+                        // Start cleanly from the reported value when leaving indeterminate mode.
+                        self.from_fraction = target;
+                        self.target_fraction = target;
+                        self.determinate.set_value(1.0);
+                    } else {
+                        let t = self.determinate.value().clamp(0.0, 1.0);
+                        let current =
+                            self.from_fraction + (self.target_fraction - self.from_fraction) * t;
+                        self.from_fraction = current;
+                        self.target_fraction = target;
+                        if (target - current).abs() > CONVERGE_EPSILON {
+                            self.determinate.reset();
+                            self.determinate.forward_from_first_tick();
+                        } else {
+                            self.from_fraction = target;
+                            self.determinate.set_value(1.0);
+                        }
+                    }
                 }
             }
-            self.ensure_ticking();
         }
     }
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let radius = this.height / 2.0;
-        let active = this.fraction.map(|_| this.displayed);
-        let (left, fill_width) = bar_geometry(this.width, this.height, active, this.phase);
 
         let track_fill = theme.text.with_alpha(0.11);
         let track_border = theme.text.with_alpha(0.10);
         let bar_color = theme.marker;
 
-        let mut stack = Stack::new().add_child(
+        let (controller, mode) = match this.fraction {
+            None => (this.indeterminate.clone(), ProgressMode::Indeterminate),
+            Some(_) => (
+                this.determinate.clone(),
+                ProgressMode::Determinate {
+                    from: this.from_fraction,
+                    to: this.target_fraction,
+                },
+            ),
+        };
+
+        let fill_bar = AnimatedPaint::new(
+            controller,
             Container::new()
                 .width(this.width)
                 .height(this.height)
-                .decoration(
-                    BoxDecoration::new()
-                        .background_color(track_fill)
-                        .border_radius(radius)
-                        .border(BoxBorder::all(
-                            BorderSlice::new()
-                                .color(track_border)
-                                .style(BorderStyle::Solid)
-                                .stroke(0.5),
-                        )),
-                )
+                .decoration(BoxDecoration::new().background_color(bar_color))
                 .child(ZeroSizedBox),
-        );
+        )
+        .geometry_effect(move |progress, size, _origin| {
+            progress_presentation(size, mode, progress)
+        });
 
-        if fill_width > 0.0 {
-            let fill_pill = Container::new()
-                .width(fill_width)
-                .height(this.height)
-                .decoration(
-                    BoxDecoration::new()
-                        .background_color(bar_color)
-                        .border_radius(radius),
-                )
-                .box_child(ZeroSizedBox);
-            let bar_row = if left > 0.0 {
-                Row::new()
-                    .children([
-                        SizedBox::new()
-                            .width(left)
-                            .height(this.height)
-                            .boxed(),
-                        fill_pill.boxed(),
-                    ])
-                    .notype()
-            } else {
-                fill_pill
-            };
-            stack = stack.add_child(bar_row);
-        }
+        let stack = Stack::new()
+            .add_child(
+                Container::new()
+                    .width(this.width)
+                    .height(this.height)
+                    .decoration(
+                        BoxDecoration::new()
+                            .background_color(track_fill)
+                            .border_radius(radius)
+                            .border(BoxBorder::all(
+                                BorderSlice::new()
+                                    .color(track_border)
+                                    .style(BorderStyle::Solid)
+                                    .stroke(0.5),
+                            )),
+                    )
+                    .child(ZeroSizedBox),
+            )
+            .add_child(fill_bar);
 
         SizedBox::new()
             .width(this.width)
@@ -416,12 +390,32 @@ mod tests {
     }
 
     #[test]
-    fn step_toward_converges_to_target_without_overshooting() {
-        let mut current = 0.0;
-        for _ in 0..40 {
-            current = step_toward(current, 0.75);
-            assert!(current <= 0.75);
-        }
-        assert_eq!(current, 0.75);
+    fn progress_presentation_uses_rounded_reveal_and_hides_zero_fill() {
+        let size = ResolvedSize {
+            width: 100.0,
+            height: 6.0,
+        };
+        let empty = progress_presentation(
+            size,
+            ProgressMode::Determinate { from: 0.0, to: 0.0 },
+            1.0,
+        );
+        assert_eq!(empty.opacity, 0.0);
+        assert_eq!(empty.reveal, None);
+
+        let mid = progress_presentation(
+            size,
+            ProgressMode::Determinate { from: 0.2, to: 0.8 },
+            0.5,
+        );
+        assert_eq!(mid.opacity, 1.0);
+        assert_eq!(mid.corner_radius, 3.0);
+        assert_eq!(mid.reveal, Some(ElementBounds::new(0.0, 0.0, 50.0, 6.0)));
+
+        let sweep = progress_presentation(size, ProgressMode::Indeterminate, 0.25);
+        let (left, width) = bar_geometry(100.0, 6.0, None, 0.25);
+        assert_eq!(sweep.opacity, 1.0);
+        assert_eq!(sweep.corner_radius, 3.0);
+        assert_eq!(sweep.reveal, Some(ElementBounds::new(left, 0.0, width, 6.0)));
     }
 }

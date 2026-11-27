@@ -1,7 +1,7 @@
-use crate::services::settings::Settings;
-use crate::ui::tab_menu::Action as TabAction;
-use crate::ui::tree_menu::Action as TreeAction;
-use crate::model::workspace::Workspace;
+use refractor_base::settings::Settings;
+use refractor_workspace::tab_menu::Action as TabAction;
+use refractor_workspace::tree_menu::Action as TreeAction;
+use refractor_workspace::workspace::Workspace;
 use aimer::events::file_open;
 use aimer::file_picker::FilePicker;
 use aimer::shortcut::menu::{AppMenu, Menu, set_app_menu};
@@ -494,7 +494,7 @@ impl State<MenuCommands> for MenuCommandsState {
             Rc::new(move || settings_store.update(|space| space.open_settings())),
             Rc::new(move |action| {
                 let target = store.read().target_for_menu_bar();
-                crate::model::workspace::run_tree_action(action, target, &store);
+                refractor_workspace::workspace::run_tree_action(action, target, &store);
             }),
             Rc::new(move |action| match action {
                 NavAction::FocusEditor => nav_store.update(|space| space.focus_editor()),
@@ -515,7 +515,7 @@ impl State<MenuCommands> for MenuCommandsState {
                     let settings = settings.read();
                     (settings.formatter(), settings.tab_spaces())
                 };
-                crate::model::workspace::format_active_document(&format_store, formatter, tab_spaces);
+                refractor_workspace::workspace::format_active_document(&format_store, formatter, tab_spaces);
             }),
         );
         let reg_num = reg.number;
@@ -523,9 +523,9 @@ impl State<MenuCommands> for MenuCommandsState {
             *slot.borrow_mut() = Some((
                 reg_num,
                 Rc::new(move |action| match action {
-                    GitAction::TogglePanel => crate::model::workspace::toggle_git_panel(&git_store),
-                    GitAction::Commit => crate::model::workspace::open_git_commit(&git_store),
-                    GitAction::Push => crate::model::workspace::open_git_push(&git_store),
+                    GitAction::TogglePanel => refractor_workspace::workspace::toggle_git_panel(&git_store),
+                    GitAction::Commit => refractor_workspace::workspace::open_git_commit(&git_store),
+                    GitAction::Push => refractor_workspace::workspace::open_git_push(&git_store),
                 }),
             ));
         });

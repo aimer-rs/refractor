@@ -12,11 +12,11 @@ use aimer::canvas::{
 };
 use aimer::{CanvasPainter, Color, ResolvedSize, SvgDocument, Vec2d};
 
-use crate::model::diff::{
+use refractor_text::diff::{
     FileDiff, HunkKind, PaneRow, SideBySideLayout, UnifiedLayout, UnifiedRow,
 };
-use crate::model::workspace::diff::DiffViewMode;
-use crate::services::settings::ThemeMode;
+use refractor_workspace::workspace::diff::DiffViewMode;
+use refractor_base::settings::ThemeMode;
 use crate::ui::fonts;
 use crate::ui::screen::editor::diff_highlight::LineToken;
 use crate::ui::screen::editor::diff_selection::{DiffSelection, DiffSide};
@@ -141,7 +141,17 @@ impl DiffRenderData {
             .iter()
             .map(|line| {
                 line.chars()
-                    .map(|ch| if ch == '\t' { 4 } else { 1 })
+                    .map(|ch| match ch {
+                        '\t' => 4,
+                        '\u{1100}'..='\u{115F}'
+                        | '\u{2E80}'..='\u{A4CF}'
+                        | '\u{AC00}'..='\u{D7A3}'
+                        | '\u{F900}'..='\u{FAFF}'
+                        | '\u{FE10}'..='\u{FE6F}'
+                        | '\u{FF00}'..='\u{FF60}'
+                        | '\u{20000}'..='\u{3FFFD}' => 2,
+                        _ => 1,
+                    })
                     .sum::<usize>()
             })
             .max()
@@ -160,10 +170,117 @@ pub struct DiffCanvasPainter {
     pub scroll_y: f32,
     pub left_scroll_x: f32,
     pub right_scroll_x: f32,
-    pub current_hunk: Option<usize>,
-    /// Normalized `[0.0, 1.0]` pulse highlight intensity when navigating between differences.
-    pub pulse_alpha: f32,
     pub selection: Option<DiffSelection>,
+}
+
+/// Lightweight overlay painter that draws only the active hunk's jump highlight at peak opacity
+/// so [`aimer::animation::AnimatedPaint`] can pulse its opacity on the compositor without
+/// re-recording the diff viewport.
+pub struct DiffPulsePainter {
+    pub data: Rc<DiffRenderData>,
+    pub mode: DiffViewMode,
+    pub theme: CodeTheme,
+    pub line_height: f32,
+    pub scroll_y: f32,
+    pub hunk_idx: usize,
+}
+
+impl CanvasPainter for DiffPulsePainter {
+    fn paint(&self, canvas: &Canvas, size: ResolvedSize) {
+        if size.width <= 1.0 || size.height <= 1.0 {
+            return;
+        }
+        canvas.push_clip(Rect::new(0.0, 0.0, size.width, size.height), [0.0; 4]);
+        let line_h = self.line_height;
+        match self.mode {
+            DiffViewMode::SideBySide => {
+                let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5).floor().max(1.0);
+                let gutter_x = pane_w;
+                let layout = &self.data.side_by_side;
+                let master_row = (self.scroll_y / line_h).max(0.0);
+                let (left_top, right_top) = layout.map_scroll(master_row);
+                let vw = size.width.round().max(1.0);
+                let vh = size.height.round().max(1.0);
+                let x1 = gutter_x + SIDE_LEFT_NUM_WIDTH;
+                let x2 = gutter_x + SIDE_RIGHT_NUM_X;
+                let mx = (x1 + x2) * 0.5;
+                if let Some(disp) = layout.hunks.iter().find(|h| h.hunk_idx == self.hunk_idx) {
+                    let (ly0, ly1) = if disp.left.is_empty() {
+                        let y = ((disp.left.start as f32 - left_top) * line_h).round();
+                        (y, y + 2.0)
+                    } else {
+                        (
+                            ((disp.left.start as f32 - left_top) * line_h).round(),
+                            ((disp.left.end as f32 - left_top) * line_h).round(),
+                        )
+                    };
+                    let (ry0, ry1) = if disp.right.is_empty() {
+                        let y = ((disp.right.start as f32 - right_top) * line_h).round();
+                        (y, y + 2.0)
+                    } else {
+                        (
+                            ((disp.right.start as f32 - right_top) * line_h).round(),
+                            ((disp.right.end as f32 - right_top) * line_h).round(),
+                        )
+                    };
+                    if !(ly1 < -4.0 && ry1 < -4.0) && !(ly0 > vh + 4.0 && ry0 > vh + 4.0) {
+                        let (mr, mg, mb, _) = self.theme.marker.to_rgba();
+                        let d = format!(
+                            "M 0,{ly0:.2} L {x1:.2},{ly0:.2} C {mx:.2},{ly0:.2} {mx:.2},{ry0:.2} {x2:.2},{ry0:.2} L {vw:.2},{ry0:.2} L {vw:.2},{ry1:.2} L {x2:.2},{ry1:.2} C {mx:.2},{ry1:.2} {mx:.2},{ly1:.2} {x1:.2},{ly1:.2} L 0,{ly1:.2} Z"
+                        );
+                        let svg = format!(
+                            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{vw}\" height=\"{vh}\" viewBox=\"0 0 {vw} {vh}\" preserveAspectRatio=\"none\"><path d=\"{d}\" fill=\"#{mr:02x}{mg:02x}{mb:02x}\" fill-opacity=\"0.280\"/></svg>"
+                        );
+                        if let Ok(doc) = SvgDocument::from_svg(svg.as_bytes()) {
+                            canvas.draw_svg(
+                                Arc::clone(doc.scene()),
+                                Rect::new(0.0, 0.0, vw, vh),
+                                Arc::from([]),
+                            );
+                        }
+                    }
+                }
+            }
+            DiffViewMode::Unified => {
+                let rows = &self.data.unified.rows;
+                let top_row = (self.scroll_y / line_h).max(0.0);
+                let first = (top_row.floor() as usize).min(rows.len());
+                let visible = (size.height / line_h).ceil() as usize + 2;
+                let last = (first + visible).min(rows.len());
+                let mut r = first;
+                while r < last {
+                    let matches_hunk = matches!(
+                        rows[r],
+                        UnifiedRow::Deleted { hunk_idx, .. } | UnifiedRow::Added { hunk_idx, .. }
+                            if hunk_idx == self.hunk_idx
+                    );
+                    if !matches_hunk {
+                        r += 1;
+                        continue;
+                    }
+                    let start = r;
+                    while r < last
+                        && matches!(
+                            rows[r],
+                            UnifiedRow::Deleted { hunk_idx, .. }
+                                | UnifiedRow::Added { hunk_idx, .. }
+                                if hunk_idx == self.hunk_idx
+                        )
+                    {
+                        r += 1;
+                    }
+                    let y0 = (start as f32 - top_row) * line_h;
+                    let y1 = (r as f32 - top_row) * line_h;
+                    canvas.fill_color_rect(
+                        pt(0.0, y0),
+                        sz(size.width, y1 - y0),
+                        self.theme.marker.with_alpha(0.28),
+                    );
+                }
+            }
+        }
+        canvas.pop_clip();
+    }
 }
 
 impl CanvasPainter for DiffCanvasPainter {
@@ -361,14 +478,6 @@ impl DiffCanvasPainter {
             svg_paths.push_str(&format!(
                 "<path d=\"{d}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{alpha:.3}\"/>"
             ));
-
-            if self.current_hunk == Some(disp.hunk_idx) && self.pulse_alpha > 0.01 {
-                let (mr, mg, mb, _) = self.theme.marker.to_rgba();
-                let pulse_op = (self.pulse_alpha * 0.28).min(0.35);
-                svg_paths.push_str(&format!(
-                    "<path d=\"{d}\" fill=\"#{mr:02x}{mg:02x}{mb:02x}\" fill-opacity=\"{pulse_op:.3}\"/>"
-                ));
-            }
         }
 
         if !svg_paths.is_empty() {
@@ -601,13 +710,6 @@ impl DiffCanvasPainter {
             let y0 = (start as f32 - top_row) * line_h;
             let y1 = (r as f32 - top_row) * line_h;
             canvas.fill_color_rect(pt(0.0, y0), sz(size.width, y1 - y0), self.colors.line_bg(kind));
-            if self.current_hunk == Some(hunk_idx) && self.pulse_alpha > 0.01 {
-                canvas.fill_color_rect(
-                    pt(0.0, y0),
-                    sz(size.width, y1 - y0),
-                    self.theme.marker.with_alpha(self.pulse_alpha * 0.28),
-                );
-            }
         }
 
         // Pass 1b: gutter numbers, signs, and collapsed banners.
@@ -1056,4 +1158,18 @@ fn draw_unified_sign(
         None,
         true,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_max_cols_counts_tabs_and_wide_cjk_chars() {
+        let lines = vec![
+            "\tlet s = \"世界你好\";".to_string(),
+        ];
+        // Tab = 4, `let s = "` = 9, 4 CJK chars = 8, `";` = 2 => 23 columns.
+        assert_eq!(DiffRenderData::compute_max_cols(&lines), 23);
+    }
 }
