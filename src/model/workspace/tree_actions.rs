@@ -414,7 +414,8 @@ impl Workspace {
             .is_some_and(|clip| clip.cut && clip.paths.iter().any(|p| p == path))
     }
 
-    /// Creates a new file `name` inside `dir`, expands `dir`, refreshes the tree, and opens the new file in a tab.
+    /// Creates a new file `name` inside `dir`, expands `dir`, refreshes the tree, notifies the LSP
+    /// of the new file on disk, and opens it in a tab.
     pub fn create_file(
         &mut self,
         dir: &Path,
@@ -422,6 +423,10 @@ impl Workspace {
         notify: Rc<dyn Fn()>,
     ) -> io::Result<PathBuf> {
         let created = tree_ops::create_file(dir, name)?;
+        self.lsp.notify_watched_files(vec![(
+            created.clone(),
+            crate::services::lsp::WatchEventKind::Created,
+        )]);
         self.expand(dir);
         self.select_entry(created.clone(), false);
         self.refresh();
@@ -429,23 +434,39 @@ impl Workspace {
         Ok(created)
     }
 
-    /// Creates a new folder `name` inside `dir`, expands `dir`, and refreshes the tree.
+    /// Creates a new folder `name` inside `dir`, expands `dir`, notifies the LSP, and refreshes the tree.
     pub fn create_folder(&mut self, dir: &Path, name: &str) -> io::Result<PathBuf> {
         let created = tree_ops::create_folder(dir, name)?;
+        self.lsp.notify_watched_files(vec![(
+            created.clone(),
+            crate::services::lsp::WatchEventKind::Created,
+        )]);
         self.expand(dir);
         self.select_entry(created.clone(), true);
         self.refresh();
         Ok(created)
     }
 
-    /// Renames `old` to `new_name`, keeping open documents (including unsaved edits), expanded folders, and selection in sync.
+    /// Renames `old` to `new_name`, keeping open documents (including unsaved edits), LSP VFS,
+    /// expanded folders, and selection in sync.
     pub fn rename_path(
         &mut self,
         old: &Path,
         new_name: &str,
         notify: Rc<dyn Fn()>,
     ) -> io::Result<PathBuf> {
+        let old_paths = collect_watch_paths(old);
         let new_path = tree_ops::rename_entry(old, new_name)?;
+        let mut watch_events: Vec<_> = old_paths
+            .into_iter()
+            .map(|p| (p, crate::services::lsp::WatchEventKind::Deleted))
+            .collect();
+        watch_events.extend(
+            collect_watch_paths(&new_path)
+                .into_iter()
+                .map(|p| (p, crate::services::lsp::WatchEventKind::Created)),
+        );
+        self.lsp.notify_watched_files(watch_events);
         self.remap_after_move(old, &new_path, notify);
         self.refresh();
         Ok(new_path)
@@ -456,11 +477,19 @@ impl Workspace {
         self.delete_paths(&[path.to_path_buf()])
     }
 
-    /// Deletes all `paths` (pruning nested descendants first), closing any open tabs inside them and refreshing the tree.
+    /// Deletes all `paths` (pruning nested descendants first), closing any open tabs inside them,
+    /// notifying the LSP, and refreshing the tree.
     pub fn delete_paths(&mut self, paths: &[PathBuf]) -> io::Result<()> {
         let pruned = tree_ops::prune_descendants(paths);
+        let mut watch_events = Vec::new();
         for path in &pruned {
+            let deleted_paths = collect_watch_paths(path);
             tree_ops::delete_entry(path)?;
+            watch_events.extend(
+                deleted_paths
+                    .into_iter()
+                    .map(|p| (p, crate::services::lsp::WatchEventKind::Deleted)),
+            );
             let affected: Vec<u64> = self
                 .documents
                 .iter()
@@ -489,6 +518,7 @@ impl Workspace {
                 }
             }
         }
+        self.lsp.notify_watched_files(watch_events);
         self.refresh();
         Ok(())
     }
@@ -513,9 +543,21 @@ impl Workspace {
             ));
         }
         let mut results = Vec::with_capacity(sources.len());
+        let mut watch_events = Vec::new();
         if clip.cut {
             for src in &sources {
+                let old_paths = collect_watch_paths(src);
                 let moved = tree_ops::move_entry(src, dest_dir)?;
+                watch_events.extend(
+                    old_paths
+                        .into_iter()
+                        .map(|p| (p, crate::services::lsp::WatchEventKind::Deleted)),
+                );
+                watch_events.extend(
+                    collect_watch_paths(&moved)
+                        .into_iter()
+                        .map(|p| (p, crate::services::lsp::WatchEventKind::Created)),
+                );
                 self.remap_after_move(src, &moved, Rc::clone(&notify));
                 results.push(moved);
             }
@@ -523,9 +565,15 @@ impl Workspace {
         } else {
             for src in &sources {
                 let copied = tree_ops::copy_entry(src, dest_dir)?;
+                watch_events.extend(
+                    collect_watch_paths(&copied)
+                        .into_iter()
+                        .map(|p| (p, crate::services::lsp::WatchEventKind::Created)),
+                );
                 results.push(copied);
             }
         }
+        self.lsp.notify_watched_files(watch_events);
         self.expand(dest_dir);
         self.selected_entries.clear();
         for path in &results {
@@ -558,11 +606,24 @@ impl Workspace {
     ) -> io::Result<Vec<PathBuf>> {
         let pruned = tree_ops::prune_descendants(sources);
         let mut moved_all = Vec::with_capacity(pruned.len());
+        let mut watch_events = Vec::new();
         for src in &pruned {
+            let old_paths = collect_watch_paths(src);
             let moved = tree_ops::move_entry(src, dest_dir)?;
+            watch_events.extend(
+                old_paths
+                    .into_iter()
+                    .map(|p| (p, crate::services::lsp::WatchEventKind::Deleted)),
+            );
+            watch_events.extend(
+                collect_watch_paths(&moved)
+                    .into_iter()
+                    .map(|p| (p, crate::services::lsp::WatchEventKind::Created)),
+            );
             self.remap_after_move(src, &moved, Rc::clone(&notify));
             moved_all.push(moved);
         }
+        self.lsp.notify_watched_files(watch_events);
         self.expand(dest_dir);
         self.selected_entries.clear();
         for path in &moved_all {
@@ -770,6 +831,34 @@ pub fn run_tree_action(
             }
         }
     }
+}
+
+/// Collects `path` itself plus any descendant files (skipping `.git` and `target`) so directory
+/// moves, renames, copies, and deletions report every affected file to `rust-analyzer`'s VFS.
+fn collect_watch_paths(path: &Path) -> Vec<PathBuf> {
+    let mut out = vec![path.to_path_buf()];
+    if !path.is_dir() {
+        return out;
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let child = entry.path();
+            let name = entry.file_name();
+            if name == ".git" || name == "target" {
+                continue;
+            }
+            if child.is_dir() {
+                stack.push(child);
+            } else {
+                out.push(child);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
