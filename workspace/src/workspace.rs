@@ -12,7 +12,6 @@ use refractor_text::auto_save::AutoSave;
 use refractor_cargo::source::ManifestSource;
 use refractor_text::completion::LspSource;
 use refractor_text::document::Document;
-use refractor_base::language::Language;
 use refractor_text::find::FindState;
 use refractor_text::file_sync::FileSync;
 use refractor_git::{self as git, Change};
@@ -465,7 +464,7 @@ impl Workspace {
                 let _ = auto_save.edited(&document);
             }
         }));
-        if document.language == Language::Rust {
+        if self.lsp.supports(path) {
             // The server is run and told later, and not inside this update: `told` is how what shows it
             // is drawn again when it has something to say.
             self.lsp.open(path, &document.controller, told);
@@ -530,6 +529,27 @@ impl Workspace {
         self.lsp.clone()
     }
 
+    /// Applies updated LSP server configurations from `settings`, shutting down removed servers
+    /// and opening any currently open matching documents in their newly configured server.
+    pub fn reconfigure_lsp(
+        &mut self,
+        settings: &refractor_base::settings::Settings,
+        notify: Rc<dyn Fn()>,
+    ) {
+        self.lsp.reconfigure(settings);
+        for document in &self.documents {
+            if self.lsp.supports(&document.path) {
+                self.lsp
+                    .open(&document.path, &document.controller, Rc::clone(&notify));
+                document.set_completions(LspSource::new(
+                    self.lsp.clone(),
+                    document.path.clone(),
+                ));
+            }
+        }
+        self.touch();
+    }
+
     /// Shows the place `place`, opening its file if it is not open: the caret at where the name starts, and the name in
     /// the middle of the view with a mark on it, so that it is found at a glance. The positions are as the language server
     /// says them: a line, and a character of it, and one past the end of the text is the end. A file that cannot be
@@ -542,8 +562,10 @@ impl Workspace {
             .find(|document| document.path == place.path)
             .expect("a file that was opened is open");
         let snapshot = document.controller.snapshot();
-        document
-            .show(self.lsp.byte_of(&snapshot, place.at)..self.lsp.byte_of(&snapshot, place.end));
+        document.show(
+            self.lsp.byte_of_for(&place.path, &snapshot, place.at)
+                ..self.lsp.byte_of_for(&place.path, &snapshot, place.end),
+        );
         Ok(())
     }
 
@@ -718,7 +740,7 @@ impl Workspace {
     pub fn lsp_summary(&self) -> Option<Summary> {
         let document = self
             .active_document()
-            .filter(|document| document.language == Language::Rust)?;
+            .filter(|document| self.lsp.supports(&document.path))?;
         let summary = self.lsp.summary(&document.path);
         summary.status.is_some().then_some(summary)
     }
@@ -945,7 +967,7 @@ impl Workspace {
         }
         match self
             .active_document()
-            .filter(|document| document.language == Language::Rust)
+            .filter(|document| self.lsp.supports(&document.path))
         {
             Some(document) => self.lsp.problems(&document.path),
             None => Vec::new(),
@@ -1083,7 +1105,7 @@ pub fn schedule_clear_file_activity(store: &ProviderHandle<Workspace>, seq: u64)
 pub fn save_document(store: &ProviderHandle<Workspace>, document: &Rc<Document>) {
     let result = document.save();
     let ok = result.is_ok();
-    if ok && document.language == Language::Rust {
+    if ok {
         store.read().lsp().saved(&document.path);
     }
     let mut seq = None;

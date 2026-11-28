@@ -1,26 +1,79 @@
 //! The definitions of the project that fit a name, asked of the server: what a search for a type or a function lists.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::client::Lsp;
 use super::protocol::{self, Symbol};
 
 impl Lsp {
-    /// Asks the server for the definitions of the project whose names fit `query`, and calls `done` with them, in the order
-    /// the server gave them, or with none when it could not be asked or could not say. The number that is returned is the
-    /// request's, for [`cancel`](Self::cancel): none where it could not be asked, which is when `done` has been called.
-    /// `done` is not called from inside this unless it is with none, and not at all if the request is cancelled.
+    /// Asks all ready servers for the definitions of the project whose names fit `query`, and calls
+    /// `done` with them when all have answered, or with none when none could be asked or none answered.
+    /// The number that is returned is the request's, for [`cancel`](Self::cancel): none where it
+    /// could not be asked, which is when `done` has been called.
     pub fn workspace_symbols(
         &self,
         query: &str,
         done: impl FnOnce(Option<Vec<Symbol>>) + 'static,
     ) -> Option<i64> {
-        self.ask(
-            protocol::WORKSPACE_SYMBOL,
-            protocol::symbol_params(query),
-            move |answer| {
-                done(answer.map(|answer| protocol::parse_symbols(&answer)));
-            },
-        )
+        let ready = self.ready_slots();
+        if ready.len() <= 1 {
+            return self.ask(
+                protocol::WORKSPACE_SYMBOL,
+                protocol::symbol_params(query),
+                move |answer| {
+                    done(answer.map(|answer| protocol::parse_symbols(&answer)));
+                },
+            );
+        }
+        let params = protocol::symbol_params(query);
+        let state = Rc::new(RefCell::new(Fanout {
+            remaining: ready.len(),
+            any_ok: false,
+            symbols: Vec::new(),
+            done: Some(Box::new(done)),
+        }));
+        let mut child_ids = Vec::with_capacity(ready.len());
+        for idx in ready {
+            let shared = Rc::clone(&state);
+            if let Some(id) =
+                self.ask_in_slot(idx, protocol::WORKSPACE_SYMBOL, params.clone(), move |reply| {
+                    let finish = {
+                        let mut fanout = shared.borrow_mut();
+                        if let Some(answer) = reply {
+                            fanout.any_ok = true;
+                            fanout.symbols.extend(protocol::parse_symbols(&answer));
+                        }
+                        fanout.remaining = fanout.remaining.saturating_sub(1);
+                        if fanout.remaining == 0 {
+                            let result = fanout
+                                .any_ok
+                                .then(|| std::mem::take(&mut fanout.symbols));
+                            fanout.done.take().map(|cb| (cb, result))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((cb, result)) = finish {
+                        cb(result);
+                    }
+                })
+            {
+                child_ids.push(id);
+            }
+        }
+        if child_ids.is_empty() {
+            return None;
+        }
+        Some(self.register_fanout(child_ids))
     }
+}
+
+struct Fanout {
+    remaining: usize,
+    any_ok: bool,
+    symbols: Vec<Symbol>,
+    done: Option<Box<dyn FnOnce(Option<Vec<Symbol>>)>>,
 }
 
 #[cfg(test)]

@@ -19,14 +19,14 @@ path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
 
 [workspace.dependencies]
-aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
+# aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
 # Uncomment this to do local development. A crate says which features of it that it needs; the app turns on all.
-# aimer = { path = "../aimer" }
+aimer = { path = "../aimer" }
 # Uncomment this to do local development
-# saltty = { path = "../Saltty", features = ["lib"] }
-saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
+saltty = { path = "../Saltty", features = ["lib"] }
+# saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
 
-arborium = { version = "2.18.0", default-features = false, features = ["lang-rust", "lang-toml", "lang-markdown", "lang-json","lang-html"] }
+arborium = { version = "2.18.0", default-features = false, features = ["all-languages"] }
 lsp-types = "=0.97.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.149"

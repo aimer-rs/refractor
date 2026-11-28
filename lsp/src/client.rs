@@ -17,11 +17,13 @@ use aimer::time::Duration;
 use aimer::Venus;
 use aimer::input::{ControllerListener, TextEditingController};
 use aimer::venus::{Lifecycle, LifecycleSubscription, on_lifecycle};
+use refractor_base::settings::Settings;
 
+use super::config::ServerConfig;
 use super::core::{Core, Link, Starter, Summary};
 use super::items::{Answer, Hover};
 use super::locate;
-use super::position::Position;
+use super::position::{self, Position};
 use super::problems::Problem;
 use super::process::{Event, Mailbox, Server};
 use super::protocol::{Place, WatchEventKind};
@@ -33,87 +35,236 @@ const FLUSH_AFTER: Duration = Duration::from_millis(40);
 /// The longest the app waits for the server to shut down when it quits.
 const QUIT_WAIT: Duration = Duration::from_millis(300);
 
-/// The program that is run when none is named: the server of Rust.
-const DEFAULT_SERVER: &str = "rust-analyzer";
+/// Encodes `(server_idx, local_id)` into a single request token.
+/// For slot 0, the token equals `local_id` directly.
+fn encode_token(server_idx: usize, local_id: i64) -> i64 {
+    ((server_idx as i64) << 32) | (local_id & 0xFFFF_FFFF)
+}
 
-/// The language server of a workspace. Cloning it shares it.
+/// Decodes a request token into `(server_idx, local_id)`.
+fn decode_token(token: i64) -> (usize, i64) {
+    let server_idx = ((token as u64) >> 32) as usize;
+    let local_id = (token as u64 & 0xFFFF_FFFF) as i64;
+    (server_idx, local_id)
+}
+
+/// One configured language server and its in-flight request callbacks.
+struct ServerSlot {
+    core: Core,
+    /// Whether a flush of edits for this server is waiting for its moment.
+    flush_waiting: bool,
+    /// The request for completion that is waiting for its answer (one at a time).
+    waiting: Option<(i64, Box<dyn FnOnce(Option<Answer>)>)>,
+    /// The request for a definition that is waiting for its answer (one at a time).
+    defining: Option<(i64, Box<dyn FnOnce(Option<Vec<Place>>)>)>,
+    /// The request for hover info that is waiting for its answer (one at a time).
+    hovering: Option<(i64, Box<dyn FnOnce(Option<Hover>)>)>,
+    /// The request for completion resolve that is waiting for its answer (one at a time).
+    resolving: Option<(i64, Box<dyn FnOnce(Option<Vec<(Range<usize>, String)>>)>)>,
+    /// Generic requests made by method name, keyed by this server's local JSON-RPC request id.
+    asking: HashMap<i64, Box<dyn FnOnce(Option<serde_json::Value>)>>,
+}
+
+impl ServerSlot {
+    fn new(core: Core) -> Self {
+        Self {
+            core,
+            flush_waiting: false,
+            waiting: None,
+            defining: None,
+            hovering: None,
+            resolving: None,
+            asking: HashMap::new(),
+        }
+    }
+}
+
+/// Builds `(ServerConfig, Starter)` pairs from built-in defaults merged with `settings`.
+/// User-configured servers and `rust-analyzer` are always included; other built-in defaults are
+/// included only when their executable is installed on the machine.
+fn build_configured_servers(
+    settings: &Settings,
+    rust_override: Option<&str>,
+) -> Vec<(ServerConfig, Starter)> {
+    let path_env = std::env::var_os("PATH");
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut servers = Vec::new();
+    for mut config in ServerConfig::from_settings(settings) {
+        let is_user_configured = settings
+            .lsp_servers()
+            .iter()
+            .any(|user| user.name.eq_ignore_ascii_case(&config.id));
+        if config.rust_analyzer {
+            if let Some(program) = rust_override {
+                config.program = program.to_owned();
+            }
+        } else if !is_user_configured
+            && locate::find(&config.program, path_env.clone(), home.as_deref()).is_none()
+        {
+            continue;
+        }
+        let program = config.program.clone();
+        let args = config.args.clone();
+        let starter: Starter = Box::new(move |root| {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let resolved = locate::resolve(&program, std::env::var_os("PATH"), home.as_deref());
+            Server::spawn(&resolved.to_string_lossy(), &args, root)
+                .map(|server| Box::new(server) as Box<dyn Link>)
+        });
+        servers.push((config, starter));
+    }
+    servers
+}
+
+/// The language servers of a workspace. Cloning it shares it.
 #[derive(Clone)]
 pub struct Lsp {
     shared: Rc<Shared>,
 }
 
 struct Shared {
-    core: RefCell<Core>,
+    root: RefCell<PathBuf>,
+    servers: RefCell<Vec<ServerSlot>>,
+    /// Maps each open file path to the index in `servers` that owns it.
+    open_server: RefCell<HashMap<PathBuf, usize>>,
+    /// Maps negative fan-out request tokens (e.g. multi-server `workspace/symbol`) to their child tokens.
+    fanouts: RefCell<HashMap<i64, Vec<i64>>>,
+    next_fanout: Cell<i64>,
     /// Keeps each open file's changes coming, for as long as it is open.
     listeners: RefCell<HashMap<PathBuf, ControllerListener>>,
-    /// What to call when what shows the server changed, which is not from inside an update of the workspace.
+    /// What to call when what shows a server changed, which is not from inside an update of the workspace.
     notify: RefCell<Option<Rc<dyn Fn()>>>,
-    /// Whether a flush of the edits is waiting for its moment.
-    flush_waiting: Cell<bool>,
-    /// The request for completion that is waiting for its answer: its number, and what is called with the answer.
-    /// There is one: a request makes the one before it unwanted.
-    waiting: RefCell<Option<(i64, Box<dyn FnOnce(Option<Answer>)>)>>,
-    /// The request for a definition that is waiting for its answer, which is one at a time as well.
-    defining: RefCell<Option<(i64, Box<dyn FnOnce(Option<Vec<Place>>)>)>>,
-    /// The request for what to say of a name that is waiting for its answer, which is one at a time too.
-    hovering: RefCell<Option<(i64, Box<dyn FnOnce(Option<Hover>)>)>>,
-    /// The request for the rest of an item that is waiting for its answer, which is one at a time like the other.
-    resolving: RefCell<Option<(i64, Box<dyn FnOnce(Option<Vec<(Range<usize>, String)>>)>)>>,
-    /// The requests made by the name of the method, which any number are waiting for their answers: what is called with each.
-    asking: RefCell<HashMap<i64, Box<dyn FnOnce(Option<serde_json::Value>)>>>,
-    /// What is called when what the server says may have changed, which say whether what they are for is still there.
+    /// What is called when what a server says may have changed, which say whether what they are for is still there.
     change_hooks: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
-    /// What is called when the server says that its tokens are not as they were, which say whether what they are for is still there.
+    /// What is called when a server says that its tokens are not as they were, which say whether what they are for is still there.
     semantic_refresh: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
-    /// Whether the server is not to be run at all.
+    /// Whether no server is to be run at all.
     off: bool,
-    /// Keeps the server told when the app quits, for as long as there is a server.
+    /// Keeps the servers told when the app quits, for as long as there is a server.
     quitting: RefCell<Option<LifecycleSubscription>>,
 }
 
 impl Lsp {
-    /// The language server of the folder `root`. The program is the one `REFRACTOR_LSP` names, or
-    /// `rust-analyzer`; `off` runs none.
+    /// The language servers of the folder `root`, using default built-in server configurations.
     pub fn new(root: PathBuf) -> Self {
-        let named = std::env::var("REFRACTOR_LSP").ok();
-        let off = named.as_deref() == Some("off");
-        let program = named
-            .filter(|program| !program.is_empty())
-            .unwrap_or_else(|| DEFAULT_SERVER.to_owned());
-        // Found when the server is started, not when the app is: an app opened from the desktop has a
-        // `PATH` without the folders cargo, rustup and Homebrew install into.
-        let starter: Starter = Box::new(move |root| {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            let program = locate::resolve(&program, std::env::var_os("PATH"), home.as_deref());
-            Server::spawn(&program.to_string_lossy(), &[], root)
-                .map(|server| Box::new(server) as Box<dyn Link>)
-        });
-        Self::with_starter(root, starter, off)
+        Self::with_settings(root, &Settings::default())
     }
 
-    /// A language server that is run by `starter`.
+    /// The language servers of the folder `root`, combining built-in defaults with user overrides
+    /// from `settings`. `REFRACTOR_LSP=off` disables all servers; any other non-empty value
+    /// overrides the `rust-analyzer` executable.
+    pub fn with_settings(root: PathBuf, settings: &Settings) -> Self {
+        let named = std::env::var("REFRACTOR_LSP").ok();
+        let off = named.as_deref() == Some("off");
+        let rust_override = named.filter(|program| !program.is_empty() && program != "off");
+        let servers = build_configured_servers(settings, rust_override.as_deref());
+        Self::with_servers(root, servers, off)
+    }
+
+    /// Replaces the active server configurations with those from `settings`, shutting down old
+    /// servers and clearing pending requests. Callers should re-open any open documents afterward.
+    pub fn reconfigure(&self, settings: &Settings) {
+        let named = std::env::var("REFRACTOR_LSP").ok();
+        let rust_override = named.filter(|program| !program.is_empty() && program != "off");
+        let root = self.shared.root.borrow().clone();
+        let new_slots: Vec<ServerSlot> = build_configured_servers(settings, rust_override.as_deref())
+            .into_iter()
+            .map(|(config, starter)| {
+                ServerSlot::new(Core::new_with_config(root.clone(), config, starter))
+            })
+            .collect();
+
+        let mut waiting = Vec::new();
+        let mut defining = Vec::new();
+        let mut hovering = Vec::new();
+        let mut resolving = Vec::new();
+        let mut asking = Vec::new();
+        {
+            let mut old_servers = self.shared.servers.borrow_mut();
+            for slot in old_servers.iter_mut() {
+                slot.core.finish(Duration::ZERO);
+                if let Some((_, done)) = slot.waiting.take() {
+                    waiting.push(done);
+                }
+                if let Some((_, done)) = slot.defining.take() {
+                    defining.push(done);
+                }
+                if let Some((_, done)) = slot.hovering.take() {
+                    hovering.push(done);
+                }
+                if let Some((_, done)) = slot.resolving.take() {
+                    resolving.push(done);
+                }
+                asking.extend(slot.asking.drain().map(|(_, done)| done));
+            }
+            *old_servers = new_slots;
+        }
+        self.shared.open_server.borrow_mut().clear();
+        self.shared.listeners.borrow_mut().clear();
+        self.shared.fanouts.borrow_mut().clear();
+        for done in waiting {
+            done(None);
+        }
+        for done in defining {
+            done(None);
+        }
+        for done in hovering {
+            done(None);
+        }
+        for done in resolving {
+            done(None);
+        }
+        for done in asking {
+            done(None);
+        }
+        // Do not invoke `shown_changed()` synchronously here: `reconfigure` is called from
+        // `Workspace::reconfigure_lsp` while `ProviderHandle<Workspace>` is mutably borrowed,
+        // and the workspace already calls `self.touch()` once reconfiguration completes.
+        self.shared.fire_change_hooks();
+        self.shared.fire_semantic_refresh();
+    }
+
+    /// A single language server (with the `rust-analyzer` profile) run by `starter`.
     pub fn with_starter(root: PathBuf, starter: Starter, off: bool) -> Self {
+        Self::with_servers(root, vec![(ServerConfig::rust_analyzer(), starter)], off)
+    }
+
+    /// Language servers configured by `servers`, each with its own [`ServerConfig`] and [`Starter`].
+    pub fn with_servers(
+        root: PathBuf,
+        servers: Vec<(ServerConfig, Starter)>,
+        off: bool,
+    ) -> Self {
+        let slots = servers
+            .into_iter()
+            .map(|(config, starter)| {
+                ServerSlot::new(Core::new_with_config(root.clone(), config, starter))
+            })
+            .collect();
         Self {
             shared: Rc::new(Shared {
-                core: RefCell::new(Core::new(root, starter)),
+                root: RefCell::new(root),
+                servers: RefCell::new(slots),
+                open_server: RefCell::new(HashMap::new()),
+                fanouts: RefCell::new(HashMap::new()),
+                next_fanout: Cell::new(-1),
                 listeners: RefCell::new(HashMap::new()),
                 notify: RefCell::new(None),
-                flush_waiting: Cell::new(false),
-                waiting: RefCell::new(None),
-                defining: RefCell::new(None),
-                hovering: RefCell::new(None),
-                resolving: RefCell::new(None),
-                asking: RefCell::new(HashMap::new()),
-                semantic_refresh: RefCell::new(Vec::new()),
                 change_hooks: RefCell::new(Vec::new()),
+                semantic_refresh: RefCell::new(Vec::new()),
                 off,
                 quitting: RefCell::new(None),
             }),
         }
     }
 
-    /// Tells the server that the file `path` is open, with the text of `controller`. `notify` is called when
-    /// what shows the server changes: it is not called from inside this.
+    /// Whether a configured language server handles the file at `path`.
+    pub fn supports(&self, path: &Path) -> bool {
+        !self.shared.off && self.shared.server_index(path).is_some()
+    }
+
+    /// Tells the matching server that the file `path` is open, with the text of `controller`.
+    /// `notify` is called when what shows the server changes: it is not called from inside this.
     ///
     /// The server is run, and told of the file, a moment later, and not here: this is called inside an
     /// update of the workspace.
@@ -124,13 +275,19 @@ impl Lsp {
         if self.shared.off {
             return;
         }
+        let Some(idx) = self.shared.server_index(path) else {
+            return;
+        };
         self.shared
             .notify
             .borrow_mut()
             .get_or_insert(notify);
         self.shared
-            .core
+            .open_server
             .borrow_mut()
+            .insert(path.to_path_buf(), idx);
+        self.shared.servers.borrow_mut()[idx]
+            .core
             .track(path.to_path_buf(), controller.clone());
         self.shared
             .quitting
@@ -141,9 +298,11 @@ impl Lsp {
                     if event == Lifecycle::Exit
                         && let Some(shared) = weak.upgrade()
                     {
-                        // Not while it is being used: a quit that finds the core busy lets the process end.
-                        if let Ok(mut core) = shared.core.try_borrow_mut() {
-                            core.finish(QUIT_WAIT);
+                        // Not while it is being used: a quit that finds the servers busy lets the processes end.
+                        if let Ok(mut servers) = shared.servers.try_borrow_mut() {
+                            for slot in servers.iter_mut() {
+                                slot.core.finish(QUIT_WAIT);
+                            }
                         }
                     }
                 })
@@ -163,7 +322,7 @@ impl Lsp {
             }
             *last.borrow_mut() = now;
             if let Some(shared) = weak.upgrade() {
-                Shared::changed(&shared, &owned);
+                Shared::changed(&shared, idx, &owned);
             }
         });
         self.shared
@@ -172,52 +331,70 @@ impl Lsp {
             .insert(path.to_path_buf(), listener);
 
         let shared = Rc::clone(&self.shared);
-        venus.spawn(async move { Shared::sync(&shared) });
+        venus.spawn(async move { Shared::sync(&shared, idx) });
     }
 
-    /// Moves the project to the folder `root`, which is what the server is run on. An app that is opened by a folder dropped on its
-    /// icon begins on the folder it was started in, and is given the dropped one after: a server that was run on the first is let
-    /// go, and one is run on the new folder, which is told of the open files again. Where the folder is the same, nothing is done.
-    ///
-    /// What was waiting for an answer of the old server is called with none: that answer is not coming. Like the other requests,
-    /// that is not from inside this where a request is waiting, so what is called may ask again.
+    /// Moves the project to the folder `root`, which is what every server is run on. Servers that
+    /// were running on the old folder are let go, and new ones are run on the new folder for their
+    /// open files. Where the folder is the same, nothing is done.
     pub fn set_root(&self, root: PathBuf) {
-        if !self.shared.core.borrow_mut().set_root(root) {
+        *self.shared.root.borrow_mut() = root.clone();
+        let mut waiting = Vec::new();
+        let mut defining = Vec::new();
+        let mut hovering = Vec::new();
+        let mut resolving = Vec::new();
+        let mut asking = Vec::new();
+        let mut changed_slots = Vec::new();
+        {
+            let mut servers = self.shared.servers.borrow_mut();
+            for (idx, slot) in servers.iter_mut().enumerate() {
+                if !slot.core.set_root(root.clone()) {
+                    continue;
+                }
+                changed_slots.push(idx);
+                if let Some((_, done)) = slot.waiting.take() {
+                    waiting.push(done);
+                }
+                if let Some((_, done)) = slot.defining.take() {
+                    defining.push(done);
+                }
+                if let Some((_, done)) = slot.hovering.take() {
+                    hovering.push(done);
+                }
+                if let Some((_, done)) = slot.resolving.take() {
+                    resolving.push(done);
+                }
+                asking.extend(slot.asking.drain().map(|(_, done)| done));
+            }
+        }
+        if changed_slots.is_empty() {
             return;
         }
-        // Taken before any is called: what is called may ask again, which is asked of the new server.
-        let waiting = self.shared.waiting.borrow_mut().take();
-        let defining = self.shared.defining.borrow_mut().take();
-        let hovering = self.shared.hovering.borrow_mut().take();
-        let resolving = self.shared.resolving.borrow_mut().take();
-        let asking: Vec<_> = self
-            .shared
-            .asking
-            .borrow_mut()
-            .drain()
-            .collect();
-        if let Some((_, done)) = waiting {
+        // Called after releasing the borrow so callbacks may issue new requests.
+        for done in waiting {
             done(None);
         }
-        if let Some((_, done)) = defining {
+        for done in defining {
             done(None);
         }
-        if let Some((_, done)) = hovering {
+        for done in hovering {
             done(None);
         }
-        if let Some((_, done)) = resolving {
+        for done in resolving {
             done(None);
         }
-        for (_, done) in asking {
+        for done in asking {
             done(None);
         }
         if let Some(venus) = Venus::current() {
-            let shared = Rc::clone(&self.shared);
-            venus.spawn(async move { Shared::sync(&shared) });
+            for idx in changed_slots {
+                let shared = Rc::clone(&self.shared);
+                venus.spawn(async move { Shared::sync(&shared, idx) });
+            }
         }
     }
 
-    /// Tells the server that files were created, modified, or deleted on disk
+    /// Tells all running servers that files were created, modified, or deleted on disk
     /// (`workspace/didChangeWatchedFiles`).
     pub fn notify_watched_files(&self, events: Vec<(PathBuf, WatchEventKind)>) {
         if self.shared.off || events.is_empty() {
@@ -227,17 +404,21 @@ impl Lsp {
             Some(venus) => {
                 let shared = Rc::clone(&self.shared);
                 venus.spawn(async move {
-                    shared.core.borrow_mut().watched_files_changed(&events);
+                    for slot in shared.servers.borrow_mut().iter_mut() {
+                        slot.core.watched_files_changed(&events);
+                    }
                 });
             }
             None => {
-                self.shared.core.borrow_mut().watched_files_changed(&events);
+                for slot in self.shared.servers.borrow_mut().iter_mut() {
+                    slot.core.watched_files_changed(&events);
+                }
             }
         }
     }
 
-    /// Tells the server that the open file `path` was saved: the text it was changed to is told first, and then the save, which makes
-    /// a server such as rust-analyzer check the project. Nothing is told of a file that is not open.
+    /// Tells the matching server that the open file `path` was saved: pending edits are flushed
+    /// first, then `didSave` is sent. Nothing is told of a file that is not open.
     pub fn saved(&self, path: &Path) {
         if !self
             .shared
@@ -247,10 +428,12 @@ impl Lsp {
         {
             return;
         }
-        self.shared.core.borrow_mut().saved(path);
+        if let Some(idx) = self.shared.open_server.borrow().get(path).copied() {
+            self.shared.servers.borrow_mut()[idx].core.saved(path);
+        }
     }
 
-    /// Tells the server that the file `path` is closed.
+    /// Tells the matching server that the file `path` is closed.
     pub fn close(&self, path: &Path) {
         if self
             .shared
@@ -261,145 +444,274 @@ impl Lsp {
         {
             return;
         }
-        self.shared.core.borrow_mut().untrack(path);
+        if let Some(idx) = self.shared.open_server.borrow_mut().remove(path) {
+            self.shared.servers.borrow_mut()[idx].core.untrack(path);
+        }
     }
 
     /// Asks the server what could be put at the caret of the file `path`, and calls `done` with the items when it
-    /// has said, or with none when it could not be asked or could not say. `done` is not called from inside this
-    /// unless it is with none, and not at all if another request is made before the answer: that one is wanted
-    /// and this is not.
+    /// has said, or with none when it could not be asked or could not say.
     pub fn complete(&self, path: &Path, done: impl FnOnce(Option<Answer>) + 'static) {
-        let id = {
-            let mut core = self.shared.core.borrow_mut();
-            if let Some((old, _)) = self.shared.waiting.borrow_mut().take() {
-                core.cancel(old);
-            }
-            core.complete(path)
+        let Some(idx) = self.shared.server_index(path) else {
+            done(None);
+            return;
         };
-        match id {
-            Some(id) => *self.shared.waiting.borrow_mut() = Some((id, Box::new(done))),
-            None => done(None),
+        let id = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            if let Some((old, _)) = slot.waiting.take() {
+                slot.core.cancel(old);
+            }
+            let id = slot.core.complete(path);
+            if let Some(id) = id {
+                slot.waiting = Some((id, Box::new(done)));
+                return;
+            }
+            id
+        };
+        if id.is_none() {
+            done(None);
         }
     }
 
     /// Asks the server where the name at the byte `at` of the file `path` is defined, and calls `done` with the places when it
-    /// has said, or with none when it could not be asked or could not say. Like [`complete`](Self::complete), `done` is not
-    /// called from inside this unless it is with none, and not at all if another is asked for before the answer.
+    /// has said, or with none when it could not be asked or could not say.
     pub fn definition(
         &self,
         path: &Path,
         at: usize,
         done: impl FnOnce(Option<Vec<Place>>) + 'static,
     ) {
-        let id = {
-            let mut core = self.shared.core.borrow_mut();
-            if let Some((old, _)) = self.shared.defining.borrow_mut().take() {
-                core.cancel(old);
-            }
-            core.definition(path, at)
+        let Some(idx) = self.shared.server_index(path) else {
+            done(None);
+            return;
         };
-        match id {
-            Some(id) => *self.shared.defining.borrow_mut() = Some((id, Box::new(done))),
-            None => done(None),
+        let id = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            if let Some((old, _)) = slot.defining.take() {
+                slot.core.cancel(old);
+            }
+            let id = slot.core.definition(path, at);
+            if let Some(id) = id {
+                slot.defining = Some((id, Box::new(done)));
+                return;
+            }
+            id
+        };
+        if id.is_none() {
+            done(None);
         }
     }
 
     /// Asks the server what the name at the byte `at` of the file `path` is, and what is written of it, and calls `done` with the
-    /// words when it has said, or with none when it could not be asked, had nothing to say, or could not say. Like
-    /// [`complete`](Self::complete), `done` is not called from inside this unless it is with none, and not at all if another is asked
-    /// for before the answer.
+    /// words when it has said, or with none when it could not be asked, had nothing to say, or could not say.
     pub fn hover(&self, path: &Path, at: usize, done: impl FnOnce(Option<Hover>) + 'static) {
-        let id = {
-            let mut core = self.shared.core.borrow_mut();
-            if let Some((old, _)) = self.shared.hovering.borrow_mut().take() {
-                core.cancel(old);
-            }
-            core.hover(path, at)
+        let Some(idx) = self.shared.server_index(path) else {
+            done(None);
+            return;
         };
-        match id {
-            Some(id) => *self.shared.hovering.borrow_mut() = Some((id, Box::new(done))),
-            None => done(None),
+        let id = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            if let Some((old, _)) = slot.hovering.take() {
+                slot.core.cancel(old);
+            }
+            let id = slot.core.hover(path, at);
+            if let Some(id) = id {
+                slot.hovering = Some((id, Box::new(done)));
+                return;
+            }
+            id
+        };
+        if id.is_none() {
+            done(None);
         }
     }
 
-    /// Says that the answer to the last request for a hover is not wanted: the pointer has gone from the name. Nothing is called.
+    /// Says that the answer to any pending hover request is not wanted: the pointer has gone from the name.
     pub fn cancel_hover(&self) {
-        let old = self.shared.hovering.borrow_mut().take();
-        if let Some((id, _)) = old {
-            self.shared.core.borrow_mut().cancel(id);
+        let mut servers = self.shared.servers.borrow_mut();
+        for slot in servers.iter_mut() {
+            if let Some((id, _)) = slot.hovering.take() {
+                slot.core.cancel(id);
+            }
         }
+    }
+
+    /// The byte of `text` that the position `at` is, counted using the encoding of the server for `path`.
+    pub fn byte_of_for(
+        &self,
+        path: &Path,
+        text: &aimer::input::input::TextSnapshot,
+        at: Position,
+    ) -> usize {
+        if let Some(idx) = self.shared.server_index(path) {
+            return self.shared.servers.borrow()[idx].core.byte_of(text, at);
+        }
+        position::byte_of(text, at, position::Encoding::Utf16)
     }
 
     /// The byte of `text` that the position `line`, `character` of the server is, counted as the server counts.
     pub fn byte_of(&self, text: &aimer::input::input::TextSnapshot, at: Position) -> usize {
-        self.shared.core.borrow().byte_of(text, at)
+        let servers = self.shared.servers.borrow();
+        if let Some(slot) = servers
+            .iter()
+            .find(|slot| slot.core.is_ready())
+            .or_else(|| servers.first())
+        {
+            return slot.core.byte_of(text, at);
+        }
+        position::byte_of(text, at, position::Encoding::Utf16)
     }
 
     /// Asks the server for the rest of an item of the file `path`, as `item` says to ask for it, and calls `done` with
-    /// the edits that putting the item in asks for, or with none when it could not be asked or could not say. Like
-    /// [`complete`](Self::complete), `done` is not called from inside this unless it is with none, and not at all if
-    /// another is asked for before the answer.
+    /// the edits that putting the item in asks for, or with none when it could not be asked or could not say.
     pub fn resolve(
         &self,
         path: &Path,
         item: &serde_json::Value,
         done: impl FnOnce(Option<Vec<(Range<usize>, String)>>) + 'static,
     ) {
-        let id = {
-            let mut core = self.shared.core.borrow_mut();
-            if let Some((old, _)) = self.shared.resolving.borrow_mut().take() {
-                core.cancel(old);
-            }
-            core.resolve(path, item)
+        let Some(idx) = self.shared.server_index(path) else {
+            done(None);
+            return;
         };
-        match id {
-            Some(id) => *self.shared.resolving.borrow_mut() = Some((id, Box::new(done))),
-            None => done(None),
+        let id = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            if let Some((old, _)) = slot.resolving.take() {
+                slot.core.cancel(old);
+            }
+            let id = slot.core.resolve(path, item);
+            if let Some(id) = id {
+                slot.resolving = Some((id, Box::new(done)));
+                return;
+            }
+            id
+        };
+        if id.is_none() {
+            done(None);
         }
     }
 
-    /// Makes the request `method` with `params`, whatever it is, and calls `done` with what the server said, or with none
-    /// where it said an error or could not be asked. Any number are waiting at once, unlike the other requests, which are one
-    /// at a time. `done` is not called from inside this unless it is with none. The number that is returned is the request's,
-    /// for [`cancel`](Self::cancel): none where it could not be asked.
+    /// Makes the request `method` with `params` to the server handling `path`, and calls `done`
+    /// with what the server said, or with `None` where it said an error or could not be asked.
+    pub fn ask_for(
+        &self,
+        path: &Path,
+        method: &str,
+        params: serde_json::Value,
+        done: impl FnOnce(Option<serde_json::Value>) + 'static,
+    ) -> Option<i64> {
+        let Some(idx) = self.shared.server_index(path) else {
+            done(None);
+            return None;
+        };
+        self.ask_slot(idx, method, params, done)
+    }
+
+    /// Makes the request `method` with `params` to the first ready server (or the first configured
+    /// server), and calls `done` with what the server said, or with `None` where it said an error
+    /// or could not be asked.
     pub fn ask(
         &self,
         method: &str,
         params: serde_json::Value,
         done: impl FnOnce(Option<serde_json::Value>) + 'static,
     ) -> Option<i64> {
-        let id = self
-            .shared
-            .core
-            .borrow_mut()
-            .ask(method, params);
-        match id {
-            Some(id) => {
-                self.shared
-                    .asking
-                    .borrow_mut()
-                    .insert(id, Box::new(done));
-            }
-            None => done(None),
-        }
-        id
+        let idx = {
+            let servers = self.shared.servers.borrow();
+            servers
+                .iter()
+                .position(|slot| slot.core.is_ready())
+                .or_else(|| (!servers.is_empty()).then_some(0))
+        };
+        let Some(idx) = idx else {
+            done(None);
+            return None;
+        };
+        self.ask_slot(idx, method, params, done)
     }
 
-    /// Where the byte `byte` of `text` is, counted as the server counts.
-    pub(crate) fn position_of(
+    pub(crate) fn ready_slots(&self) -> Vec<usize> {
+        self.shared
+            .servers
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, slot)| slot.core.is_ready().then_some(idx))
+            .collect()
+    }
+
+    pub(crate) fn ask_in_slot(
         &self,
+        idx: usize,
+        method: &str,
+        params: serde_json::Value,
+        done: impl FnOnce(Option<serde_json::Value>) + 'static,
+    ) -> Option<i64> {
+        self.ask_slot(idx, method, params, done)
+    }
+
+    pub(crate) fn register_fanout(&self, ids: Vec<i64>) -> i64 {
+        let token = self.shared.next_fanout.get();
+        self.shared.next_fanout.set(token - 1);
+        self.shared.fanouts.borrow_mut().insert(token, ids);
+        token
+    }
+
+    pub(super) fn reported_diagnostics(&self, path: &Path) -> Vec<super::protocol::Reported> {
+        let Some(idx) = self.shared.server_index(path) else {
+            return Vec::new();
+        };
+        self.shared.servers.borrow()[idx]
+            .core
+            .reported_diagnostics(path)
+    }
+
+    fn ask_slot(
+        &self,
+        idx: usize,
+        method: &str,
+        params: serde_json::Value,
+        done: impl FnOnce(Option<serde_json::Value>) + 'static,
+    ) -> Option<i64> {
+        let local_id = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            let id = slot.core.ask(method, params);
+            if let Some(id) = id {
+                slot.asking.insert(id, Box::new(done));
+                return Some(encode_token(idx, id));
+            }
+            id
+        };
+        if local_id.is_none() {
+            done(None);
+        }
+        None
+    }
+
+    /// Where the byte `byte` of `text` is, counted as the server for `path` counts.
+    pub(crate) fn position_of_for(
+        &self,
+        path: &Path,
         text: &aimer::input::input::TextSnapshot,
         byte: usize,
     ) -> Position {
-        self.shared
-            .core
-            .borrow()
-            .position_of(text, byte)
+        if let Some(idx) = self.shared.server_index(path) {
+            return self.shared.servers.borrow()[idx]
+                .core
+                .position_of(text, byte);
+        }
+        position::position_of(text, byte, position::Encoding::Utf16)
     }
 
-    /// What the server calls the kinds and the modifiers of its tokens, if it has the tokens of a file to give.
-    pub(crate) fn legend(&self) -> Option<std::rc::Rc<super::protocol::Legend>> {
-        self.shared.core.borrow().legend()
+    /// What the server for `path` calls the kinds and the modifiers of its tokens, if it has them.
+    pub(crate) fn legend_for(&self, path: &Path) -> Option<std::rc::Rc<super::protocol::Legend>> {
+        let idx = self.shared.server_index(path)?;
+        self.shared.servers.borrow()[idx].core.legend()
     }
 
     pub(super) fn core_diagnostics(
@@ -409,9 +721,9 @@ impl Lsp {
         Vec<super::session::Diagnostic>,
         aimer::input::input::TextSnapshot,
     )> {
-        self.shared
+        let idx = self.shared.server_index(path)?;
+        self.shared.servers.borrow()[idx]
             .core
-            .borrow()
             .current_diagnostics(path)
     }
 
@@ -426,69 +738,121 @@ impl Lsp {
             .push(hook);
     }
 
-    /// Whether the server is ready and has hints to give.
-    pub(crate) fn can_hint(&self) -> bool {
-        self.shared.core.borrow().can_hint()
+    /// Whether the server for `path` is ready and has hints to give.
+    pub(crate) fn can_hint_for(&self, path: &Path) -> bool {
+        self.shared
+            .server_index(path)
+            .is_some_and(|idx| self.shared.servers.borrow()[idx].core.can_hint())
     }
 
-    /// Whether the server is ready and provides signature help.
-    pub(crate) fn can_signature_help(&self) -> bool {
-        self.shared.core.borrow().can_signature_help()
+    /// Whether the server for `path` is ready and provides signature help.
+    pub(crate) fn can_signature_help_for(&self, path: &Path) -> bool {
+        self.shared
+            .server_index(path)
+            .is_some_and(|idx| self.shared.servers.borrow()[idx].core.can_signature_help())
     }
 
-    /// The position encoding negotiated with the server.
-    pub(crate) fn encoding(&self) -> super::position::Encoding {
-        self.shared.core.borrow().encoding()
+    /// The position encoding negotiated with the server for `path`.
+    pub(crate) fn encoding_for(&self, path: &Path) -> position::Encoding {
+        self.shared
+            .server_index(path)
+            .map_or(position::Encoding::Utf16, |idx| {
+                self.shared.servers.borrow()[idx].core.encoding()
+            })
     }
 
-    /// Says that the answer to the request `id` made by [`ask`](Self::ask) is not wanted: `done` is not called, and the server
-    /// is told, which lets it stop working it out.
+    /// Says that the answer to the request `id` made by [`ask`](Self::ask) or [`ask_for`](Self::ask_for)
+    /// is not wanted: `done` is not called, and the server is told, which lets it stop working it out.
     pub fn cancel(&self, id: i64) {
-        if self
-            .shared
-            .asking
-            .borrow_mut()
-            .remove(&id)
-            .is_some()
+        if id < 0 {
+            if let Some(children) = self.shared.fanouts.borrow_mut().remove(&id) {
+                for child in children {
+                    self.cancel(child);
+                }
+            }
+            return;
+        }
+        let (idx, local_id) = decode_token(id);
+        let mut servers = self.shared.servers.borrow_mut();
+        if let Some(slot) = servers.get_mut(idx)
+            && slot.asking.remove(&local_id).is_some()
         {
-            self.shared.core.borrow_mut().cancel(id);
+            slot.core.cancel(local_id);
         }
     }
 
     /// The text of the file `path` as the app has it, if it is open.
     pub fn snapshot(&self, path: &Path) -> Option<aimer::input::input::TextSnapshot> {
-        self.shared.core.borrow().snapshot(path)
+        let idx = self.shared.server_index(path)?;
+        self.shared.servers.borrow()[idx].core.snapshot(path)
     }
 
     /// The problems the server has found in the file `path`, worst first.
     pub fn problems(&self, path: &Path) -> Vec<Problem> {
-        self.shared.core.borrow().problems(path)
+        let Some(idx) = self.shared.server_index(path) else {
+            return Vec::new();
+        };
+        self.shared.servers.borrow()[idx].core.problems(path)
     }
 
     /// What there is to say of the server and of the file `path`.
     pub fn summary(&self, path: &Path) -> Summary {
-        self.shared.core.borrow().summary(path)
+        let Some(idx) = self.shared.server_index(path) else {
+            return Summary {
+                status: None,
+                progress: None,
+                progress_percentage: None,
+                errors: 0,
+                warnings: 0,
+            };
+        };
+        self.shared.servers.borrow()[idx].core.summary(path)
     }
 
     /// The cargo target triple overridden for this workspace, or `None` for the host default.
     pub fn target(&self) -> Option<String> {
-        self.shared.core.borrow().target()
+        self.shared
+            .servers
+            .borrow()
+            .iter()
+            .find(|slot| slot.core.is_rust_analyzer())
+            .and_then(|slot| slot.core.target())
     }
 
-    /// Sets the cargo target triple for the language server so conditional `#[cfg(...)]` code
+    /// Sets the cargo target triple for `rust-analyzer` so conditional `#[cfg(...)]` code
     /// is re-evaluated for that target across the workspace.
     pub fn set_target(&self, target: Option<String>) {
-        if self.shared.core.borrow_mut().set_target(target) {
+        let changed = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let mut any = false;
+            for slot in servers.iter_mut() {
+                if slot.core.set_target(target.clone()) {
+                    any = true;
+                }
+            }
+            any
+        };
+        if changed {
             self.shared.shown_changed();
             self.shared.fire_change_hooks();
             self.shared.fire_semantic_refresh();
         }
     }
 
-    /// Asks the language server to reload the Cargo workspace (for example after `Cargo.toml`
+    /// Asks `rust-analyzer` to reload the Cargo workspace (for example after `Cargo.toml`
     /// changes) so new dependencies and targets are picked up.
     pub fn reload_workspace(&self) {
-        if self.shared.core.borrow_mut().reload_workspace() {
+        let changed = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let mut any = false;
+            for slot in servers.iter_mut() {
+                if slot.core.reload_workspace() {
+                    any = true;
+                }
+            }
+            any
+        };
+        if changed {
             self.shared.shown_changed();
             self.shared.fire_change_hooks();
             self.shared.fire_semantic_refresh();
@@ -497,27 +861,47 @@ impl Lsp {
 }
 
 impl Shared {
-    /// Runs the server if it is to be, tells it of the files it does not know, and listens to it.
-    fn sync(this: &Rc<Self>) {
-        let synced = this.core.borrow_mut().sync();
+    fn server_index(&self, path: &Path) -> Option<usize> {
+        if let Some(idx) = self.open_server.borrow().get(path).copied() {
+            return Some(idx);
+        }
+        self.servers
+            .borrow()
+            .iter()
+            .position(|slot| slot.core.matches_path(path))
+    }
+
+    /// Runs the server at `idx` if it is to be, tells it of the files it does not know, and listens to it.
+    fn sync(this: &Rc<Self>, idx: usize) {
+        let synced = this.servers.borrow_mut()[idx].core.sync();
         if let (Some(mailbox), Some(venus)) = (synced.started, Venus::current()) {
             let shared = Rc::clone(this);
-            venus.spawn(async move { Shared::listen(&shared, mailbox).await });
+            venus.spawn(async move { Shared::listen(&shared, idx, mailbox).await });
         }
         if synced.changed {
             this.shown_changed();
         }
     }
 
-    /// The text of `path` changed: it is told to the server when there has been no other change for a
-    /// moment.
-    fn changed(this: &Rc<Self>, path: &Path) {
-        let first = this.core.borrow_mut().mark_dirty(path);
-        if !first || this.flush_waiting.replace(true) {
+    /// The text of `path` changed: it is told to the server at `idx` when there has been no other
+    /// change for a moment.
+    fn changed(this: &Rc<Self>, idx: usize, path: &Path) {
+        let should_schedule = {
+            let mut servers = this.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            let first = slot.core.mark_dirty(path);
+            if !first || slot.flush_waiting {
+                false
+            } else {
+                slot.flush_waiting = true;
+                true
+            }
+        };
+        if !should_schedule {
             return;
         }
         let Some(venus) = Venus::current() else {
-            this.flush_waiting.set(false);
+            this.servers.borrow_mut()[idx].flush_waiting = false;
             return;
         };
         let shared = Rc::clone(this);
@@ -525,22 +909,25 @@ impl Shared {
         venus.spawn(async move {
             // A runtime that has no timers answers at once, and the flush is not put off.
             let _ = waited.await;
-            shared.flush_waiting.set(false);
-            shared.core.borrow_mut().flush();
+            let mut servers = shared.servers.borrow_mut();
+            let slot = &mut servers[idx];
+            slot.flush_waiting = false;
+            slot.core.flush();
         });
     }
 
-    /// Takes what the server says as it says it, until it is gone.
-    async fn listen(this: &Rc<Self>, mailbox: Arc<Mailbox<Event>>) {
+    /// Takes what the server at `idx` says as it says it, until it is gone.
+    async fn listen(this: &Rc<Self>, idx: usize, mailbox: Arc<Mailbox<Event>>) {
         loop {
             std::future::poll_fn(|cx| mailbox.poll_ready(cx)).await;
             // A server that was let go for another folder: what it said is of no use, and nothing would ever take it from
             // its mailbox, so this would be woken for it again and again.
-            if !this.core.borrow().listens_to(&mailbox) {
+            if !this.servers.borrow()[idx].core.listens_to(&mailbox) {
                 return;
             }
             let (changed, answers, resolved, places, hovers, replies, refreshes) = {
-                let mut core = this.core.borrow_mut();
+                let mut servers = this.servers.borrow_mut();
+                let core = &mut servers[idx].core;
                 (
                     core.receive(),
                     core.take_answers(),
@@ -557,14 +944,15 @@ impl Shared {
             }
             for (id, reply) in replies {
                 // Not while anything is borrowed: what is called may ask again.
-                let done = this.asking.borrow_mut().remove(&id);
+                let done = this.servers.borrow_mut()[idx].asking.remove(&id);
                 if let Some(done) = done {
                     done(reply);
                 }
             }
             for (id, said) in hovers {
                 let done = {
-                    let mut hovering = this.hovering.borrow_mut();
+                    let mut servers = this.servers.borrow_mut();
+                    let hovering = &mut servers[idx].hovering;
                     if hovering
                         .as_ref()
                         .is_some_and(|(wanted, _)| *wanted == id)
@@ -580,7 +968,8 @@ impl Shared {
             }
             for (id, found) in places {
                 let done = {
-                    let mut defining = this.defining.borrow_mut();
+                    let mut servers = this.servers.borrow_mut();
+                    let defining = &mut servers[idx].defining;
                     if defining
                         .as_ref()
                         .is_some_and(|(wanted, _)| *wanted == id)
@@ -596,7 +985,8 @@ impl Shared {
             }
             for (id, edits) in resolved {
                 let done = {
-                    let mut resolving = this.resolving.borrow_mut();
+                    let mut servers = this.servers.borrow_mut();
+                    let resolving = &mut servers[idx].resolving;
                     if resolving
                         .as_ref()
                         .is_some_and(|(wanted, _)| *wanted == id)
@@ -613,7 +1003,8 @@ impl Shared {
             for (id, answer) in answers {
                 // Not while anything is borrowed: what is called may ask again.
                 let done = {
-                    let mut waiting = this.waiting.borrow_mut();
+                    let mut servers = this.servers.borrow_mut();
+                    let waiting = &mut servers[idx].waiting;
                     if waiting
                         .as_ref()
                         .is_some_and(|(wanted, _)| *wanted == id)
@@ -632,9 +1023,8 @@ impl Shared {
                 // Not while anything is borrowed: what is called may ask for what changed.
                 this.fire_change_hooks();
             }
-            let over = this
+            let over = this.servers.borrow()[idx]
                 .core
-                .borrow()
                 .summary(Path::new(""))
                 .status
                 .is_some_and(|status| matches!(status, Status::Failed(_) | Status::Stopped));
@@ -676,14 +1066,38 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use super::*;
     use crate::protocol;
-    use crate::transport::{self, Incoming};
+    use crate::transport::Incoming;
     use serde_json::{Value, json};
 
     const FILE: &str = "/project/src/main.rs";
 
     use crate::fake::{Fake, installed, lsp_with, settle};
+
+    #[test]
+    fn reconfigure_does_not_call_notify_synchronously() {
+        let venus = installed();
+        let fake = Fake::new();
+        let lsp = lsp_with(&fake);
+        let changes = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&changes);
+        lsp.open(
+            Path::new(FILE),
+            &TextEditingController::with_text("fn main() {}\n"),
+            Rc::new(move || counted.set(counted.get() + 1)),
+        );
+        settle(&venus);
+        changes.set(0);
+
+        lsp.reconfigure(&Settings::default());
+        assert_eq!(
+            changes.get(),
+            0,
+            "reconfigure runs inside a workspace update and must not invoke notify synchronously"
+        );
+    }
 
     #[test]
     fn it_does_nothing_where_there_is_no_runtime() {
@@ -1469,6 +1883,217 @@ mod tests {
             sem_before + 1,
             "semantic listeners refresh when target changes"
         );
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn multiple_servers_route_by_extension_send_correct_language_id_and_keep_separate_encodings() {
+        let venus = installed();
+        let rust_fake = Fake::new();
+        let py_fake = Fake::new();
+
+        let rust_starter: Starter = {
+            let fake = rust_fake.clone();
+            Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>))
+        };
+        let py_starter: Starter = {
+            let fake = py_fake.clone();
+            Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>))
+        };
+        let py_config = ServerConfig::new("pyright", "pyright-langserver", &["--stdio"], &["py"], "python")
+            .with_settings("python", Some(json!({"analysis": {"typeCheckingMode": "basic"}})));
+
+        let lsp = Lsp::with_servers(
+            PathBuf::from("/project"),
+            vec![
+                (ServerConfig::rust_analyzer(), rust_starter),
+                (py_config, py_starter),
+            ],
+            false,
+        );
+
+        let rs_path = Path::new("/project/src/main.rs");
+        let py_path = Path::new("/project/app.py");
+        let txt_path = Path::new("/project/notes.txt");
+        assert!(lsp.supports(rs_path));
+        assert!(lsp.supports(py_path));
+        assert!(!lsp.supports(txt_path));
+
+        // Opening only the Python file starts only the Python server, without rust-analyzer options.
+        let py_ctrl = TextEditingController::with_text("let \u{1f600} = 1\n");
+        lsp.open(py_path, &py_ctrl, Rc::new(|| {}));
+        settle(&venus);
+        assert!(rust_fake.methods().is_empty(), "rust-analyzer not started yet");
+        let py_init = py_fake.methods();
+        assert_eq!(py_init.len(), 1);
+        assert_eq!(py_init[0].0, "initialize");
+        assert!(py_init[0].1.get("initializationOptions").is_none_or(Value::is_null));
+        assert!(py_init[0].1["capabilities"].get("experimental").is_none_or(Value::is_null));
+
+        // Python server negotiates UTF-16 (default); Rust server negotiates UTF-8.
+        py_fake.answer(1, json!({"capabilities": {"textDocumentSync": 2}}));
+        settle(&venus);
+        let py_opened = py_fake.methods();
+        assert_eq!(py_opened[0].0, "initialized");
+        assert_eq!(py_opened[1].0, "textDocument/didOpen");
+        assert_eq!(py_opened[1].1["textDocument"]["languageId"], "python");
+
+        // Now open a Rust file: rust-analyzer starts independently.
+        let rs_ctrl = TextEditingController::with_text("let \u{1f600} = 1;\n");
+        lsp.open(rs_path, &rs_ctrl, Rc::new(|| {}));
+        settle(&venus);
+        let rs_init = rust_fake.methods();
+        assert_eq!(rs_init[0].0, "initialize");
+        assert!(rs_init[0].1["capabilities"]["experimental"].is_object());
+        rust_fake.answer(
+            1,
+            json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+        );
+        settle(&venus);
+        let rs_opened = rust_fake.methods();
+        assert_eq!(rs_opened[1].1["textDocument"]["languageId"], "rust");
+
+        // Position encodings stay independent per file/server:
+        // "let 😀 = 1" -> 😀 is 4 bytes in UTF-8 (offset 4..8) and 2 units in UTF-16 (col 4..6).
+        let text = rs_ctrl.snapshot();
+        assert_eq!(
+            lsp.byte_of_for(rs_path, &text, Position { line: 0, character: 8 }),
+            8,
+            "rust server uses UTF-8 bytes"
+        );
+        assert_eq!(
+            lsp.byte_of_for(py_path, &text, Position { line: 0, character: 6 }),
+            8,
+            "python server uses UTF-16 code units"
+        );
+
+        // `workspace/configuration` for the Python server returns its configured section.
+        py_fake.request(
+            json!(99),
+            "workspace/configuration",
+            json!({"items": [{"section": "python"}, {"section": "rust-analyzer"}]}),
+        );
+        settle(&venus);
+        let py_raw: Vec<Value> = py_fake
+            .sent
+            .borrow_mut()
+            .drain(..)
+            .map(|body| serde_json::from_slice(&body).expect("json"))
+            .collect();
+        assert_eq!(
+            py_raw[0]["result"],
+            json!([{"analysis": {"typeCheckingMode": "basic"}}, null])
+        );
+
+        // `reload_workspace` and `set_target` only affect rust-analyzer, never pyright.
+        lsp.reload_workspace();
+        assert!(py_fake.methods().is_empty(), "pyright ignores reload_workspace");
+        assert_eq!(
+            rust_fake
+                .methods()
+                .iter()
+                .map(|(m, _)| m.as_str())
+                .collect::<Vec<_>>(),
+            ["rust-analyzer/reloadWorkspace"]
+        );
+
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn multi_server_workspace_symbols_merges_results_and_did_save_includes_text_when_requested() {
+        let venus = installed();
+        let rust_fake = Fake::new();
+        let py_fake = Fake::new();
+
+        let rust_starter: Starter = {
+            let fake = rust_fake.clone();
+            Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>))
+        };
+        let py_starter: Starter = {
+            let fake = py_fake.clone();
+            Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>))
+        };
+        let py_config =
+            ServerConfig::new("pyright", "pyright-langserver", &["--stdio"], &["py"], "python");
+
+        let lsp = Lsp::with_servers(
+            PathBuf::from("/project"),
+            vec![
+                (ServerConfig::rust_analyzer(), rust_starter),
+                (py_config, py_starter),
+            ],
+            false,
+        );
+
+        let rs_path = Path::new("/project/src/main.rs");
+        let py_path = Path::new("/project/app.py");
+        let rs_ctrl = TextEditingController::with_text("fn foo() {}\n");
+        let py_ctrl = TextEditingController::with_text("def bar(): pass\n");
+        lsp.open(rs_path, &rs_ctrl, Rc::new(|| {}));
+        lsp.open(py_path, &py_ctrl, Rc::new(|| {}));
+        settle(&venus);
+        let _ = rust_fake.methods();
+        let _ = py_fake.methods();
+
+        rust_fake.answer(
+            1,
+            json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+        );
+        py_fake.answer(
+            1,
+            json!({"capabilities": {"textDocumentSync": {"openClose": true, "change": 2, "save": {"includeText": true}}}}),
+        );
+        settle(&venus);
+        let _ = rust_fake.methods();
+        let _ = py_fake.methods();
+
+        // `didSave` sends text only to the server that requested `save.includeText: true`.
+        lsp.saved(rs_path);
+        lsp.saved(py_path);
+        let rs_save = rust_fake.methods();
+        let py_save = py_fake.methods();
+        assert_eq!(rs_save[0].0, "textDocument/didSave");
+        assert!(rs_save[0].1.get("text").is_none());
+        assert_eq!(py_save[0].0, "textDocument/didSave");
+        assert_eq!(py_save[0].1["text"], "def bar(): pass\n");
+
+        // `workspace_symbols` fans out to both ready servers and merges their answers.
+        let got = Rc::new(RefCell::new(None));
+        let into = Rc::clone(&got);
+        let token = lsp
+            .workspace_symbols("f", move |syms| *into.borrow_mut() = syms)
+            .expect("fanout token");
+        assert!(token < 0, "multi-server fanout returns a negative token");
+
+        let rs_req = rust_fake.requests();
+        let py_req = py_fake.requests();
+        let rs_id = rs_req[0].2.expect("rust req id");
+        let py_id = py_req[0].2.expect("py req id");
+
+        rust_fake.answer(
+            rs_id,
+            json!([{"name": "foo", "kind": 12,
+                "location": {"uri": "file:///project/src/main.rs",
+                             "range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 6}}}}]),
+        );
+        py_fake.answer(
+            py_id,
+            json!([{"name": "bar", "kind": 12,
+                "location": {"uri": "file:///project/app.py",
+                             "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 7}}}}]),
+        );
+        settle(&venus);
+
+        let names: Vec<String> = got
+            .borrow()
+            .as_ref()
+            .expect("merged symbols")
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        assert_eq!(names, vec!["foo", "bar"]);
+
         let _ = Venus::uninstall();
     }
 }

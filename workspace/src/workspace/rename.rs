@@ -92,9 +92,9 @@ impl Workspace {
             let bytes: Vec<(Range<usize>, String)> = edits
                 .iter()
                 .map(|((from, to), new_text)| {
-                    let start = self.lsp.byte_of(&text, *from);
+                    let start = self.lsp.byte_of_for(path, &text, *from);
                     (
-                        start..self.lsp.byte_of(&text, *to).max(start),
+                        start..self.lsp.byte_of_for(path, &text, *to).max(start),
                         new_text.clone(),
                     )
                 })

@@ -161,7 +161,9 @@ impl State<EditorPane> for EditorPaneState {
         // A rendered doc comment cannot be edited, and only the button in the margin shows it as written.
         // The area is read-only while the caret or the selection is where an edit would change one,
         // which is worked out again when the caret moves, and the pane is built again when that changes.
-        if let Some(syntax) = self.document.syntax.clone() {
+        if self.document.language == Language::Rust
+            && let Some(syntax) = self.document.syntax.clone()
+        {
             let controller = self.document.controller.clone();
             let rebuild = updater.clone();
             let guarded = Rc::clone(&self.guarded);
@@ -176,9 +178,10 @@ impl State<EditorPane> for EditorPaneState {
             self.document.focus.clone(),
             self.document.controller.clone(),
         ));
+        let has_lsp = self.document.completions().is_some()
+            && refractor_cargo::schema::ManifestKind::of_document(&self.document).is_none();
         let completer = Rc::clone(&self.completer);
-        let param_hint = (self.document.language == Language::Rust)
-            .then(|| Rc::clone(&self.param_hint));
+        let param_hint = has_lsp.then(|| Rc::clone(&self.param_hint));
         self.completion_listener = Some(
             self.document
                 .controller
@@ -190,7 +193,7 @@ impl State<EditorPane> for EditorPaneState {
                     }
                 }),
         );
-        if self.document.language == Language::Rust {
+        if has_lsp {
             // The pane is built again when the counts come, as what the area draws is made by the build, and the text is
             // asked about again a moment after it stops changing.
             let rebuild = updater.clone();
@@ -531,11 +534,14 @@ impl State<EditorPane> for EditorPaneState {
                 ProviderHandle::<Workspace>::of(ctx),
             ));
 
-            // Return in a doc comment goes on with `///`: in a rendered block the marker is out of
+            // Return in a Rust doc comment goes on with `///`: in a rendered block the marker is out of
             // sight, and a plain new line would end the comment without anyone seeing it.
             // Anywhere else a new line is as deep as the one before it, and a level deeper in a block.
+            let is_rust = this.document.language == Language::Rust;
             area = area.line_break_prefix(move |before| {
-                refractor_docs::doc_comments::continuation(before)
+                is_rust
+                    .then(|| refractor_docs::doc_comments::continuation(before))
+                    .flatten()
                     .or_else(|| pairs.then(|| AutoIndent::continuation(before, tab_spaces)))
             });
             area = area.line_bars(line_bars(&this, mode, font_size, tab_spaces));
@@ -561,7 +567,25 @@ impl State<EditorPane> for EditorPaneState {
             // A rendered doc comment is its markdown, as the viewer draws it, in place of its lines.
             area = area.embedder(syntax.doc_embedder());
         }
-        if this.document.language == Language::Rust {
+        let has_lsp = ProviderHandle::<Workspace>::of(ctx)
+            .read()
+            .lsp()
+            .supports(&this.document.path);
+        if this.document.syntax.is_none() && has_lsp {
+            // Attach the completion caret even for languages without a local syntax highlighter yet.
+            let menu = Rc::clone(this.completer.menu());
+            let param_hint = Rc::clone(&this.param_hint);
+            area = area.caret(move |context| {
+                CompletionCaret::new(
+                    context,
+                    Rc::clone(&menu),
+                    Rc::clone(&param_hint),
+                    theme.code,
+                    mode,
+                )
+            });
+        }
+        if has_lsp {
             // A force click or a command click on a name goes to where it is defined. The server is asked, and the answer is gone to when it
             // comes, which is not inside this: the workspace is only changed from an update of it.
             let store = ProviderHandle::<Workspace>::of(ctx);

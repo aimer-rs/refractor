@@ -46,18 +46,20 @@ impl Lsp {
         path: &Path,
         done: impl FnOnce(Option<SemanticTokens>) + 'static,
     ) -> Option<i64> {
-        let wanted = self.snapshot(path).zip(self.legend());
+        let wanted = self.snapshot(path).zip(self.legend_for(path));
         let Some((text, legend)) = wanted else {
             done(None);
             return None;
         };
         let lsp = self.clone();
-        self.ask(
+        let owned_path = path.to_path_buf();
+        self.ask_for(
+            path,
             protocol::SEMANTIC_TOKENS_FULL,
             protocol::semantic_params(path),
             move |reply| {
                 done(reply.map(|reply| {
-                    let encoding = lsp.encoding();
+                    let encoding = lsp.encoding_for(&owned_path);
                     let raw = protocol::parse_tokens(&reply);
                     let tokens = decode_tokens(&text, encoding, raw);
                     SemanticTokens {

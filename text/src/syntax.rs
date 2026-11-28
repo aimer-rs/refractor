@@ -8,23 +8,27 @@
 
 mod brackets;
 mod cache;
+mod grammar;
 mod palette;
 
+use refractor_base::language::Language as AppLanguage;
 use refractor_docs::doc_comments::{self, DocRenderer};
 
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use self::brackets::Brackets;
 use self::cache::{HighlightCache, clip};
+use self::grammar::CompiledGrammar;
 
 use aimer::MarkdownTheme;
 use aimer::input::input::{
     HighlightContext, SpanStyle, StyledRange, TextEmbedder, TextHighlighter, TextSnapshot,
 };
 use arborium::tree_sitter::{
-    InputEdit, Language, Node, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
+    InputEdit, Node, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
 };
 
 pub use self::brackets::Pair;
@@ -46,6 +50,21 @@ pub struct SyntaxHighlighter {
 }
 
 impl SyntaxHighlighter {
+    /// A highlighter for `language`, or `None` when `language` has no grammar ([`AppLanguage::PlainText`]).
+    ///
+    /// # Panics
+    ///
+    /// If the grammar or its highlights query is not one tree-sitter accepts, which is a fault in
+    /// the build and not in any input.
+    pub fn for_language(language: AppLanguage, palette: SyntaxPalette) -> Option<Self> {
+        let grammar = grammar::compiled(language)?;
+        Some(Self::from_grammar(
+            grammar,
+            palette,
+            language == AppLanguage::Rust,
+        ))
+    }
+
     /// A highlighter for Rust.
     ///
     /// # Panics
@@ -53,11 +72,7 @@ impl SyntaxHighlighter {
     /// If the grammar or its highlights query is not one tree-sitter accepts, which is a fault in
     /// the build and not in any input.
     pub fn rust(palette: SyntaxPalette) -> Self {
-        Self::of(
-            arborium::lang_rust::language().into(),
-            arborium::lang_rust::HIGHLIGHTS_QUERY,
-            palette,
-        )
+        Self::for_language(AppLanguage::Rust, palette).expect("Rust grammar is bundled")
     }
 
     /// A highlighter for TOML, which is what `Cargo.toml` is written in.
@@ -66,25 +81,73 @@ impl SyntaxHighlighter {
     ///
     /// As [`SyntaxHighlighter::rust`].
     pub fn toml(palette: SyntaxPalette) -> Self {
-        Self::of(
-            arborium::lang_toml::language().into(),
-            arborium::lang_toml::HIGHLIGHTS_QUERY,
-            palette,
-        )
+        Self::for_language(AppLanguage::Toml, palette).expect("TOML grammar is bundled")
     }
 
-    fn of(language: Language, highlights: &str, palette: SyntaxPalette) -> Self {
-        let query = Query::new(&language, highlights).expect("the highlights query is valid");
+    /// Highlights a complete `source` string once for `language` (for read-only surfaces such as
+    /// diff views) without keeping an incremental parse tree or highlight cache.
+    pub fn highlight_text(
+        language: AppLanguage,
+        source: &str,
+        palette: SyntaxPalette,
+    ) -> Vec<StyledRange> {
+        if source.is_empty() || source.len() > MAX_HIGHLIGHTED_BYTES {
+            return Vec::new();
+        }
+        let Some(grammar) = grammar::compiled(language) else {
+            return Vec::new();
+        };
+        let mut parser = Parser::new();
+        if parser.set_language(&grammar.language).is_err() {
+            return Vec::new();
+        }
+        let Some(tree) = parser.parse(source, None) else {
+            return Vec::new();
+        };
+        let styles = capture_styles(&grammar.query, &palette);
+        let mut cursor = QueryCursor::new();
+        let mut found = Vec::new();
+        let mut captures = cursor.captures(&grammar.query, tree.root_node(), source.as_bytes());
+        while let Some((matched, index)) = captures.next() {
+            let capture = matched.captures[*index];
+            if let Some(Some(style)) = styles.get(capture.index as usize) {
+                found.push(Capture {
+                    range: capture.node.start_byte()..capture.node.end_byte(),
+                    style: style.clone(),
+                    pattern: matched.pattern_index,
+                });
+            }
+        }
+        collect_injected_captures_str(
+            &grammar,
+            tree.root_node(),
+            source,
+            0..source.len(),
+            &palette,
+            &mut found,
+        );
+        flatten(found)
+    }
+
+    fn from_grammar(
+        grammar: Arc<CompiledGrammar>,
+        palette: SyntaxPalette,
+        rust_docs: bool,
+    ) -> Self {
         let mut parser = Parser::new();
         parser
-            .set_language(&language)
+            .set_language(&grammar.language)
             .expect("the grammar is one this tree-sitter reads");
-        let styles = capture_styles(&query, &palette);
-        let docs = DocRenderer::new(refractor_docs::markdown::doc_theme(refractor_base::settings::ThemeMode::Dark));
+        let styles = capture_styles(&grammar.query, &palette);
+        let docs = rust_docs.then(|| {
+            DocRenderer::new(refractor_docs::markdown::doc_theme(
+                refractor_base::settings::ThemeMode::Dark,
+            ))
+        });
         Self {
             engine: Rc::new(RefCell::new(Engine {
                 parser,
-                query,
+                grammar,
                 styles,
                 palette,
                 tree: None,
@@ -104,7 +167,7 @@ impl SyntaxHighlighter {
         if engine.palette == palette {
             return;
         }
-        engine.styles = capture_styles(&engine.query, &palette);
+        engine.styles = capture_styles(&engine.grammar.query, &palette);
         engine.palette = palette;
         engine.cache = None;
     }
@@ -112,33 +175,32 @@ impl SyntaxHighlighter {
     /// Measures the indent of the rendered doc comments in code of `size` logical pixels, which is the size the code
     /// beside them is set in.
     pub fn set_code_size(&self, size: f32) {
-        self.engine
-            .borrow_mut()
-            .docs
-            .set_code_size(size);
+        if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
+            docs.set_code_size(size);
+        }
     }
 
     /// Limits the text of the rendered doc comments to `width` logical pixels, so a long line of comment
     /// wraps to a readable column; `None` lets them take the width of the editor. See
     /// [`DocRenderer::set_max_width`].
     pub fn set_doc_max_width(&self, width: Option<f32>) {
-        self.engine
-            .borrow_mut()
-            .docs
-            .set_max_width(width);
+        if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
+            docs.set_max_width(width);
+        }
     }
 
     /// Calls `handler` with the link when one in a rendered doc comment is clicked. See [`DocRenderer::set_on_link`].
     pub fn set_doc_on_link(&self, handler: impl Fn(&refractor_docs::doc_comments::DocLink) + 'static) {
-        self.engine
-            .borrow_mut()
-            .docs
-            .set_on_link(handler);
+        if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
+            docs.set_on_link(handler);
+        }
     }
 
     /// Draws the rendered doc comments with `theme` from now on.
     pub fn set_doc_theme(&self, theme: MarkdownTheme) {
-        self.engine.borrow_mut().docs.set_theme(theme);
+        if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
+            docs.set_theme(theme);
+        }
     }
 
     /// The highlighter to give a text area: it is asked for the styles of the lines being drawn, and
@@ -183,22 +245,31 @@ impl SyntaxHighlighter {
     /// Whether line `line` starts a doc comment, and if it does, whether the block is rendered
     /// (`Some(true)`) or shown as written: the state the button in the margin shows.
     pub fn doc_block_at(&self, text: &TextSnapshot, line: usize) -> Option<bool> {
-        doc_comments::is_block_start(text, line)
-            .then(|| self.engine.borrow().docs.is_rendered(line))
+        let engine = self.engine.borrow();
+        let docs = engine.docs.as_ref()?;
+        doc_comments::is_block_start(text, line).then(|| docs.is_rendered(line))
     }
 
     /// Whether line `line` of `text` is the first line of a rendered doc comment, the one line of it that
     /// is on screen: how many bytes of indent it has, which is where its bar goes. `None` for a line
     /// that is not.
     pub fn doc_bar(&self, text: &TextSnapshot, line: usize) -> Option<usize> {
-        self.engine.borrow().docs.bar_indent(text, line)
+        self.engine
+            .borrow()
+            .docs
+            .as_ref()
+            .and_then(|docs| docs.bar_indent(text, line))
     }
 
     /// The embedder that draws the rendered doc comments: each block as its markdown.
     pub fn doc_embedder(&self) -> TextEmbedder {
         let engine = Rc::clone(&self.engine);
         TextEmbedder::windowed(move |text, range, _context| {
-            engine.borrow().docs.embeds(text, range)
+            engine
+                .borrow()
+                .docs
+                .as_ref()
+                .map_or_else(Vec::new, |docs| docs.embeds(text, range))
         })
     }
 
@@ -208,7 +279,8 @@ impl SyntaxHighlighter {
         self.engine
             .borrow()
             .docs
-            .protects(text, removed)
+            .as_ref()
+            .is_some_and(|docs| docs.protects(text, removed))
     }
 
     /// Whether Backspace (`backwards`) or Delete with the selection `selection` would change a
@@ -222,13 +294,16 @@ impl SyntaxHighlighter {
         self.engine
             .borrow()
             .docs
-            .refuses_deletion(text, selection, backwards)
+            .as_ref()
+            .is_some_and(|docs| docs.refuses_deletion(text, selection, backwards))
     }
 
     /// Shows the doc comment that starts on `line` as written if it is rendered, and rendered if it is
     /// written.
     pub fn toggle_doc_block(&self, line: usize) {
-        self.engine.borrow_mut().docs.toggle(line);
+        if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
+            docs.toggle(line);
+        }
     }
 
     /// The name of the item the byte `at` is inside of, for a breadcrumb: the innermost function,
@@ -306,6 +381,184 @@ impl SyntaxHighlighter {
     }
 }
 
+/// Maximum byte length of a single injected region (such as `<script>` or `<style>` in HTML,
+/// Svelte, or Vue) that is parsed for embedded syntax highlighting.
+const MAX_INJECTION_BYTES: usize = 512 * 1024;
+
+/// Runs `grammar`'s injections query over `region` of `text` and appends captures from any
+/// embedded language (e.g. TypeScript/JavaScript/CSS inside HTML, Svelte, or Vue) to `found`.
+fn collect_injected_captures(
+    grammar: &CompiledGrammar,
+    root: Node,
+    text: &TextSnapshot,
+    region: Range<usize>,
+    palette: &SyntaxPalette,
+    found: &mut Vec<Capture>,
+) {
+    let Some(inj) = &grammar.injections else {
+        return;
+    };
+    let mut cursor = QueryCursor::new();
+    cursor.set_byte_range(region.clone());
+    let mut matches = cursor.matches(&inj.query, root, |node: Node| text.chunks(node.byte_range()));
+    let mut injections: Vec<(Range<usize>, AppLanguage)> = Vec::new();
+    while let Some(matched) = matches.next() {
+        let mut content_range = None;
+        let mut lang_name: Option<String> = None;
+        for prop in inj.query.property_settings(matched.pattern_index) {
+            if prop.key.as_ref() == "injection.language"
+                && let Some(value) = &prop.value
+            {
+                lang_name = Some(value.to_string());
+            }
+        }
+        for capture in matched.captures {
+            if Some(capture.index) == inj.content_idx {
+                content_range = Some(capture.node.byte_range());
+            } else if Some(capture.index) == inj.language_idx && lang_name.is_none() {
+                lang_name = Some(text.slice(capture.node.byte_range()).into_owned());
+            }
+        }
+        if let (Some(range), Some(name)) = (content_range, lang_name)
+            && !range.is_empty()
+            && range.len() <= MAX_INJECTION_BYTES
+            && let Some(target_lang) = AppLanguage::from_name(&name)
+            && target_lang != grammar.app_language
+        {
+            // Later injection patterns override earlier ones for the same range (e.g. `<script lang="ts">`
+            // overrides the default `<script>` -> `javascript` rule in Svelte/Vue).
+            if let Some(existing) = injections.iter_mut().find(|(r, _)| *r == range) {
+                existing.1 = target_lang;
+            } else {
+                injections.push((range, target_lang));
+            }
+        }
+    }
+    if injections.is_empty() {
+        return;
+    }
+    let pattern_base = grammar.query.pattern_count() + 1;
+    let mut parser = Parser::new();
+    for (range, target_lang) in injections {
+        let Some(sub_grammar) = grammar::compiled(target_lang) else {
+            continue;
+        };
+        if parser.set_language(&sub_grammar.language).is_err() {
+            continue;
+        }
+        let slice = text.slice(range.clone());
+        let Some(sub_tree) = parser.parse(slice.as_ref(), None) else {
+            continue;
+        };
+        let sub_styles = capture_styles(&sub_grammar.query, palette);
+        let local_start = region.start.saturating_sub(range.start);
+        let local_end = region.end.saturating_sub(range.start).min(slice.len());
+        if local_start >= local_end {
+            continue;
+        }
+        let mut sub_cursor = QueryCursor::new();
+        sub_cursor.set_byte_range(local_start..local_end);
+        let mut sub_captures =
+            sub_cursor.captures(&sub_grammar.query, sub_tree.root_node(), slice.as_bytes());
+        while let Some((matched, index)) = sub_captures.next() {
+            let capture = matched.captures[*index];
+            if let Some(Some(style)) = sub_styles.get(capture.index as usize) {
+                found.push(Capture {
+                    range: (range.start + capture.node.start_byte())
+                        ..(range.start + capture.node.end_byte()),
+                    style: style.clone(),
+                    pattern: pattern_base + matched.pattern_index,
+                });
+            }
+        }
+    }
+}
+
+/// Runs `grammar`'s injections query over `source` (for one-shot highlighting such as diffs).
+fn collect_injected_captures_str(
+    grammar: &CompiledGrammar,
+    root: Node,
+    source: &str,
+    region: Range<usize>,
+    palette: &SyntaxPalette,
+    found: &mut Vec<Capture>,
+) {
+    let Some(inj) = &grammar.injections else {
+        return;
+    };
+    let mut cursor = QueryCursor::new();
+    cursor.set_byte_range(region.clone());
+    let mut matches = cursor.matches(&inj.query, root, source.as_bytes());
+    let mut injections: Vec<(Range<usize>, AppLanguage)> = Vec::new();
+    while let Some(matched) = matches.next() {
+        let mut content_range = None;
+        let mut lang_name: Option<String> = None;
+        for prop in inj.query.property_settings(matched.pattern_index) {
+            if prop.key.as_ref() == "injection.language"
+                && let Some(value) = &prop.value
+            {
+                lang_name = Some(value.to_string());
+            }
+        }
+        for capture in matched.captures {
+            if Some(capture.index) == inj.content_idx {
+                content_range = Some(capture.node.byte_range());
+            } else if Some(capture.index) == inj.language_idx
+                && lang_name.is_none()
+                && let Ok(name) = capture.node.utf8_text(source.as_bytes())
+            {
+                lang_name = Some(name.to_owned());
+            }
+        }
+        if let (Some(range), Some(name)) = (content_range, lang_name)
+            && !range.is_empty()
+            && range.len() <= MAX_INJECTION_BYTES
+            && let Some(target_lang) = AppLanguage::from_name(&name)
+            && target_lang != grammar.app_language
+        {
+            if let Some(existing) = injections.iter_mut().find(|(r, _)| *r == range) {
+                existing.1 = target_lang;
+            } else {
+                injections.push((range, target_lang));
+            }
+        }
+    }
+    if injections.is_empty() {
+        return;
+    }
+    let pattern_base = grammar.query.pattern_count() + 1;
+    let mut parser = Parser::new();
+    for (range, target_lang) in injections {
+        let Some(sub_grammar) = grammar::compiled(target_lang) else {
+            continue;
+        };
+        if parser.set_language(&sub_grammar.language).is_err() {
+            continue;
+        }
+        let Some(slice) = source.get(range.clone()) else {
+            continue;
+        };
+        let Some(sub_tree) = parser.parse(slice, None) else {
+            continue;
+        };
+        let sub_styles = capture_styles(&sub_grammar.query, palette);
+        let mut sub_cursor = QueryCursor::new();
+        let mut sub_captures =
+            sub_cursor.captures(&sub_grammar.query, sub_tree.root_node(), slice.as_bytes());
+        while let Some((matched, index)) = sub_captures.next() {
+            let capture = matched.captures[*index];
+            if let Some(Some(style)) = sub_styles.get(capture.index as usize) {
+                found.push(Capture {
+                    range: (range.start + capture.node.start_byte())
+                        ..(range.start + capture.node.end_byte()),
+                    style: style.clone(),
+                    pattern: pattern_base + matched.pattern_index,
+                });
+            }
+        }
+    }
+}
+
 /// The style `palette` gives each capture of `query`, by the index of the capture.
 fn capture_styles(query: &Query, palette: &SyntaxPalette) -> Vec<Option<SpanStyle>> {
     query
@@ -317,7 +570,7 @@ fn capture_styles(query: &Query, palette: &SyntaxPalette) -> Vec<Option<SpanStyl
 
 struct Engine {
     parser: Parser,
-    query: Query,
+    grammar: Arc<CompiledGrammar>,
     /// The style of each capture of the query, by its index; `None` leaves the text plain.
     styles: Vec<Option<SpanStyle>>,
     /// The palette `styles` were made from.
@@ -330,8 +583,8 @@ struct Engine {
     cache: Option<HighlightCache>,
     /// How many bytes of the text were asked tree-sitter about, which is what the cache is for.
     queried_bytes: usize,
-    /// The doc comments rendered as markdown, and which are shown as written.
-    docs: DocRenderer,
+    /// The doc comments rendered as markdown, and which are shown as written (Rust only).
+    docs: Option<DocRenderer>,
 }
 
 /// A capture that was found: the bytes, its style and the pattern it came from. A later pattern
@@ -443,9 +696,9 @@ impl Engine {
         };
         self.queried_bytes += region.len();
         let mut cursor = QueryCursor::new();
-        cursor.set_byte_range(region);
+        cursor.set_byte_range(region.clone());
         let mut found = Vec::new();
-        let mut captures = cursor.captures(&self.query, tree.root_node(), |node: Node| {
+        let mut captures = cursor.captures(&self.grammar.query, tree.root_node(), |node: Node| {
             text.chunks(node.byte_range())
         });
         while let Some((matched, index)) = captures.next() {
@@ -458,6 +711,14 @@ impl Engine {
                 });
             }
         }
+        collect_injected_captures(
+            &self.grammar,
+            tree.root_node(),
+            text,
+            region,
+            &self.palette,
+            &mut found,
+        );
         flatten(found)
     }
 
@@ -554,7 +815,11 @@ impl Engine {
         // their own kinds, and a keyword has no named kind at all, so none of them is in this list.
         matches!(
             node.kind(),
-            "identifier" | "type_identifier" | "field_identifier" | "shorthand_field_identifier"
+            "identifier"
+                | "type_identifier"
+                | "field_identifier"
+                | "shorthand_field_identifier"
+                | "property_identifier"
         )
         .then(|| node.byte_range())
     }
@@ -574,14 +839,16 @@ impl Engine {
             }
             (Some((old, new)), Some(tree)) => {
                 // The blocks shown as written stay on their lines: lines were added or taken out.
-                let line = self.text.byte_to_line(old.start);
-                let removed = self
-                    .text
-                    .slice(old.clone())
-                    .matches('\n')
-                    .count();
-                let inserted = text.slice(new.clone()).matches('\n').count();
-                self.docs.edited(line, removed, inserted);
+                if let Some(docs) = self.docs.as_mut() {
+                    let line = self.text.byte_to_line(old.start);
+                    let removed = self
+                        .text
+                        .slice(old.clone())
+                        .matches('\n')
+                        .count();
+                    let inserted = text.slice(new.clone()).matches('\n').count();
+                    docs.edited(line, removed, inserted);
+                }
                 tree.edit(&InputEdit {
                     start_byte: old.start,
                     old_end_byte: old.end,

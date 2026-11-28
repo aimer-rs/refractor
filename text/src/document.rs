@@ -209,10 +209,10 @@ impl Document {
                 }
             })
         };
-        let syntax = match language {
-            Language::Rust => Some(SyntaxHighlighter::rust(SyntaxPalette::dark())),
-            Language::Toml => Some(SyntaxHighlighter::toml(SyntaxPalette::dark())),
-            Language::Markdown | Language::PlainText => None,
+        let syntax = if language == Language::Markdown {
+            None
+        } else {
+            SyntaxHighlighter::for_language(language, SyntaxPalette::dark())
         };
         // Every document starts in the dark theme; what shows it says the theme it is shown in with
         // [`Document::set_theme`], which is nothing to do when they are the same.
@@ -686,6 +686,10 @@ mod tests {
         );
         assert_eq!(
             Language::of_path(Path::new("Makefile")),
+            Language::Make
+        );
+        assert_eq!(
+            Language::of_path(Path::new("LICENSE")),
             Language::PlainText
         );
         assert_eq!(
@@ -719,6 +723,24 @@ mod tests {
 
         let plain = Document::open(8, &scratch.file("notes.txt", "x"), counter().1).expect("opens");
         assert!(plain.syntax.is_none(), "a plain text file has no syntax");
+
+        let python = Document::open(
+            9,
+            &scratch.file("app.py", "def hi():\n    return 1\n"),
+            counter().1,
+        )
+        .expect("opens");
+        assert_eq!(python.language, Language::Python);
+        assert!(python.syntax.is_some() && python.markdown().is_none());
+
+        let makefile = Document::open(
+            10,
+            &scratch.file("Makefile", "all:\n\techo hi\n"),
+            counter().1,
+        )
+        .expect("opens");
+        assert_eq!(makefile.language, Language::Make);
+        assert!(makefile.syntax.is_some());
     }
 
     #[test]

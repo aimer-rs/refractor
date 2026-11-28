@@ -13,7 +13,9 @@ use aimer::*;
 // this is the entry point of the app
 #[aimer::main]
 fn main() {
-    let workspace = Workspace::initial();
+    let settings = Settings::load();
+    let mut workspace = Workspace::initial();
+    workspace.reconfigure_lsp(&settings, std::rc::Rc::new(|| {}));
     let mut workspace_path = workspace.root.as_path().to_string_lossy();
     if workspace_path.is_empty() {
         workspace_path = Cow::Borrowed("no-open-any-workspace-mainmenu");
@@ -55,7 +57,7 @@ fn main() {
         .child(
             // The settings are outside the workspace: the shell reads the theme from them, and the tabs read the
             // rest of them, and the workspace has no use for them.
-            Provider::new().create(Settings::load).child(
+            Provider::new().create(move || settings.clone()).child(
                 Provider::new()
                     .create(move || workspace.clone())
                     .child(AppShell),

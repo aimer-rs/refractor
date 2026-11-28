@@ -80,12 +80,17 @@ impl Lsp {
             done(None);
             return None;
         };
-        let place = |byte: usize| -> Position { self.position_of(&text, byte) };
-        let params = protocol::action_params(path, (place(range.start), place(range.end)));
-        let (lsp, path) = (self.clone(), path.to_path_buf());
-        self.ask(protocol::CODE_ACTION, params, move |reply| {
+        let place = |byte: usize| -> Position { self.position_of_for(path, &text, byte) };
+        let diagnostics = self.reported_diagnostics(path);
+        let params = protocol::action_params_with_diagnostics(
+            path,
+            (place(range.start), place(range.end)),
+            &diagnostics,
+        );
+        let (lsp, owned_path) = (self.clone(), path.to_path_buf());
+        self.ask_for(path, protocol::CODE_ACTION, params, move |reply| {
             done(reply.map(|reply| {
-                protocol::parse_actions(&reply, &path)
+                protocol::parse_actions(&reply, &owned_path)
                     .into_iter()
                     .map(|action| CodeFix {
                         title: action.title,
@@ -94,8 +99,11 @@ impl Lsp {
                             .edits
                             .into_iter()
                             .map(|((from, to), new_text)| {
-                                let start = lsp.byte_of(&text, from);
-                                (start..lsp.byte_of(&text, to).max(start), new_text)
+                                let start = lsp.byte_of_for(&owned_path, &text, from);
+                                (
+                                    start..lsp.byte_of_for(&owned_path, &text, to).max(start),
+                                    new_text,
+                                )
                             })
                             .collect(),
                         text: text.clone(),

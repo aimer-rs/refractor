@@ -80,6 +80,7 @@ pub struct LensLoad {
 
 struct Loading {
     lsp: Lsp,
+    path: std::path::PathBuf,
     text: TextSnapshot,
     queue: VecDeque<Unresolved>,
     found: Vec<(usize, LensKind, Vec<Place>)>,
@@ -124,6 +125,7 @@ impl Lsp {
         };
         let state = Rc::new(RefCell::new(Loading {
             lsp: self.clone(),
+            path: path.to_path_buf(),
             text,
             queue: VecDeque::new(),
             found: Vec::new(),
@@ -134,7 +136,8 @@ impl Lsp {
             done: Some(Box::new(done)),
         }));
         let listing = Rc::clone(&state);
-        let id = self.ask(
+        let id = self.ask_for(
+            path,
             protocol::CODE_LENS,
             protocol::lens_params(path),
             move |reply| Loading::listed(&listing, reply),
@@ -154,6 +157,7 @@ impl Loading {
     fn over(lsp: Lsp) -> Self {
         Self {
             lsp,
+            path: std::path::PathBuf::new(),
             text: TextSnapshot::from_text(""),
             queue: VecDeque::new(),
             found: Vec::new(),
@@ -209,10 +213,13 @@ impl Loading {
             let Some(lens) = next else {
                 break;
             };
-            let lsp = this.borrow().lsp.clone();
+            let (lsp, path) = {
+                let state = this.borrow();
+                (state.lsp.clone(), state.path.clone())
+            };
             let (resolving, reserved) = (Rc::clone(this), Rc::new(std::cell::Cell::new(None)));
             let seen = Rc::clone(&reserved);
-            let id = lsp.ask(protocol::CODE_LENS_RESOLVE, lens.raw, move |reply| {
+            let id = lsp.ask_for(&path, protocol::CODE_LENS_RESOLVE, lens.raw, move |reply| {
                 if let Some(id) = seen.get() {
                     resolving.borrow_mut().waiting.remove(&id);
                 }
@@ -246,7 +253,7 @@ impl Loading {
                 return;
             }
             if let Some(resolved) = reply.as_ref().and_then(protocol::resolved_lens) {
-                let at = state.lsp.byte_of(&state.text, resolved.at);
+                let at = state.lsp.byte_of_for(&state.path, &state.text, resolved.at);
                 state
                     .found
                     .push((at, resolved.kind, resolved.places));

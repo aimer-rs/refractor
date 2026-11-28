@@ -87,6 +87,40 @@ impl Formatter {
     }
 }
 
+/// Maps a file name pattern (e.g. `"*.rs"`, `"*.tsx"`) to an LSP `languageId` (e.g. `"rust"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePatternMapping {
+    pub pattern: String,
+    pub language_id: String,
+}
+
+/// A user-configured language server entry persisted in `settings.toml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspServerSetting {
+    /// Display name and stable identifier (e.g. `"Rust Language Server"`, `"pyright"`).
+    pub name: String,
+    /// Program name on `PATH` or full executable path (e.g. `"pyright-langserver"`).
+    pub command: String,
+    /// Command-line arguments passed when spawning the server (e.g. `["--stdio"]`).
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// File extensions handled by this server, lowercase without leading dot (e.g. `["py", "pyi"]`).
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    /// LSP `languageId` sent in `textDocument/didOpen` (e.g. `"python"`).
+    #[serde(default)]
+    pub language_id: String,
+    /// Explicit file name pattern -> `languageId` mappings (e.g. `*.rs` -> `rust`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mappings: Vec<FilePatternMapping>,
+    /// Optional `workspace/configuration` section name (e.g. `"rust-analyzer"`, `"python"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_section: Option<String>,
+    /// Optional raw JSON string for `initializationOptions` / `workspace/configuration`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_json: Option<String>,
+}
+
 /// The settings of the editor. It is small and cloned freely; a setting is changed with its setter,
 /// which keeps it in the range the editor can draw.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +132,10 @@ pub struct Settings {
     auto_save: AutoSave,
     auto_save_delay_ms: u64,
     formatter: Formatter,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lsp_servers: Vec<LspServerSetting>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    disabled_lsp_servers: Vec<String>,
 }
 
 impl Default for Settings {
@@ -109,6 +147,8 @@ impl Default for Settings {
             auto_save: AutoSave::default(),
             auto_save_delay_ms: Self::DEFAULT_AUTO_SAVE_DELAY_MS,
             formatter: Formatter::default(),
+            lsp_servers: Vec::new(),
+            disabled_lsp_servers: Vec::new(),
         }
     }
 }
@@ -194,6 +234,69 @@ impl Settings {
 
     pub fn set_formatter(&mut self, formatter: Formatter) {
         self.formatter = formatter;
+    }
+
+    /// Custom language servers configured by the user.
+    pub fn lsp_servers(&self) -> &[LspServerSetting] {
+        &self.lsp_servers
+    }
+
+    /// Built-in language server IDs disabled/removed by the user.
+    pub fn disabled_lsp_servers(&self) -> &[String] {
+        &self.disabled_lsp_servers
+    }
+
+    /// Adds a custom language server (or replaces one with the same name), and re-enables it if
+    /// its name was previously disabled.
+    pub fn add_lsp_server(&mut self, mut server: LspServerSetting) {
+        server.extensions = server
+            .extensions
+            .into_iter()
+            .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|ext| !ext.is_empty())
+            .collect();
+        if server.language_id.trim().is_empty() {
+            server.language_id = server
+                .extensions
+                .first()
+                .cloned()
+                .unwrap_or_else(|| server.name.clone());
+        }
+        self.disabled_lsp_servers
+            .retain(|id| !id.eq_ignore_ascii_case(&server.name));
+        if let Some(existing) = self
+            .lsp_servers
+            .iter_mut()
+            .find(|item| item.name.eq_ignore_ascii_case(&server.name))
+        {
+            *existing = server;
+        } else {
+            self.lsp_servers.push(server);
+        }
+    }
+
+    /// Removes a custom language server by name. Returns `true` if a custom entry was removed.
+    pub fn remove_lsp_server(&mut self, name: &str) -> bool {
+        let before = self.lsp_servers.len();
+        self.lsp_servers
+            .retain(|item| !item.name.eq_ignore_ascii_case(name));
+        self.lsp_servers.len() != before
+    }
+
+    /// Disables (removes from active use) a built-in language server by ID.
+    pub fn disable_lsp_server(&mut self, id: &str) {
+        if !self
+            .disabled_lsp_servers
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(id))
+        {
+            self.disabled_lsp_servers.push(id.to_owned());
+        }
+    }
+
+    /// Re-enables all previously disabled built-in language servers.
+    pub fn restore_builtin_lsp_servers(&mut self) {
+        self.disabled_lsp_servers.clear();
     }
 
     /// Reads settings from the text of a file. Keys that are missing have their defaults and values out
@@ -595,5 +698,40 @@ mod tests {
             Settings::from_toml("formatter = \"custom\"").is_err(),
             "a formatter mode that there is not"
         );
+    }
+
+    #[test]
+    fn lsp_servers_can_be_added_removed_disabled_restored_and_round_tripped_through_toml() {
+        let mut settings = Settings::default();
+        assert!(settings.lsp_servers().is_empty());
+        assert!(settings.disabled_lsp_servers().is_empty());
+
+        settings.add_lsp_server(LspServerSetting {
+            name: "my-py".into(),
+            command: "/usr/local/bin/pylsp".into(),
+            args: vec!["--stdio".into()],
+            extensions: vec![".PY".into(), "pyi".into()],
+            language_id: String::new(),
+            mappings: Vec::new(),
+            settings_section: None,
+            settings_json: None,
+        });
+        assert_eq!(settings.lsp_servers().len(), 1);
+        assert_eq!(settings.lsp_servers()[0].extensions, vec!["py", "pyi"]);
+        assert_eq!(settings.lsp_servers()[0].language_id, "py");
+
+        settings.disable_lsp_server("clangd");
+        settings.disable_lsp_server("clangd");
+        assert_eq!(settings.disabled_lsp_servers(), &["clangd"]);
+
+        let toml = settings.to_toml();
+        let reloaded = Settings::from_toml(&toml).expect("round-trip");
+        assert_eq!(reloaded, settings);
+
+        assert!(settings.remove_lsp_server("my-py"));
+        assert!(!settings.remove_lsp_server("my-py"));
+        settings.restore_builtin_lsp_servers();
+        assert!(settings.lsp_servers().is_empty());
+        assert!(settings.disabled_lsp_servers().is_empty());
     }
 }

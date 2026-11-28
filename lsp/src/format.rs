@@ -126,13 +126,17 @@ impl Lsp {
         };
         let params = protocol::formatting_params(path, tab_spaces);
         let lsp = self.clone();
-        self.ask(protocol::FORMATTING, params, move |reply| {
+        let owned_path = path.to_path_buf();
+        self.ask_for(path, protocol::FORMATTING, params, move |reply| {
             done(reply.and_then(|reply| {
                 let edits = protocol::formatting_edits(&reply)?
                     .into_iter()
                     .map(|((from, to), new_text)| {
-                        let start = lsp.byte_of(&text, from);
-                        (start..lsp.byte_of(&text, to).max(start), new_text)
+                        let start = lsp.byte_of_for(&owned_path, &text, from);
+                        (
+                            start..lsp.byte_of_for(&owned_path, &text, to).max(start),
+                            new_text,
+                        )
                     })
                     .collect();
                 Some(FormatEdit { edits, text })

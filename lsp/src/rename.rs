@@ -32,9 +32,9 @@ impl Lsp {
             ));
             return;
         };
-        let params = protocol::rename_params(path, self.position_of(&text, at), new_name);
+        let params = protocol::rename_params(path, self.position_of_for(path, &text, at), new_name);
         let of = (path.to_path_buf(), text);
-        let asked = self.ask(protocol::RENAME, params, move |reply| {
+        let asked = self.ask_for(path, protocol::RENAME, params, move |reply| {
             done(match reply {
                 Some(reply) => protocol::workspace_edit(&reply).map(|edit| Rename { edit, of }),
                 None => Err("The language server could not rename this".to_owned()),
@@ -56,8 +56,8 @@ impl Lsp {
             done(None);
             return;
         };
-        let params = protocol::references_params(path, self.position_of(&text, at));
-        self.ask(protocol::REFERENCES, params, move |reply| {
+        let params = protocol::references_params(path, self.position_of_for(path, &text, at));
+        self.ask_for(path, protocol::REFERENCES, params, move |reply| {
             done(reply.and_then(|reply| protocol::definition_result(reply).ok()));
         });
     }

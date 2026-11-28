@@ -947,3 +947,204 @@ fn the_tokens_of_a_toml_file_get_the_colors_of_their_kind() {
     }
     assert!(style_at(&ranges, offset_of(text, " = ")).is_none());
 }
+
+#[test]
+fn every_arborium_language_compiles_its_grammar_and_highlights_without_panicking() {
+    let palette = SyntaxPalette::dark();
+    assert!(SyntaxHighlighter::for_language(AppLanguage::PlainText, palette).is_none());
+
+    let empty = TextSnapshot::new();
+    let mut unsupported = Vec::new();
+    for &language in AppLanguage::ARBORIUM {
+        match SyntaxHighlighter::for_language(language, palette) {
+            Some(hl) => {
+                assert!(
+                    hl.ranges(&empty, 0..0).is_empty(),
+                    "{language:?}: empty text has no ranges"
+                );
+            }
+            None => unsupported.push(language),
+        }
+    }
+    // `arborium-fsharp` and `arborium-perl` 2.18.2 ship malformed highlights queries; every other
+    // bundled grammar must compile cleanly, and malformed upstream queries must degrade to plain
+    // text without panicking.
+    assert_eq!(unsupported, vec![AppLanguage::FSharp, AppLanguage::Perl]);
+}
+
+#[test]
+fn languages_provided_by_arborium_highlight_their_tokens() {
+    let palette = SyntaxPalette::dark();
+    let cases: &[(AppLanguage, &str, &[(&str, aimer::Color)])] = &[
+        (
+            AppLanguage::Python,
+            "def greet(name):\n    return \"hi\" # note\n",
+            &[
+                ("def", palette.keyword),
+                ("greet", palette.function),
+                ("\"hi\"", palette.string),
+                ("# note", palette.comment),
+            ],
+        ),
+        (
+            AppLanguage::Typescript,
+            "export function add(a: number): number { return a + 1; }\n",
+            &[
+                ("export", palette.keyword),
+                ("add", palette.function),
+                ("number", palette.types),
+                ("1", palette.number),
+            ],
+        ),
+        (
+            AppLanguage::Html,
+            "<div class=\"box\">hello</div>\n",
+            &[
+                ("div", palette.property),
+                ("class", palette.attribute),
+                ("box", palette.string),
+            ],
+        ),
+        (
+            AppLanguage::Json,
+            "{\"name\": \"refractor\", \"count\": 42}\n",
+            &[("\"refractor\"", palette.string), ("42", palette.number)],
+        ),
+        (
+            AppLanguage::Go,
+            "package main\nfunc main() { x := 7 }\n",
+            &[
+                ("package", palette.keyword),
+                ("func", palette.keyword),
+                ("7", palette.number),
+            ],
+        ),
+        (
+            AppLanguage::C,
+            "int main(void) { return 0; } // ok\n",
+            &[
+                ("int", palette.types),
+                ("return", palette.keyword),
+                ("0", palette.number),
+                ("// ok", palette.comment),
+            ],
+        ),
+        (
+            AppLanguage::Sql,
+            "SELECT id FROM users WHERE name = 'alice';\n",
+            &[("SELECT", palette.keyword), ("'alice'", palette.string)],
+        ),
+        (
+            AppLanguage::Zig,
+            "pub fn main() void { const x = 42; }\n",
+            &[
+                ("pub", palette.attribute),
+                ("fn", palette.keyword),
+                ("42", palette.number),
+            ],
+        ),
+        (
+            AppLanguage::Yaml,
+            "name: refractor\ncount: 3 # items\n",
+            &[("3", palette.number), ("# items", palette.comment)],
+        ),
+        (
+            AppLanguage::Bash,
+            "if [ -f a ]; then echo \"ok\"; fi # done\n",
+            &[
+                ("if", palette.keyword),
+                ("\"ok\"", palette.string),
+                ("# done", palette.comment),
+            ],
+        ),
+    ];
+
+    for &(language, source, checks) in cases {
+        let snapshot = TextSnapshot::from_text(source);
+        let hl = SyntaxHighlighter::for_language(language, palette)
+            .unwrap_or_else(|| panic!("grammar for {language:?}"));
+        let ranges = hl.ranges(&snapshot, whole(&snapshot));
+        assert!(!ranges.is_empty(), "{language:?} produced no ranges");
+        for &(needle, expected_color) in checks {
+            let color = style_at(&ranges, offset_of(source, needle)).and_then(|s| s.color);
+            assert_eq!(
+                color,
+                Some(expected_color),
+                "{language:?}: token {needle:?} in {source:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn non_rust_languages_do_not_render_or_lock_triple_slash_comments() {
+    let ts_source = "/// <reference types=\"node\" />\nconst x = 1;\n";
+    let snapshot = TextSnapshot::from_text(ts_source);
+    let hl = SyntaxHighlighter::for_language(AppLanguage::Typescript, SyntaxPalette::dark())
+        .expect("typescript grammar");
+    assert_eq!(hl.doc_block_at(&snapshot, 0), None);
+    assert_eq!(hl.doc_bar(&snapshot, 0), None);
+    assert!(!hl.protects(&snapshot, 0..5));
+    assert!(!hl.refuses_deletion(&snapshot, 0..0, false));
+    assert!(
+        hl.doc_embedder()
+            .embeds(ts_source, &HighlightContext::default())
+            .is_empty()
+    );
+}
+
+#[test]
+fn embedded_languages_in_html_and_svelte_are_highlighted_via_injections() {
+    let palette = SyntaxPalette::dark();
+
+    let svelte = "<script lang=\"ts\">\nimport Navbar from \"./Navbar.svelte\";\nconst n: number = 42;\n</script>\n{#if router.path === \"/learn\"}\n  <Navbar />\n{/if}\n";
+    let snapshot = TextSnapshot::from_text(svelte);
+    let hl = SyntaxHighlighter::for_language(AppLanguage::Svelte, palette).expect("svelte grammar");
+    let ranges = hl.ranges(&snapshot, whole(&snapshot));
+    let color_at = |needle: &str| {
+        style_at(&ranges, offset_of(svelte, needle)).and_then(|style| style.color)
+    };
+    assert_eq!(color_at("script"), Some(palette.property), "HTML/Svelte tag");
+    assert_eq!(color_at("import"), Some(palette.keyword), "TS keyword inside <script>");
+    assert_eq!(color_at("number"), Some(palette.types), "TS type inside <script>");
+    assert_eq!(color_at("42"), Some(palette.number), "TS number inside <script>");
+    assert_eq!(
+        color_at("\"/learn\""),
+        Some(palette.string),
+        "JS string inside Svelte template expression"
+    );
+
+    let html = "<style>.btn { color: red; }</style>\n<script>const x = 1;</script>\n";
+    let html_snap = TextSnapshot::from_text(html);
+    let html_hl = SyntaxHighlighter::for_language(AppLanguage::Html, palette).expect("html grammar");
+    let html_ranges = html_hl.ranges(&html_snap, whole(&html_snap));
+    assert_eq!(
+        style_at(&html_ranges, offset_of(html, "const")).and_then(|s| s.color),
+        Some(palette.keyword),
+        "JS keyword inside HTML <script>"
+    );
+    assert_eq!(
+        style_at(&html_ranges, offset_of(html, "color")).and_then(|s| s.color),
+        Some(palette.property),
+        "CSS property inside HTML <style>"
+    );
+}
+
+#[test]
+fn highlight_text_colors_any_arborium_language_and_leaves_plain_text_empty() {
+    let palette = SyntaxPalette::dark();
+    let py = SyntaxHighlighter::highlight_text(AppLanguage::Python, "return 42\n", palette);
+    assert_eq!(
+        style_at(&py, 0).and_then(|s| s.color),
+        Some(palette.keyword)
+    );
+    assert_eq!(
+        style_at(&py, 7).and_then(|s| s.color),
+        Some(palette.number)
+    );
+    let md = SyntaxHighlighter::highlight_text(AppLanguage::Markdown, "# Heading\n", palette);
+    assert!(!md.is_empty());
+    assert!(
+        SyntaxHighlighter::highlight_text(AppLanguage::PlainText, "hello", palette).is_empty()
+    );
+}

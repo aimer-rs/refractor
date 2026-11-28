@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 
 /// Where servers are usually installed, besides `PATH`: folders of the machine, then folders under home.
 const SYSTEM_FOLDERS: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
-const HOME_FOLDERS: [&str; 2] = [".cargo/bin", ".local/bin"];
+const HOME_FOLDERS: [&str; 4] = [".cargo/bin", ".local/bin", "go/bin", ".bun/bin"];
 
-/// The program to run for `program`: the name itself when it holds a path or nothing better is found
-/// (the system then looks in its own `PATH`), otherwise the first executable file of that name in the
-/// folders of `path`, then in the usual install folders, then in the toolchains of rustup under `home`.
-pub fn resolve(program: &str, path: Option<OsString>, home: Option<&Path>) -> PathBuf {
+/// Finds the executable file for `program` if it exists on disk, searching `path`, the usual
+/// install folders, and rustup toolchains under `home`. Returns `None` when `program` cannot
+/// be found.
+pub fn find(program: &str, path: Option<OsString>, home: Option<&Path>) -> Option<PathBuf> {
     if Path::new(program).components().count() > 1 {
-        return PathBuf::from(program);
+        let candidate = PathBuf::from(program);
+        return candidate.is_file().then_some(candidate);
     }
     let from_path = path
         .iter()
@@ -33,7 +34,16 @@ pub fn resolve(program: &str, path: Option<OsString>, home: Option<&Path>) -> Pa
         .chain(toolchains)
         .map(|folder| folder.join(program))
         .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// The program to run for `program`: the name itself when it holds a path or nothing better is found
+/// (the system then looks in its own `PATH`), otherwise the first executable file of that name in the
+/// folders of `path`, then in the usual install folders, then in the toolchains of rustup under `home`.
+pub fn resolve(program: &str, path: Option<OsString>, home: Option<&Path>) -> PathBuf {
+    if Path::new(program).components().count() > 1 {
+        return PathBuf::from(program);
+    }
+    find(program, path, home).unwrap_or_else(|| PathBuf::from(program))
 }
 
 /// The `bin` folders of the toolchains rustup installed, in the order the folders are listed.

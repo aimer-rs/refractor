@@ -13,6 +13,7 @@ use aimer::time::{Duration, Instant};
 use aimer::input::TextEditingController;
 use serde_json::Value;
 
+use super::config::ServerConfig;
 use super::items::{Answer, Hover};
 use super::position::{self, Position};
 use super::problems::{Problem, problems_of};
@@ -110,6 +111,7 @@ pub struct Synced {
 /// The documents, the server and the session.
 pub struct Core {
     root: PathBuf,
+    config: ServerConfig,
     starter: Starter,
     link: Option<Box<dyn Link>>,
     session: Option<Session>,
@@ -127,9 +129,15 @@ pub struct Core {
 }
 
 impl Core {
+    #[cfg(test)]
     pub fn new(root: PathBuf, starter: Starter) -> Self {
+        Self::new_with_config(root, ServerConfig::rust_analyzer(), starter)
+    }
+
+    pub fn new_with_config(root: PathBuf, config: ServerConfig, starter: Starter) -> Self {
         Self {
             root,
+            config,
             starter,
             link: None,
             session: None,
@@ -142,14 +150,31 @@ impl Core {
         }
     }
 
+    /// Whether this server handles the file at `path`.
+    pub fn matches_path(&self, path: &Path) -> bool {
+        self.config.matches_path(path)
+    }
+
+    /// Whether this server is `rust-analyzer`.
+    pub fn is_rust_analyzer(&self) -> bool {
+        self.config.rust_analyzer
+    }
+
+    /// Whether this server has a ready session.
+    pub fn is_ready(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| *session.status() == Status::Ready)
+    }
+
     /// The cargo target triple overridden for this workspace, or `None` for the host default.
     pub fn target(&self) -> Option<String> {
-        self.target.clone()
+        self.config.rust_analyzer.then(|| self.target.clone()).flatten()
     }
 
     /// Sets the cargo target triple and notifies the running server. Returns `true` if changed.
     pub fn set_target(&mut self, target: Option<String>) -> bool {
-        if self.target == target {
+        if !self.config.rust_analyzer || self.target == target {
             return false;
         }
         self.target = target.clone();
@@ -163,6 +188,9 @@ impl Core {
     /// Asks the running language server to reload Cargo workspace metadata (e.g. after `Cargo.toml`
     /// changes). Returns `true` when the request was sent.
     pub fn reload_workspace(&mut self) -> bool {
+        if !self.config.rust_analyzer {
+            return false;
+        }
         let Some(session) = &mut self.session else {
             return false;
         };
@@ -217,9 +245,10 @@ impl Core {
         if self.link.is_none() && self.start_error.is_none() {
             match (self.starter)(&self.root) {
                 Ok(link) => {
-                    self.session = Some(Session::new_with_target(
+                    self.session = Some(Session::with_config(
                         &self.root,
                         link.id(),
+                        self.config.clone(),
                         self.target.clone(),
                     ));
                     started = Some(link.mailbox());
@@ -411,6 +440,13 @@ impl Core {
             Some(session) => session.position_of(text, byte),
             None => position::position_of(text, byte, position::Encoding::Utf16),
         }
+    }
+
+    /// The current version's raw protocol diagnostics for `path`.
+    pub fn reported_diagnostics(&self, path: &Path) -> Vec<super::protocol::Reported> {
+        self.session
+            .as_ref()
+            .map_or_else(Vec::new, |session| session.reported_diagnostics(path))
     }
 
     /// The diagnostics of `path` that are about the text the server has, and that text.

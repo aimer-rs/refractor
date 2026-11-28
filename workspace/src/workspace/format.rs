@@ -12,7 +12,6 @@ use aimer::{ProviderHandle, Venus};
 
 use super::Workspace;
 use refractor_text::document::Document;
-use refractor_base::language::Language;
 use refractor_lsp::{Lsp, format_external};
 use refractor_base::settings::Formatter;
 
@@ -47,7 +46,7 @@ pub fn format_document(
 ) {
     match formatter {
         Formatter::Lsp => {
-            if document.language != Language::Rust {
+            if !lsp.supports(&document.path) {
                 report(Err(format!(
                     "No language server is running for {}",
                     document.language.label()
@@ -69,7 +68,7 @@ pub fn format_document(
             run_external(document, tab_spaces, report);
         }
         Formatter::Auto => {
-            if document.language != Language::Rust {
+            if !lsp.supports(&document.path) {
                 run_external(document, tab_spaces, report);
                 return;
             }

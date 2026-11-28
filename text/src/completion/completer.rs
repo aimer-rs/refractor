@@ -110,8 +110,8 @@ impl Completer {
                 controller,
                 menu,
                 accepting: Cell::new(false),
-                // Only Rust and TOML have a source: the server is run for Rust, and the schema read for a manifest.
-                source: source.filter(|_| language.has_completions()),
+                // Markdown is prose and never completes; other languages complete when given a source.
+                source: source.filter(|_| language != Language::Markdown),
                 keywords: Rc::new(if language == Language::Rust {
                     rust_keywords()
                 } else {
@@ -144,7 +144,7 @@ impl Completer {
     pub fn refresh(&self) {
         // A language with nothing to offer reads nothing: not even the snapshot, which for a short
         // text is a copy of all of it.
-        if !self.language.has_completions() {
+        if self.source.is_none() && self.keywords.is_empty() {
             return;
         }
         let value = self.controller.value();

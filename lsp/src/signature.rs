@@ -16,15 +16,17 @@ impl Lsp {
         at: usize,
         done: impl FnOnce(Option<SignatureHelp>) + 'static,
     ) -> Option<i64> {
-        let text = self.snapshot(path).filter(|_| self.can_signature_help());
+        let text = self
+            .snapshot(path)
+            .filter(|_| self.can_signature_help_for(path));
         let Some(text) = text else {
             done(None);
             return None;
         };
-        let position = self.position_of(&text, at);
-        let encoding = self.encoding();
+        let position = self.position_of_for(path, &text, at);
+        let encoding = self.encoding_for(path);
         let params = protocol::signature_params(path, position);
-        self.ask(protocol::SIGNATURE_HELP, params, move |reply| {
+        self.ask_for(path, protocol::SIGNATURE_HELP, params, move |reply| {
             done(reply.and_then(|value| protocol::signature_help(&value, encoding)));
         })
     }

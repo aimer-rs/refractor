@@ -15,6 +15,7 @@ use std::rc::Rc;
 use aimer::input::input::TextSnapshot;
 use serde_json::{Value, json};
 
+use super::config::ServerConfig;
 use super::items::{self, Answer, Hover};
 use super::position::{self, Encoding};
 use super::protocol::{
@@ -79,6 +80,7 @@ struct Document {
 
 /// The conversation with one server.
 pub struct Session {
+    config: ServerConfig,
     status: Status,
     capabilities: Option<Capabilities>,
     next_id: i64,
@@ -141,14 +143,33 @@ const METHOD_NOT_FOUND: i64 = -32601;
 
 impl Session {
     /// A conversation that has asked the server to initialize for the folder `root`.
+    #[cfg(test)]
     pub fn new(root: &Path, process_id: u32) -> Self {
         Self::new_with_target(root, process_id, None)
     }
 
-    /// A conversation that has asked the server to initialize for the folder `root` with an optional
-    /// cargo `target` triple.
+    /// A conversation that has asked `rust-analyzer` to initialize for the folder `root` with an
+    /// optional cargo `target` triple.
+    #[cfg(test)]
     pub fn new_with_target(root: &Path, process_id: u32, target: Option<String>) -> Self {
+        Self::with_config(root, process_id, ServerConfig::rust_analyzer(), target)
+    }
+
+    /// A conversation that has asked the configured server to initialize for the folder `root`.
+    pub fn with_config(
+        root: &Path,
+        process_id: u32,
+        config: ServerConfig,
+        target: Option<String>,
+    ) -> Self {
+        let initialization_options = if config.rust_analyzer {
+            Some(protocol::rust_analyzer_options(target.as_deref()))
+        } else {
+            config.initialization_options.clone()
+        };
+        let experimental = config.experimental_capabilities.clone();
         let mut session = Self {
+            config,
             status: Status::Starting,
             capabilities: None,
             next_id: 1,
@@ -185,7 +206,7 @@ impl Session {
         session.outgoing.push(transport::request(
             id,
             protocol::INITIALIZE,
-            protocol::initialize_params_with_target(root, process_id, session.target.as_deref()),
+            protocol::initialize_params_for(root, process_id, initialization_options, experimental),
         ));
         session
     }
@@ -193,7 +214,7 @@ impl Session {
     /// Sets the cargo target triple and notifies the server so it reloads cfg evaluation
     /// across the workspace. Returns `true` if the target changed.
     pub fn set_target(&mut self, target: Option<String>) -> bool {
-        if self.target == target {
+        if !self.config.rust_analyzer || self.target == target {
             return false;
         }
         self.target = target;
@@ -221,7 +242,7 @@ impl Session {
     /// changes), clears stale diagnostics, and schedules a full refresh once the server finishes
     /// reloading. Returns `true` when the request was queued.
     pub fn reload_workspace(&mut self) -> bool {
-        if self.status != Status::Ready {
+        if !self.config.rust_analyzer || self.status != Status::Ready {
             return false;
         }
         self.published.clear();
@@ -343,18 +364,22 @@ impl Session {
         }
     }
 
-    /// Tells the session that the file `path` was saved, which a server such as rust-analyzer answers by checking the project. Nothing
-    /// is said of a file that the server was not told of, or to a server that is not ready.
+    /// Tells the session that the file `path` was saved. Includes the document text if the server
+    /// declared `save.includeText: true`.
     pub fn saved(&mut self, path: &Path) {
         if self.status == Status::Ready
-            && self
+            && let Some(document) = self
                 .documents
                 .get(path)
-                .is_some_and(|document| document.version > 0)
+                .filter(|document| document.version > 0)
         {
+            let text = self
+                .capabilities
+                .is_some_and(|capabilities| capabilities.save_include_text)
+                .then(|| document.latest.slice(0..document.latest.len()).into_owned());
             self.outgoing.push(transport::notification(
                 protocol::DID_SAVE,
-                protocol::did_save_params(path),
+                protocol::did_save_params(path, text.as_deref()),
             ));
         }
     }
@@ -486,6 +511,18 @@ impl Session {
                     }
                     if self.progress_label() != before {
                         self.revision += 1;
+                    }
+                }
+            }
+            Incoming::Notification { method, params }
+                if method == protocol::LOG_MESSAGE || method == protocol::SHOW_MESSAGE =>
+            {
+                if let Some(message) = params.get("message").and_then(Value::as_str) {
+                    let level = params.get("type").and_then(Value::as_u64).unwrap_or(3);
+                    if level <= 2 {
+                        aimer::console::warn!("[lsp:{}] {}", self.config.id, message);
+                    } else {
+                        aimer::console::info!("[lsp:{}] {}", self.config.id, message);
                     }
                 }
             }
@@ -735,6 +772,18 @@ impl Session {
         .collect()
     }
 
+    /// The current version's raw protocol diagnostics for `path`, used to populate
+    /// `context.diagnostics` in `textDocument/codeAction`.
+    pub fn reported_diagnostics(&self, path: &Path) -> Vec<Reported> {
+        let Some(document) = self.documents.get(path) else {
+            return Vec::new();
+        };
+        let Some(said) = self.said(path, document.version) else {
+            return Vec::new();
+        };
+        said.cloned().collect()
+    }
+
     /// The diagnostics of `path` that are about the text the server has, and that text; or none where the
     /// file is not one the server has been told of, or the server has since been told of a text that it has not yet said anything
     /// of. Nothing published is none that are wrong, and so is empty and not none.
@@ -914,9 +963,10 @@ impl Session {
             .latest
             .slice(0..document.latest.len())
             .into_owned();
+        let language_id = self.config.language_id(path).to_owned();
         self.outgoing.push(transport::notification(
             protocol::DID_OPEN,
-            protocol::did_open_params(path, 1, &text),
+            protocol::did_open_params(path, &language_id, 1, &text),
         ));
         self.pull(path);
     }
@@ -1033,10 +1083,13 @@ impl Session {
                         items
                             .iter()
                             .map(|item| {
-                                if item.get("section").and_then(Value::as_str)
-                                    == Some("rust-analyzer")
+                                let section = item.get("section").and_then(Value::as_str);
+                                if self.config.rust_analyzer && section == Some("rust-analyzer") {
+                                    protocol::rust_analyzer_options(self.target.as_deref())
+                                } else if section.is_some()
+                                    && section == self.config.settings_section.as_deref()
                                 {
-                                    protocol::server_options(self.target.as_deref())
+                                    self.config.settings.clone().unwrap_or(Value::Null)
                                 } else {
                                     Value::Null
                                 }

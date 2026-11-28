@@ -133,14 +133,21 @@ impl SyntaxPalette {
     fn exact(&self, name: &str) -> Option<SpanStyle> {
         let color = |color: Color| Some(SpanStyle::new().color(color));
         match name {
-            "keyword" | "include" | "conditional" | "repeat" | "storage" => color(self.keyword),
-            "function" | "method" | "macro" => color(self.function),
-            "constructor" | "type" | "namespace" | "module" => color(self.types),
-            "string" | "character" | "escape" => color(self.string),
+            "keyword" | "include" | "conditional" | "repeat" | "storage" | "storageclass"
+            | "exception" | "preproc" | "define" | "structure" | "meta.import" => {
+                color(self.keyword)
+            }
+            "function" | "method" | "macro" | "local.function" => color(self.function),
+            "constructor" | "type" | "namespace" | "module" | "definition.type" | "union" => {
+                color(self.types)
+            }
+            "string" | "character" | "char" | "escape" | "regex" | "regexp" | "symbol" => {
+                color(self.string)
+            }
             "number" | "float" | "boolean" => color(self.number),
             // `true`, `false` and `None` are not constants of the program: they are as numbers are.
             "constant.builtin" => color(self.number),
-            "constant" => Some(
+            "constant" | "identifier.constant" => Some(
                 SpanStyle::new()
                     .color(self.constant)
                     .font_weight(FontWeight::Bold),
@@ -150,12 +157,26 @@ impl SyntaxPalette {
                     .color(self.comment)
                     .font_style(FontStyle::Italic),
             ),
-            "property" | "field" => color(self.property),
-            "operator" => color(self.operator),
-            "punctuation" | "delimiter" => color(self.punctuation),
-            "attribute" | "label" | "lifetime" => color(self.attribute),
-            "variable.parameter" | "parameter" => color(self.parameter),
-            "variable" => color(self.variable),
+            "property" | "field" | "tag" => color(self.property),
+            "operator" | "special" => color(self.operator),
+            "punctuation" | "delimiter" | "tag.delimiter" | "markup.heading.marker"
+            | "markup.list" | "markup.quote" => color(self.punctuation),
+            "attribute" | "tag.attribute" | "label" | "lifetime" => color(self.attribute),
+            "variable.parameter" | "parameter" | "identifier.parameter" => color(self.parameter),
+            "variable" | "head-var" | "output-var" | "array" | "assignvalue" => {
+                color(self.variable)
+            }
+            "markup.heading" | "text.title" => Some(
+                SpanStyle::new()
+                    .color(self.keyword)
+                    .font_weight(FontWeight::Bold),
+            ),
+            "markup.bold" | "text.strong" => Some(SpanStyle::new().font_weight(FontWeight::Bold)),
+            "markup.italic" | "text.emphasis" => {
+                Some(SpanStyle::new().font_style(FontStyle::Italic))
+            }
+            "markup.raw" | "markup.inline" | "text.literal" => color(self.string),
+            "markup.link" | "text.uri" | "text.reference" => color(self.function),
             _ => None,
         }
     }
@@ -339,6 +360,32 @@ mod tests {
                 .style_for("keyword")
                 .and_then(|style| style.font_style),
             None
+        );
+    }
+
+    #[test]
+    fn html_tags_legacy_keywords_and_markup_captures_are_styled() {
+        let palette = SyntaxPalette::dark();
+        assert_eq!(color_of("tag"), Some(palette.property));
+        assert_eq!(color_of("tag.attribute"), Some(palette.attribute));
+        assert_eq!(color_of("tag.delimiter"), Some(palette.punctuation));
+        assert_eq!(color_of("storageclass"), Some(palette.keyword));
+        assert_eq!(color_of("preproc"), Some(palette.keyword));
+        assert_eq!(color_of("exception"), Some(palette.keyword));
+        assert_eq!(color_of("markup.heading.1"), Some(palette.keyword));
+        assert_eq!(color_of("markup.raw.block"), Some(palette.string));
+        assert_eq!(color_of("markup.link.url"), Some(palette.function));
+        assert_eq!(
+            palette
+                .style_for("markup.bold")
+                .and_then(|style| style.font_weight),
+            Some(FontWeight::Bold)
+        );
+        assert_eq!(
+            palette
+                .style_for("markup.italic")
+                .and_then(|style| style.font_style),
+            Some(FontStyle::Italic)
         );
     }
 }

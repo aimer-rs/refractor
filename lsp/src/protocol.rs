@@ -17,11 +17,11 @@ mod semantic;
 mod signature;
 mod symbols;
 pub use self::code_action::{
-    Action as ReportedAction, CODE_ACTION, action_params, actions as parse_actions,
+    CODE_ACTION, action_params_with_diagnostics, actions as parse_actions,
 };
 pub use self::formatting::{FORMATTING, formatting_edits, formatting_params};
 pub use self::inlay::{
-    HintKind, INLAY_HINT, Reported as ReportedHint, hint_params, hints as parse_hints,
+    HintKind, INLAY_HINT, hint_params, hints as parse_hints,
 };
 pub use self::lens::{
     CODE_LENS, CODE_LENS_RESOLVE, LensKind, Unresolved, lens_params, resolved as resolved_lens,
@@ -66,6 +66,8 @@ pub struct Capabilities {
     pub signature_help: bool,
     /// Whether the server is asked for the diagnostics of a file, and does not publish what it finds in the text of its own accord.
     pub pull_diagnostics: bool,
+    /// Whether the server asked for the full file text in `textDocument/didSave`.
+    pub save_include_text: bool,
     /// What a character of a position is, which the server chose from what the client offered.
     pub encoding: Encoding,
 }
@@ -137,6 +139,10 @@ pub const DID_CHANGE_CONFIGURATION: &str = "workspace/didChangeConfiguration";
 /// Asks rust-analyzer to reload Cargo metadata / workspace configuration (e.g. after `Cargo.toml` changes).
 pub const RELOAD_WORKSPACE: &str = "rust-analyzer/reloadWorkspace";
 pub const PROGRESS: &str = "$/progress";
+/// Server log output notification (`window/logMessage`).
+pub const LOG_MESSAGE: &str = "window/logMessage";
+/// User-visible server message notification (`window/showMessage`).
+pub const SHOW_MESSAGE: &str = "window/showMessage";
 /// rust-analyzer's way of saying that it is busy or not, which it does for a client that asks.
 pub const SERVER_STATUS: &str = "experimental/serverStatus";
 
@@ -246,9 +252,9 @@ fn from_position(position: lsp_types::Position) -> Position {
     }
 }
 
-/// The settings the server is started with and given when asked: those of the lenses, those of
+/// The settings `rust-analyzer` is started with and given when asked: those of the lenses, those of
 /// the symbols, check-on-save, and the cargo target triple when overridden.
-pub fn server_options(target: Option<&str>) -> Value {
+pub fn rust_analyzer_options(target: Option<&str>) -> Value {
     let mut options = lens::server_options();
     if let (Some(options), Value::Object(symbols)) =
         (options.as_object_mut(), symbols::server_options())
@@ -278,19 +284,53 @@ pub fn server_options(target: Option<&str>) -> Value {
     options
 }
 
-/// The parameters of `workspace/didChangeConfiguration`.
-pub fn did_change_configuration_params(target: Option<&str>) -> Value {
-    json!({"settings": server_options(target)})
+/// Experimental client capabilities advertised only to `rust-analyzer`: server status notifications
+/// and the `rust-analyzer.showReferences` lens command.
+pub fn rust_analyzer_experimental() -> Value {
+    serde_json::json!({
+        "serverStatusNotification": true,
+        // The lists of places that the lenses count are shown, so the server is to make them.
+        "commands": lens::client_commands(),
+    })
 }
 
-/// The parameters of `initialize` for a client that has `root` open.
+/// Compatibility alias for [`rust_analyzer_options`].
+#[cfg(test)]
+pub fn server_options(target: Option<&str>) -> Value {
+    rust_analyzer_options(target)
+}
+
+/// The parameters of `workspace/didChangeConfiguration`.
+pub fn did_change_configuration_params(target: Option<&str>) -> Value {
+    json!({"settings": rust_analyzer_options(target)})
+}
+
+/// The parameters of `initialize` for a client that has `root` open (using `rust-analyzer` defaults).
+#[cfg(test)]
 pub fn initialize_params(root: &Path, process_id: u32) -> Value {
     initialize_params_with_target(root, process_id, None)
 }
 
-/// The parameters of `initialize` for a client that has `root` open and an optional cargo `target`.
-#[allow(deprecated)] // `root_uri` is deprecated for the folders, and servers that are older use it.
+/// The parameters of `initialize` for a `rust-analyzer` client that has `root` open and an optional cargo `target`.
+#[cfg(test)]
 pub fn initialize_params_with_target(root: &Path, process_id: u32, target: Option<&str>) -> Value {
+    initialize_params_for(
+        root,
+        process_id,
+        Some(rust_analyzer_options(target)),
+        Some(rust_analyzer_experimental()),
+    )
+}
+
+/// The parameters of `initialize` for any language server on `root`, with optional server-specific
+/// `initialization_options` and `experimental` client capabilities.
+#[allow(deprecated)] // `root_uri` is deprecated for the folders, and servers that are older use it.
+pub fn initialize_params_for(
+    root: &Path,
+    process_id: u32,
+    initialization_options: Option<Value>,
+    experimental: Option<Value>,
+) -> Value {
     use lsp_types::{
         ClientCapabilities, ClientInfo, GeneralClientCapabilities, InitializeParams,
         PositionEncodingKind, PublishDiagnosticsClientCapabilities, TextDocumentClientCapabilities,
@@ -328,12 +368,7 @@ pub fn initialize_params_with_target(root: &Path, process_id: u32, target: Optio
                 ),
                 ..Default::default()
             }),
-            // rust-analyzer says when it is busy and when it is not, which not every job it does is announced as.
-            experimental: Some(serde_json::json!({
-                "serverStatusNotification": true,
-                // The lists of places that the lenses count are shown, so the server is to make them.
-                "commands": lens::client_commands(),
-            })),
+            experimental,
             // Jobs of the server, such as loading a project, are shown as they go.
             window: Some(lsp_types::WindowClientCapabilities {
                 work_done_progress: Some(true),
@@ -412,7 +447,7 @@ pub fn initialize_params_with_target(root: &Path, process_id: u32, target: Optio
             }),
             ..Default::default()
         },
-        initialization_options: Some(server_options(target)),
+        initialization_options,
         client_info: Some(ClientInfo {
             name: "Refractor".to_owned(),
             version: Some(env!("CARGO_PKG_VERSION").to_owned()),
@@ -429,10 +464,18 @@ pub fn initialize_result(result: &Value) -> Result<Capabilities, String> {
     };
     let result: InitializeResult =
         serde_json::from_value(result.clone()).map_err(|error| error.to_string())?;
-    let kind = match result.capabilities.text_document_sync {
-        Some(TextDocumentSyncCapability::Kind(kind)) => Some(kind),
-        Some(TextDocumentSyncCapability::Options(options)) => options.change,
-        None => None,
+    let (kind, save_include_text) = match result.capabilities.text_document_sync {
+        Some(TextDocumentSyncCapability::Kind(kind)) => (Some(kind), false),
+        Some(TextDocumentSyncCapability::Options(options)) => {
+            let include_text = match options.save {
+                Some(lsp_types::TextDocumentSyncSaveOptions::SaveOptions(save)) => {
+                    save.include_text.unwrap_or(false)
+                }
+                _ => false,
+            };
+            (options.change, include_text)
+        }
+        None => (None, false),
     };
     let sync = match kind {
         Some(kind) if kind == TextDocumentSyncKind::INCREMENTAL => SyncKind::Incremental,
@@ -472,16 +515,17 @@ pub fn initialize_result(result: &Value) -> Result<Capabilities, String> {
         },
         signature_help: result.capabilities.signature_help_provider.is_some(),
         pull_diagnostics: result.capabilities.diagnostic_provider.is_some(),
+        save_include_text,
         encoding,
     })
 }
 
 /// The parameters of `textDocument/didOpen`.
-pub fn did_open_params(path: &Path, version: i32, text: &str) -> Value {
+pub fn did_open_params(path: &Path, language_id: &str, version: i32, text: &str) -> Value {
     let params = lsp_types::DidOpenTextDocumentParams {
         text_document: lsp_types::TextDocumentItem {
             uri: uri(path),
-            language_id: "rust".to_owned(),
+            language_id: language_id.to_owned(),
             version,
             text: text.to_owned(),
         },
@@ -524,11 +568,11 @@ pub fn did_close_params(path: &Path) -> Value {
     serde_json::to_value(params).expect("the parameters of didClose can be written")
 }
 
-/// The parameters of `textDocument/didSave`. The text is not in them: the server reads the file.
-pub fn did_save_params(path: &Path) -> Value {
+/// The parameters of `textDocument/didSave`. Includes `text` when the server requested `includeText`.
+pub fn did_save_params(path: &Path, text: Option<&str>) -> Value {
     let params = lsp_types::DidSaveTextDocumentParams {
         text_document: lsp_types::TextDocumentIdentifier { uri: uri(path) },
-        text: None,
+        text: text.map(str::to_owned),
     };
     serde_json::to_value(params).expect("the parameters of didSave can be written")
 }
@@ -1975,7 +2019,7 @@ mod tests {
 
     #[test]
     fn a_file_is_opened_with_its_text_and_closed_by_its_address() {
-        let open = did_open_params(Path::new("/p/a b.rs"), 1, "fn main() {}\n");
+        let open = did_open_params(Path::new("/p/a b.rs"), "rust", 1, "fn main() {}\n");
         assert_eq!(
             open,
             json!({"textDocument": {"uri": "file:///p/a%20b.rs", "languageId": "rust", "version": 1, "text": "fn main() {}\n"}})
@@ -1992,8 +2036,12 @@ mod tests {
     fn a_save_is_told_by_the_address_of_the_file_and_the_client_says_it_does_so() {
         assert_eq!(DID_SAVE, "textDocument/didSave");
         assert_eq!(
-            did_save_params(Path::new("/p/a b.rs")),
+            did_save_params(Path::new("/p/a b.rs"), None),
             json!({"textDocument": {"uri": "file:///p/a%20b.rs"}})
+        );
+        assert_eq!(
+            did_save_params(Path::new("/p/a b.rs"), Some("fn main() {}\n")),
+            json!({"textDocument": {"uri": "file:///p/a%20b.rs"}, "text": "fn main() {}\n"})
         );
         let params = initialize_params(Path::new("/p"), 1);
         assert_eq!(

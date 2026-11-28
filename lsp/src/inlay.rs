@@ -34,23 +34,24 @@ impl Lsp {
         lines: Range<usize>,
         done: impl FnOnce(Option<Vec<Hint>>) + 'static,
     ) -> Option<i64> {
-        let text = self.snapshot(path).filter(|_| self.can_hint());
+        let text = self.snapshot(path).filter(|_| self.can_hint_for(path));
         let Some(text) = text else {
             done(None);
             return None;
         };
         let lsp = self.clone();
+        let owned_path = path.to_path_buf();
         // The lines are those of the text. The start of the line after the last one is the end of the text, and a range that goes
         // past it is not one every server takes.
-        let start = lsp.position_of(&text, line_start(&text, lines.start));
-        let end = lsp.position_of(&text, line_start(&text, lines.end));
+        let start = lsp.position_of_for(path, &text, line_start(&text, lines.start));
+        let end = lsp.position_of_for(path, &text, line_start(&text, lines.end));
         let params = protocol::hint_params(path, start, end);
-        self.ask(protocol::INLAY_HINT, params, move |reply| {
+        self.ask_for(path, protocol::INLAY_HINT, params, move |reply| {
             done(reply.map(|reply| {
                 let mut hints: Vec<Hint> = protocol::parse_hints(&reply)
                     .into_iter()
                     .map(|reported| Hint {
-                        at: lsp.byte_of(&text, reported.at),
+                        at: lsp.byte_of_for(&owned_path, &text, reported.at),
                         label: reported.label,
                         kind: reported.kind,
                         pad_left: reported.pad_left,

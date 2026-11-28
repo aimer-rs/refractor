@@ -39,15 +39,59 @@ pub fn workspace_edit_capability() -> Value {
 }
 
 /// The parameters of `textDocument/codeAction` for the range `range` of the file `path`: only what fixes a problem is asked for.
+#[cfg(test)]
 pub fn action_params(path: &Path, range: (Position, Position)) -> Value {
+    action_params_with_diagnostics(path, range, &[])
+}
+
+/// The parameters of `textDocument/codeAction` including any diagnostics overlapping `range`,
+/// which servers such as `pyright`, `eslint`, and `typescript-language-server` require in
+/// `context.diagnostics` to offer quick fixes.
+pub fn action_params_with_diagnostics(
+    path: &Path,
+    range: (Position, Position),
+    diagnostics: &[super::Reported],
+) -> Value {
+    let overlapping: Vec<Value> = diagnostics
+        .iter()
+        .filter(|diag| ranges_overlap(diag.range, range))
+        .map(|diag| {
+            let severity = match diag.severity {
+                super::Severity::Error => 1,
+                super::Severity::Warning => 2,
+                super::Severity::Information => 3,
+                super::Severity::Hint => 4,
+            };
+            let mut obj = json!({
+                "range": {
+                    "start": {"line": diag.range.0.line, "character": diag.range.0.character},
+                    "end": {"line": diag.range.1.line, "character": diag.range.1.character},
+                },
+                "severity": severity,
+                "message": diag.message,
+            });
+            if let Some(code) = &diag.code {
+                obj["code"] = json!(code);
+            }
+            obj
+        })
+        .collect();
     json!({
         "textDocument": {"uri": uri_of(path)},
         "range": {
             "start": {"line": range.0.line, "character": range.0.character},
             "end": {"line": range.1.line, "character": range.1.character},
         },
-        "context": {"diagnostics": [], "only": ["quickfix"]},
+        "context": {"diagnostics": overlapping, "only": ["quickfix"]},
     })
+}
+
+fn ranges_overlap(a: (Position, Position), b: (Position, Position)) -> bool {
+    let a_start = (a.0.line, a.0.character);
+    let a_end = (a.1.line, a.1.character);
+    let b_start = (b.0.line, b.0.character);
+    let b_end = (b.1.line, b.1.character);
+    a_start <= b_end && b_start <= a_end
 }
 
 /// The actions the server offered that make their edits in the file `path` and nowhere else, in the order it said them. What is a

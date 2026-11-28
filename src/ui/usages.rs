@@ -722,7 +722,8 @@ impl Usages {
         };
         // The server counts a character of a line as it said it would, which is not always in bytes.
         let column = |line: &str, character: u32| {
-            lsp.byte_of(
+            lsp.byte_of_for(
+                &path,
                 &TextSnapshot::from_text(line),
                 refractor_lsp::Position { line: 0, character },
             )
@@ -737,16 +738,22 @@ impl Usages {
             }
         };
         // The lines of code are colored once, when the list opens, and not each time the card is drawn for another row.
-        let highlighter = SyntaxHighlighter::rust(SyntaxPalette::for_mode(mode));
-        let list = UsageList::gather_highlighted(
-            heading,
-            places,
-            &root,
-            spot,
-            &column,
-            &open,
-            &highlighter,
+        let highlighter = SyntaxHighlighter::for_language(
+            refractor_base::language::Language::of_path(&path),
+            SyntaxPalette::for_mode(mode),
         );
+        let list = match &highlighter {
+            Some(highlighter) => UsageList::gather_highlighted(
+                heading,
+                places,
+                &root,
+                spot,
+                &column,
+                &open,
+                highlighter,
+            ),
+            None => UsageList::gather(heading, places, &root, spot, &column, &open),
+        };
         self.selected.set(0);
         *self.list.borrow_mut() = Some(Rc::new(list));
         self.list_changed.fire();

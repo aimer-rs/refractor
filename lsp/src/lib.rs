@@ -7,6 +7,7 @@
 
 pub mod cfg_target;
 mod client;
+mod config;
 mod core;
 mod diagnostics;
 #[cfg(any(test, feature = "test-util"))]
@@ -29,6 +30,7 @@ mod symbols;
 mod transport;
 
 pub use self::client::Lsp;
+pub use self::config::ServerConfig;
 pub use self::core::Summary;
 pub use self::fix::CodeFix;
 pub use self::format::format_external;

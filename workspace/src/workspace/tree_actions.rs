@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use refractor_cargo::source::ManifestSource;
 use refractor_text::completion::LspSource;
-use refractor_base::language::Language;
 use crate::tree_menu::Action as TreeAction;
 use crate::tree_ops::{self, FileClipboard};
 use crate::tree_prompt::TreePrompt;
@@ -712,7 +711,7 @@ impl Workspace {
                     let _ = auto_save.edited(&doc);
                 }
             }));
-            if doc.language == Language::Rust {
+            if self.lsp.supports(&remapped) {
                 self.lsp
                     .open(&remapped, &doc.controller, Rc::clone(&notify));
                 doc.set_completions(LspSource::new(self.lsp.clone(), remapped.clone()));

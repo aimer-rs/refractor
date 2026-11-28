@@ -52,7 +52,10 @@ pub fn is_the_name_itself(
     if place.path != path {
         return None;
     }
-    let (start, end) = (lsp.byte_of(text, place.at), lsp.byte_of(text, place.end));
+    let (start, end) = (
+        lsp.byte_of_for(path, text, place.at),
+        lsp.byte_of_for(path, text, place.end),
+    );
     (start..=end).contains(&offset).then_some(start)
 }
 

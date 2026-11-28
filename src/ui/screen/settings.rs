@@ -1,9 +1,14 @@
 mod choice;
+mod lsp_detail;
+mod lsp_list;
+mod lsp_mappings;
+mod lsp_section;
 mod setting_row;
 mod sidebar;
 mod stepper;
 
 use self::choice::Choice;
+use self::lsp_section::LspSettingsSection;
 use self::setting_row::{section_heading, setting_row};
 use self::sidebar::SettingsSidebar;
 use self::stepper::Stepper;
@@ -25,14 +30,16 @@ pub(self) enum SettingsSection {
     Editor,
     Saving,
     Appearance,
+    LanguageServers,
 }
 
 impl SettingsSection {
     /// The sections, in the order the navigation rail lists them.
-    pub const ALL: [SettingsSection; 3] = [
+    pub const ALL: [SettingsSection; 4] = [
         SettingsSection::Editor,
         SettingsSection::Saving,
         SettingsSection::Appearance,
+        SettingsSection::LanguageServers,
     ];
 
     pub fn label(self) -> &'static str {
@@ -40,6 +47,7 @@ impl SettingsSection {
             SettingsSection::Editor => "Editor",
             SettingsSection::Saving => "Saving",
             SettingsSection::Appearance => "Appearance",
+            SettingsSection::LanguageServers => "Language Servers",
         }
     }
 
@@ -48,6 +56,7 @@ impl SettingsSection {
             SettingsSection::Editor => Icons::CODE,
             SettingsSection::Saving => Icons::SAVE,
             SettingsSection::Appearance => Icons::PALETTE,
+            SettingsSection::LanguageServers => Icons::CPU,
         }
     }
 }
@@ -83,7 +92,19 @@ impl State<SettingsPage> for SettingsPageState {
             updater.set_state(move |state| state.section = next);
         });
 
-        let content = section_content(section, ctx, theme);
+        let right_pane: AnyWidget = if section == SettingsSection::LanguageServers {
+            Container::new()
+                .color(theme.editor)
+                .child(LspSettingsSection)
+                .boxed()
+        } else {
+            let content = section_content(section, ctx, theme);
+            Container::new()
+                .color(theme.editor)
+                .padding(pad(20, 28, 20, 28))
+                .child(Scrollable::new().child(content))
+                .boxed()
+        };
 
         SizedBox::new()
             .width(Dimension::Percent(100.0))
@@ -92,14 +113,7 @@ impl State<SettingsPage> for SettingsPageState {
                 Row::new().children([
                     SettingsSidebar::new(section, on_select).boxed(),
                     rule::vertical(theme.divider).boxed(),
-                    Expanded::new()
-                        .child(
-                            Container::new()
-                                .color(theme.editor)
-                                .padding(pad(20, 28, 20, 28))
-                                .child(Scrollable::new().child(content)),
-                        )
-                        .boxed(),
+                    Expanded::new().child(right_pane).boxed(),
                 ]),
             )
     }
@@ -112,6 +126,7 @@ fn section_content(section: SettingsSection, ctx: &BuildContext, theme: CodeThem
         SettingsSection::Editor => editor_rows(ctx, store, theme),
         SettingsSection::Saving => saving_rows(ctx, store, theme),
         SettingsSection::Appearance => appearance_rows(ctx, store, theme),
+        SettingsSection::LanguageServers => vec![LspSettingsSection.boxed()],
     });
     Column::new().children(rows)
 }
@@ -285,7 +300,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_sections_cover_editor_saving_and_appearance_in_order() {
+    fn settings_sections_cover_editor_saving_appearance_and_language_servers_in_order() {
         assert_eq!(SettingsSection::default(), SettingsSection::Editor);
         assert_eq!(
             SettingsSection::ALL,
@@ -293,11 +308,12 @@ mod tests {
                 SettingsSection::Editor,
                 SettingsSection::Saving,
                 SettingsSection::Appearance,
+                SettingsSection::LanguageServers,
             ]
         );
         assert_eq!(
             SettingsSection::ALL.map(SettingsSection::label),
-            ["Editor", "Saving", "Appearance"]
+            ["Editor", "Saving", "Appearance", "Language Servers"]
         );
     }
 }
