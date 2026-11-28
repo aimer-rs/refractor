@@ -26,7 +26,7 @@ aimer = { path = "../aimer" }
 saltty = { path = "../Saltty", features = ["lib"] }
 # saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
 
-arborium = { version = "2.18.0", default-features = false, features = ["all-languages"] }
+arborium = { version = "2.18.0", default-features = false, features = ["lang-toml", "lang-rust", "lang-regex"] }
 lsp-types = "=0.97.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.149"
