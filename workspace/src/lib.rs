@@ -4,6 +4,7 @@
 //! It is the one that knows all the other crates, and none of what draws; the models of the menus and prompts that the editor asks
 //! the workspace for are here, as they are what it is asked in.
 
+pub mod actions;
 pub mod recent_workspaces;
 pub mod run_anything;
 pub mod session;

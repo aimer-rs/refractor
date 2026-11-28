@@ -16,7 +16,7 @@ use aimer::Venus;
 
 use super::files::split_position;
 use super::{
-    Action, FileHit, FileIndex, Found, Hit, Parts, Pattern, Preview, Tab, Target, TextSearch,
+    FileHit, FileIndex, Found, Hit, Parts, Pattern, Preview, Tab, Target, TextSearch,
 };
 use refractor_base::redraw::Redraw;
 use refractor_lsp::Lsp;
@@ -300,9 +300,6 @@ impl Search {
         if pattern.is_empty() {
             self.publish();
             return;
-        }
-        if tab.wants_actions() {
-            self.state.borrow_mut().parts.actions = Action::find(&pattern);
         }
         self.publish();
         if tab.wants_files() {

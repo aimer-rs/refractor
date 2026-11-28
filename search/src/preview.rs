@@ -36,7 +36,6 @@ impl Preview {
         let (path, line) = match target {
             Target::File { path, at } => (path, at.map(|(line, _)| line)),
             Target::Place(place) => (&place.path, Some(place.at.line as usize + 1)),
-            Target::Action(_) => return None,
         };
         let (first, lines) = window(path, line)?;
         let focus = line.filter(|line| (first..first + lines.len()).contains(line));

@@ -15,14 +15,14 @@ each responsibility. The folder has the short name and the package keeps the `re
 
 | Crate (folder) | Owns |
 |---|---|
-| `refractor-base` (`base/`) | settings, the file tree rows, `Language`, `Redraw`, and `Scratch` (a temporary folder, behind `test-util`) |
+| `refractor-base` (`base/`) | settings, the file tree rows, `Language`, `Redraw`, `cli_install` (the `refractor` and `refrac` shell script, from `scripts/refractor`), and `Scratch` (a temporary folder, behind `test-util`) |
 | `refractor-lsp` (`lsp/`) | the language server client and `cfg_target`; `fake` (a scripted server) behind `test-util` |
 | `refractor-git` (`vcs/`) | status, diffs, the log and its graph, commits |
-| `refractor-search` (`search/`) | the file index, fuzzy matching, text search, actions |
+| `refractor-search` (`search/`) | the file index, fuzzy matching, text search |
 | `refractor-docs` (`docs/`) | doc comments, Markdown, the font families (registering the font files stays in the app) |
 | `refractor-text` (`text/`) | `Document`, syntax, completion, editing rules, find, diffs of text, file sync, auto-save |
 | `refractor-cargo` (`manifest/`) | `Cargo.toml` and the other tool configuration files |
-| `refractor-workspace` (`workspace/`) | the open folder: tabs, the tree, session, watchers, shells, and the menu and prompt state it is asked in |
+| `refractor-workspace` (`workspace/`) | the open folder: tabs, the tree, session, watchers, shells, the actions Run Anything lists after `:`, and the menu and prompt state it is asked in |
 | `refractor-ui` (`ui/`) | everything that draws: the app shell, the screens, the editor and its panels |
 
 - Dependencies point downward only: `base` ← `lsp`, `git`, `docs` ← `search`, `text` ← `cargo` ← `workspace` ← `ui` ← the app.

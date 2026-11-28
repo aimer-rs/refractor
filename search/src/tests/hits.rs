@@ -61,7 +61,6 @@ fn parts() -> Parts {
             symbol("RequestExt", SymbolKind::Trait, None),
         ],
         files: vec![file("request.rs", "src")],
-        actions: vec![],
         text: vec![text("/p/src/a.rs", 12, "let request = 1;")],
         pattern: Pattern::new("request"),
         at: None,
@@ -93,7 +92,6 @@ fn each_tab_shows_its_own_kind_of_hit() {
     assert_eq!(titles(&Tab::Symbols.combine(&parts)), ["request"]);
     assert_eq!(titles(&Tab::Files.combine(&parts)), ["request.rs"]);
     assert_eq!(titles(&Tab::Text.combine(&parts)), ["let request = 1;"]);
-    assert!(Tab::Actions.combine(&parts).is_empty());
 }
 
 #[test]
@@ -210,7 +208,7 @@ fn stepping_through_the_tabs_goes_round_the_ends() {
     assert_eq!(Tab::Text.step(1), Tab::All);
     assert_eq!(Tab::All.step(-1), Tab::Text);
     assert_eq!(Tab::Files.step(-1), Tab::Types);
-    assert_eq!(Tab::Files.step(6), Tab::Files);
+    assert_eq!(Tab::Files.step(5), Tab::Files);
 }
 
 #[test]
@@ -219,9 +217,9 @@ fn the_tabs_have_titles_and_the_first_is_all() {
     let titles: Vec<_> = Tab::ALL.iter().map(|tab| tab.title()).collect();
     assert_eq!(
         titles,
-        ["All", "Types", "Files", "Symbols", "Actions", "Text"]
+        ["All", "Types", "Files", "Symbols", "Text"]
     );
     assert!(Tab::All.wants_text() && Tab::Text.wants_text() && !Tab::Files.wants_text());
     assert!(Tab::All.wants_symbols() && Tab::Types.wants_symbols() && Tab::Symbols.wants_symbols());
-    assert!(!Tab::Actions.wants_symbols());
+    assert!(!Tab::Files.wants_symbols());
 }

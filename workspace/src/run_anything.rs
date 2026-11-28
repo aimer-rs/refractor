@@ -34,6 +34,8 @@ pub enum CommandIcon {
     Folder,
     File,
     Shell,
+    /// An action of the editor, listed when what is typed starts with `:` (see [`crate::actions::Action`]).
+    Action,
 }
 
 /// Source of a completion entry in the Run Anything list.

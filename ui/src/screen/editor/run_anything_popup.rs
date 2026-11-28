@@ -1,6 +1,9 @@
 //! The floating Run Anything dialog (`DoubleCtrl`): command input with real dynamic completions,
 //! command category icons, workspace-scoped recent history, fixed anchor + drag matching
 //! `SearchPopup`, and full keyboard navigation (`Up`/`Down`/`PageUp`/`PageDown`/`Tab`/`Return`).
+//!
+//! What is typed is a command, unless it starts with `:`: then it is looked for among the actions of the editor
+//! (`:Close Workspace`), and `Return` does the one that is chosen. `Cmd+Shift+:` opens it with the `:` typed.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -22,14 +25,18 @@ use aimer::{
     StateUpdater, StateView, StatefulWidget, Text, TextSpan, Vec2d, Venus, Widget, ZeroSizedBox,
 };
 
+use refractor_search::Match;
+use refractor_workspace::actions::{Action, ActionId};
 use refractor_workspace::workspace::Workspace;
 use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind};
 use crate::components::icon::icon;
+use crate::components::mode_icon::ModeIcon;
 use crate::components::pad::pad;
 use crate::components::popup::Popup;
 use crate::components::rule;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use super::run_action;
 
 /// Floating Run Anything card anchored and draggable like `SearchPopup`.
 #[derive(Clone, StatefulWidget)]
@@ -38,6 +45,8 @@ pub struct RunAnythingPopup {
     workspace_name: String,
     recent: Vec<String>,
     on_close: Rc<dyn Fn()>,
+    /// What is typed when it opens: `:` for it to list the actions.
+    initial: String,
 }
 
 impl RunAnythingPopup {
@@ -63,7 +72,14 @@ impl RunAnythingPopup {
             workspace_name,
             recent,
             on_close,
+            initial: String::new(),
         }
+    }
+
+    /// Opens with `text` typed, the caret after it.
+    pub fn query(mut self, text: &str) -> Self {
+        self.initial = text.to_owned();
+        self
     }
 
     const fn list_height() -> f32 {
@@ -92,6 +108,7 @@ struct RunAnythingPopupState {
     workspace_name: String,
     recent: Vec<String>,
     on_close: Rc<dyn Fn()>,
+    initial: String,
     controller: TextEditingController,
     focus: FocusNode,
     scroll: ScrollController,
@@ -102,6 +119,8 @@ struct RunAnythingPopupState {
     probed: HashSet<String>,
     query: String,
     entries: Vec<CommandEntry>,
+    /// The actions that fit what is typed after the `:`; empty while what is typed is a command.
+    actions: Vec<(Action, Match)>,
     /// Highlighted row (`Some(0)` when input is empty and recent history exists so
     /// `DoubleCtrl -> Enter` re-runs the latest command; cleared to `None` while typing so `Enter`
     /// runs the typed command verbatim unless the user selects a completion with `Up`/`Down`).
@@ -110,6 +129,13 @@ struct RunAnythingPopupState {
 
 impl RunAnythingPopupState {
     fn recompute_entries(&mut self) {
+        if let Some(typed) = Action::query(&self.query) {
+            self.actions = Action::list(typed);
+            self.entries.clear();
+            self.selected = (!self.actions.is_empty()).then_some(0);
+            return;
+        }
+        self.actions.clear();
         self.entries = run_anything::complete_command(
             &self.query,
             &self.recent,
@@ -131,7 +157,19 @@ impl RunAnythingPopupState {
         self.scroll.jump_to(Vec2d { x: 0.0, y: 0.0 });
     }
 
+    /// Types `text` in the field, the caret after it, and lists what fits it.
+    fn type_text(&mut self, text: &str) {
+        let len = text.len();
+        self.controller.set_text(text);
+        self.controller.select_bytes(len, len);
+        self.refresh_entries(text.to_owned());
+    }
+
     fn maybe_probe_subcommands(&mut self) {
+        // What follows a `:` is the title of an action, not a program to ask for its subcommands.
+        if Action::query(&self.query).is_some() {
+            return;
+        }
         let Some(prog) = run_anything::active_program_for_args(&self.query).map(str::to_owned)
         else {
             return;
@@ -175,7 +213,7 @@ impl RunAnythingPopupState {
     }
 
     fn step_selection(&mut self, delta: isize) {
-        let len = self.entries.len();
+        let len = self.entries.len() + self.actions.len();
         if len == 0 {
             self.selected = None;
             return;
@@ -193,6 +231,13 @@ impl RunAnythingPopupState {
     /// caret to the end so the user can edit or append arguments.
     fn complete_selected(&mut self) {
         let idx = self.selected.unwrap_or(0);
+        if Action::query(&self.query).is_some() {
+            if let Some((action, _)) = self.actions.get(idx) {
+                let completed = format!("{}{}", Action::PREFIX, action.title);
+                self.type_text(&completed);
+            }
+            return;
+        }
         let Some(entry) = self.entries.get(idx) else {
             return;
         };
@@ -200,13 +245,21 @@ impl RunAnythingPopupState {
         if entry.kind == CommandKind::Executable && !completed.ends_with(' ') {
             completed.push(' ');
         }
-        let len = completed.len();
-        self.controller.set_text(&completed);
-        self.controller.select_bytes(len, len);
-        self.refresh_entries(completed);
+        self.type_text(&completed);
+    }
+
+    /// The action that `Return` does: the one that is chosen, when what is typed asks for the actions.
+    fn chosen_action(&self) -> Option<ActionId> {
+        Action::query(&self.query)?;
+        let (action, _) = self.actions.get(self.selected?)?;
+        Some(action.id)
     }
 
     fn chosen_command(&self) -> Option<String> {
+        // What starts with the prefix is never run: it is looked for among the actions.
+        if Action::query(&self.query).is_some() {
+            return None;
+        }
         if let Some(idx) = self.selected
             && let Some(entry) = self.entries.get(idx)
         {
@@ -249,11 +302,12 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
             &widget.root,
         );
         let selected = (!entries.is_empty()).then_some(0);
-        Self {
+        let mut state = Self {
             root: widget.root,
             workspace_name: widget.workspace_name,
             recent: widget.recent,
             on_close: widget.on_close,
+            initial: widget.initial,
             controller: TextEditingController::new(),
             focus: FocusNode::new(),
             scroll: ScrollController::new(),
@@ -264,8 +318,14 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
             probed: HashSet::new(),
             query: String::new(),
             entries,
+            actions: Vec::new(),
             selected,
+        };
+        if !state.initial.is_empty() {
+            let initial = state.initial.clone();
+            state.type_text(&initial);
         }
+        state
     }
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
@@ -309,6 +369,13 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
 
     fn adopt_config_from(&mut self, new: Self) {
         self.on_close = new.on_close;
+        // Asked to open again, but for the other start (`:` after the shortcut of the commands, or the other way
+        // round): what is typed goes to it.
+        if new.initial != self.initial {
+            let text = new.initial.clone();
+            self.initial = new.initial;
+            self.type_text(&text);
+        }
     }
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
@@ -357,7 +424,11 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     let store = store.clone();
                     let on_close = Rc::clone(&on_close);
                     updater.set_state(move |state| {
-                        if let Some(cmd) = state.chosen_command() {
+                        if let Some(action) = state.chosen_action() {
+                            // Shut first: what an action does can rebuild what the popup is part of.
+                            on_close();
+                            run_action::run(&store, action);
+                        } else if let Some(cmd) = state.chosen_command() {
                             store.update(|space| space.run_command_in_terminal(&cmd));
                             on_close();
                         }
@@ -415,7 +486,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
             .controller(this.controller.clone())
             .focus_node(this.focus.clone())
             .auto_focus(true)
-            .hint("Type a command to run…")
+            .hint("Type anything to run...")
             .hint_style(fonts::ui().font_size(14).color(theme.muted))
             .text_style(fonts::ui().font_size(14).color(theme.text))
             .decoration(Color::Transparent)
@@ -438,7 +509,15 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     .gaps(LayoutSpacing::all(6))
                     .children([
                         // SizedBox::new().width(6).notype(),
-                        icon(Icons::TERMINAL, 13, theme.marker).boxed(),
+                        // The terminal for a command, and the fast-forward while what is typed is for an action.
+                        ModeIcon::new(
+                            Icons::TERMINAL,
+                            Icons::FAST_FORWARD,
+                            13,
+                            theme.marker,
+                            Action::query(&this.query).is_some(),
+                        )
+                        .boxed(),
                         Expanded::new()
                             .child(
                                 SizedBox::new()
@@ -449,7 +528,56 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     ]),
             );
 
-        let list_content: AnyWidget = if this.entries.is_empty() {
+        let list_content: AnyWidget = if let Some(typed) = Action::query(&this.query) {
+            if this.actions.is_empty() {
+                Container::new()
+                    .padding(pad(12, 14, 12, 14))
+                    .child(
+                        Text::new(format!("No action fits “{}”", typed.trim()))
+                            .text_style(fonts::ui().font_size(12).color(theme.muted)),
+                    )
+                    .boxed()
+            } else {
+                let rows: Vec<AnyWidget> = this
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (action, found))| {
+                        let run_store = store.clone();
+                        let run_close = Rc::clone(&on_close);
+                        let id = action.id;
+                        command_row_widget(
+                            CommandIcon::Action,
+                            action.title.to_owned(),
+                            found.ranges.clone(),
+                            action.group.to_owned(),
+                            false,
+                            this.selected == Some(idx),
+                            theme,
+                            move || {
+                                run_close();
+                                run_action::run(&run_store, id);
+                            },
+                        )
+                        .boxed()
+                    })
+                    .collect();
+                Scrollable::new()
+                    .controller(this.scroll.clone())
+                    .vertical_scroll_bar(None)
+                    .child(
+                        Container::new()
+                            .padding(pad(
+                                RunAnythingPopup::LIST_PAD,
+                                4,
+                                RunAnythingPopup::LIST_PAD,
+                                4,
+                            ))
+                            .child(Column::new().gaps(LayoutSpacing::vertical(1)).children(rows)),
+                    )
+                    .boxed()
+            }
+        } else if this.entries.is_empty() {
             let trimmed = this.query.trim().to_owned();
             if trimmed.is_empty() {
                 Container::new()
@@ -475,7 +603,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         format!("Run “{trimmed}”"),
                         Vec::new(),
                         "Run command".to_owned(),
-                        CommandKind::Executable,
+                        false,
                         true,
                         theme,
                         move || {
@@ -499,7 +627,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         entry.command.clone(),
                         entry.matched.clone(),
                         entry.detail.clone(),
-                        entry.kind,
+                        entry.kind == CommandKind::Recent,
                         this.selected == Some(idx),
                         theme,
                         move || {
@@ -541,9 +669,11 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     .child(
                         Row::new()
                             .vertical_alignment(BoxAlignment::Center)
-                            .children([Text::new(
-                                "↑↓ select · Tab complete · Return run · Esc close",
-                            )
+                            .children([Text::new(if Action::query(&this.query).is_some() {
+                                "↑↓ select | Tab complete | Return do action | Esc close"
+                            } else {
+                                "↑↓ select | Tab complete · Return run | : actions | Esc close"
+                            })
                             .text_style(fonts::ui().font_size(11).color(theme.muted))
                             .boxed()]),
                     ),
@@ -620,6 +750,7 @@ fn icon_for(kind: CommandIcon, theme: &CodeTheme) -> (&'static aimer::StaticSvg,
         CommandIcon::Folder => (Icons::FOLDER, theme.muted),
         CommandIcon::File => (Icons::FILE, theme.muted),
         CommandIcon::Shell => (Icons::TERMINAL, theme.muted),
+        CommandIcon::Action => (Icons::ZAP, theme.marker),
     }
 }
 
@@ -659,7 +790,7 @@ fn command_row_widget(
     command: String,
     matched: Vec<Range<usize>>,
     detail: String,
-    kind: CommandKind,
+    recent: bool,
     selected: bool,
     theme: CodeTheme,
     on_press: impl Fn() + 'static,
@@ -678,7 +809,7 @@ fn command_row_widget(
             };
             let span = highlighted_command_span(&command, &matched, &theme);
             let mut right_cells: Vec<AnyWidget> = Vec::new();
-            if kind == CommandKind::Recent {
+            if recent {
                 right_cells.push(icon(Icons::CLOCK, 11, theme.muted).boxed());
             }
             right_cells.push(
@@ -764,5 +895,89 @@ mod tests {
         state.complete_selected();
         assert_eq!(state.controller.value().text(), "cargo ");
         assert_eq!(state.query, "cargo ");
+    }
+
+    fn opened(initial: &str) -> RunAnythingPopupState {
+        let scratch = Scratch::new("run-anything-actions");
+        RunAnythingPopupState::create(
+            RunAnythingPopup::new(
+                scratch.0.clone(),
+                "demo".to_owned(),
+                vec!["git status".to_owned()],
+                Rc::new(|| {}),
+            )
+            .query(initial),
+        )
+    }
+
+    fn titles(state: &RunAnythingPopupState) -> Vec<&'static str> {
+        state.actions.iter().map(|(action, _)| action.title).collect()
+    }
+
+    #[test]
+    fn the_actions_are_listed_only_when_what_is_typed_starts_with_the_prefix() {
+        let mut state = opened("");
+        assert!(state.actions.is_empty(), "the history is listed, no action");
+        state.refresh_entries("close".to_owned());
+        assert!(state.actions.is_empty(), "no prefix, no action");
+        assert_eq!(state.chosen_action(), None);
+
+        state.refresh_entries(":".to_owned());
+        assert_eq!(state.actions.len(), Action::ALL.len(), "the prefix alone lists them all");
+        assert!(state.entries.is_empty(), "no command beside the actions");
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.chosen_action(), Some(ActionId::OpenSettings));
+
+        state.refresh_entries(":Close Workspace".to_owned());
+        assert_eq!(titles(&state)[0], "Close Workspace");
+        assert_eq!(state.chosen_action(), Some(ActionId::CloseWorkspace));
+        assert_eq!(state.chosen_command(), None, "an action is never run as a command");
+
+        state.refresh_entries(":zzzz".to_owned());
+        assert!(state.actions.is_empty());
+        assert_eq!(state.chosen_action(), None, "nothing fits, so Return does nothing");
+
+        state.refresh_entries("git".to_owned());
+        assert!(state.actions.is_empty(), "back to the commands once the prefix is gone");
+        assert!(!state.entries.is_empty());
+    }
+
+    #[test]
+    fn the_arrows_and_tab_work_on_the_actions() {
+        let mut state = opened(":");
+        state.step_selection(1);
+        assert_eq!(state.selected, Some(1));
+        assert_eq!(state.chosen_action(), Some(Action::ALL[1].id));
+        state.step_selection(-2);
+        assert_eq!(state.selected, Some(Action::ALL.len() - 1), "going up from the first goes round");
+
+        state.refresh_entries(":problems".to_owned());
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), ":Toggle Problems Panel");
+        assert_eq!(state.query, ":Toggle Problems Panel");
+        assert_eq!(state.chosen_action(), Some(ActionId::ToggleProblems));
+    }
+
+    #[test]
+    fn it_opens_with_what_it_was_asked_to_start_with() {
+        let state = opened(":");
+        assert_eq!(state.controller.value().text(), ":");
+        assert_eq!(state.actions.len(), Action::ALL.len());
+        assert_eq!(state.selected, Some(0));
+
+        let state = opened("");
+        assert_eq!(state.controller.value().text(), "");
+        assert_eq!(state.selected, Some(0), "the latest command, as before");
+    }
+
+    #[test]
+    fn asking_again_for_the_other_start_switches_what_is_typed() {
+        let mut state = opened("");
+        state.adopt_config_from(RunAnythingPopupState::create(
+            RunAnythingPopup::new(PathBuf::new(), String::new(), Vec::new(), Rc::new(|| {}))
+                .query(":"),
+        ));
+        assert_eq!(state.controller.value().text(), ":");
+        assert_eq!(state.actions.len(), Action::ALL.len());
     }
 }

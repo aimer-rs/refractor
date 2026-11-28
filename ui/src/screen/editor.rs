@@ -29,6 +29,7 @@ mod progress_bar;
 mod rename_card;
 mod run_anything_layer;
 mod run_anything_popup;
+mod run_action;
 mod search_go;
 mod search_layer;
 mod search_popup;

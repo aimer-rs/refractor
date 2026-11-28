@@ -82,7 +82,6 @@ fn mark(hit: &Hit, theme: &CodeTheme) -> AnyWidget {
     match &hit.kind {
         Kind::File => material(file_icon(&hit.title), 16).boxed(),
         Kind::Text => icon(Icons::TEXT_SEARCH, 15, theme.muted).boxed(),
-        Kind::Action => icon(Icons::ZAP, 15, theme.muted).boxed(),
         Kind::Symbol(kind) => Badge::new(Glyph::of(kind.item_kind())).boxed(),
     }
 }

@@ -1,10 +1,8 @@
-use super::search_go::{self, Later};
+use super::search_go;
 use super::search_preview::{self, SearchPreview};
 use super::search_row::{ROW_HEIGHT, SearchRow};
 use super::search_tabs::{self, SearchTabs};
-use refractor_workspace::workspace::{
-    Workspace, notifier, open_git_commit, open_git_push, refresh_status,
-};
+use refractor_workspace::workspace::{Workspace, notifier};
 use refractor_search::{Hit, Search, Tab};
 use crate::components::icon::icon;
 use crate::components::popup::Popup;
@@ -273,7 +271,7 @@ impl State<SearchPopup> for SearchPopupState {
         // The hits, or the words that say why there are none.
         let body: AnyWidget = if hits.is_empty() {
             let words = if search.query().trim().is_empty() {
-                "Type to search files, definitions, actions and text".to_owned()
+                "Type to search files, definitions and text".to_owned()
             } else if search.busy() {
                 "Searching\u{2026}".to_owned()
             } else {
@@ -468,15 +466,7 @@ fn this_scroll_to_top(scroll: &ScrollController) {
 fn go_to(hit: Hit, store: &ProviderHandle<Workspace>, close: &dyn Fn()) {
     close();
     let notify = notifier(store);
-    let mut later = Later::Nothing;
-    store.update(|space| later = search_go::apply(space, &hit, notify));
-    match later {
-        Later::Nothing => {}
-        Later::Save => super::save_active(store),
-        Later::Reload => refresh_status(store),
-        Later::GitCommit => open_git_commit(store),
-        Later::GitPush => open_git_push(store),
-    }
+    store.update(|space| search_go::apply(space, &hit, notify));
 }
 
 #[cfg(test)]

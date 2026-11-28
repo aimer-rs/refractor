@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use super::*;
 use refractor_lsp::{Place, Position};
-use crate::ActionId;
 use crate::scratch::Scratch;
 
 fn numbered(count: usize) -> String {
@@ -84,9 +83,8 @@ fn a_line_past_the_end_shows_the_end_with_nothing_chosen() {
 }
 
 #[test]
-fn nothing_is_shown_for_an_action_a_missing_file_an_empty_file_or_a_huge_one() {
+fn nothing_is_shown_for_a_missing_file_an_empty_file_or_a_huge_one() {
     let dir = Scratch::new("preview-none");
-    assert!(Preview::of(&Target::Action(ActionId::SaveFile)).is_none());
     assert!(Preview::of(&at(dir.path().join("gone.txt"), 1)).is_none());
     assert!(Preview::of(&at(dir.file("empty.txt", ""), 1)).is_none());
     let huge = dir.file("huge.txt", vec![b'x'; (Preview::LARGEST_FILE + 1) as usize]);

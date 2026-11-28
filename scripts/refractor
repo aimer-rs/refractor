@@ -1,0 +1,69 @@
+#!/bin/sh
+# refractor-cli-launcher (the installer looks for this line to know a file is its own)
+#
+# Opens Refractor from the terminal:
+#
+#   refractor .                 the current folder
+#   refractor /path/to/project  another folder
+#   refractor path/to/file.rs   a file (its folder opens too, when no folder is open yet)
+#   refractor                   just the app
+#
+# `refrac` is the same command under a shorter name. Set REFRACTOR_APP to a path of an app bundle
+# when it is not where macOS finds an app called "Refractor" (for instance a build in builds/macos/build).
+set -eu
+
+# The app to open. "Refractor" is looked up by name, as macOS finds an app. The shell script that the app installs
+# for itself puts the path of the app that installed it here instead.
+DEFAULT_APP=Refractor
+
+if [ "$(uname -s)" != Darwin ]; then
+    echo "refractor: this launcher is for macOS" >&2
+    exit 1
+fi
+
+case "${1:-}" in
+-h | --help)
+    echo "usage: refractor [path ...]   (a folder or a file; '.' is the current folder)"
+    exit 0
+    ;;
+--) shift ;;
+esac
+
+# Prints the absolute path of $1 with symlinks resolved. `open` hands the app a process whose working
+# folder is not the terminal's, so a relative path or `.` would mean something else there.
+absolute() {
+    if [ -d "$1" ]; then
+        (cd -- "$1" && pwd -P)
+    elif [ -e "$1" ]; then
+        dir=$(cd -- "$(dirname -- "$1")" && pwd -P)
+        printf '%s/%s\n' "${dir%/}" "$(basename -- "$1")"
+    else
+        return 1
+    fi
+}
+
+# Replaces each argument by its absolute path, in order (the arguments rotate through "$@", which
+# keeps names with spaces whole). Nothing is opened when one of them does not exist.
+missing=0
+count=$#
+while [ "$count" -gt 0 ]; do
+    path=$1
+    shift
+    count=$((count - 1))
+    if resolved=$(absolute "$path"); then
+        set -- "$@" "$resolved"
+    else
+        echo "refractor: $path: no such file or folder" >&2
+        missing=1
+    fi
+done
+[ "$missing" -eq 0 ] || exit 1
+
+app=${REFRACTOR_APP:-}
+if [ -z "$app" ]; then
+    app=$DEFAULT_APP
+    # An app that is not where it was (moved, or deleted) is looked for by name instead.
+    case $app in /*) [ -e "$app" ] || app=Refractor ;; esac
+fi
+
+exec open -a "$app" "$@"

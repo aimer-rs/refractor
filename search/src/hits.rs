@@ -3,7 +3,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use super::actions::{Action, ActionId};
 use super::{FileHit, Pattern, TextHit};
 use refractor_lsp::{Place, Symbol, SymbolKind};
 
@@ -13,17 +12,15 @@ pub enum Tab {
     Types,
     Files,
     Symbols,
-    Actions,
     Text,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
+    pub const ALL: [Tab; 5] = [
         Tab::All,
         Tab::Types,
         Tab::Files,
         Tab::Symbols,
-        Tab::Actions,
         Tab::Text,
     ];
     /// How many names, and how many lines of text, the All tab lists at most: it is a glance over everything, and each of the
@@ -37,7 +34,6 @@ impl Tab {
             Tab::Types => "Types",
             Tab::Files => "Files",
             Tab::Symbols => "Symbols",
-            Tab::Actions => "Actions",
             Tab::Text => "Text",
         }
     }
@@ -65,18 +61,12 @@ impl Tab {
     pub fn wants_files(self) -> bool {
         matches!(self, Tab::All | Tab::Files)
     }
-
-    /// Whether the tab lists actions.
-    pub fn wants_actions(self) -> bool {
-        matches!(self, Tab::All | Tab::Actions)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     File,
     Symbol(SymbolKind),
-    Action,
     Text,
 }
 
@@ -87,7 +77,6 @@ pub enum Target {
         at: Option<(usize, usize)>,
     },
     Place(Place),
-    Action(ActionId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,7 +94,6 @@ pub struct Parts {
     pub root: PathBuf,
     pub symbols: Vec<Symbol>,
     pub files: Vec<FileHit>,
-    pub actions: Vec<(Action, super::Match)>,
     pub text: Vec<TextHit>,
     pub pattern: Pattern,
     /// The line and column typed after the path (`path:line:column`), which the files are gone to.
@@ -153,17 +141,6 @@ impl Hit {
                 at,
             },
             score: file.score,
-        }
-    }
-
-    fn of_action((action, found): &(Action, super::Match)) -> Self {
-        Self {
-            kind: Kind::Action,
-            title: action.title.to_owned(),
-            marked: found.ranges.clone(),
-            detail: action.group.to_owned(),
-            target: Target::Action(action.id),
-            score: found.score,
         }
     }
 
@@ -219,11 +196,6 @@ impl Tab {
                 .iter()
                 .map(|file| Hit::of_file(file, parts.at))
                 .collect(),
-            Tab::Actions => parts
-                .actions
-                .iter()
-                .map(Hit::of_action)
-                .collect(),
             Tab::Text => text(usize::MAX).collect(),
             Tab::All => {
                 let mut names: Vec<Hit> = parts
@@ -236,7 +208,6 @@ impl Tab {
                             .iter()
                             .map(|file| Hit::of_file(file, parts.at)),
                     )
-                    .chain(parts.actions.iter().map(Hit::of_action))
                     .collect();
                 by_score(&mut names);
                 names.truncate(Self::NAMES_IN_ALL);

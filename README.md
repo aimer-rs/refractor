@@ -26,6 +26,17 @@ A code editor built with the  [Aimer](https://github.com/aimer-rs/aimer) framewo
 [Aimer](https://github.com/aimer-rs/aimer) developer teams is using it for build the Aimer UI framework.
 
 
+## Open it from the terminal
+
+```sh
+scripts/install-cli.sh              # installs `refractor` and `refrac` into ~/.local/bin
+refractor .                         # the current folder
+refrac /path/to/project             # another folder (or a file)
+```
+
+Use `--bin-dir /usr/local/bin` to install somewhere else and `--uninstall` to remove it. It needs `Refractor.app` where
+macOS can find it (`/Applications`); set `REFRACTOR_APP=/path/to/Refractor.app` for any other build. macOS only for now.
+
 ## Screenshots
 
 ![Rust Codes](assets/rust_code_screeenshot.png)

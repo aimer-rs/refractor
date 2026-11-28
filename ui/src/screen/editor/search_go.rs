@@ -1,27 +1,12 @@
-//! What choosing a hit of the search does: goes to the file, the line or the definition, or does the action.
+//! What choosing a hit of the search does: goes to the file, the line or the definition.
 
-use refractor_search::{ActionId, Hit, Target};
+use refractor_search::{Hit, Target};
 use refractor_workspace::workspace::Workspace;
 use std::rc::Rc;
 
-/// What is left to do after a hit was applied to the workspace, which the workspace cannot do by itself: it is told by what
-/// reads the disk, which is not done inside an update of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Later {
-    Nothing,
-    /// Save the file that is shown.
-    Save,
-    /// Read the folder again for what is on disk, and what git says of it.
-    Reload,
-    /// Open the Git Commit modal.
-    GitCommit,
-    /// Open the Git Push modal.
-    GitPush,
-}
-
-/// Does what choosing `hit` asks of the workspace: opens the file it is in and shows where it is, or does the action.
+/// Does what choosing `hit` asks of the workspace: opens the file it is in and shows where it is.
 /// A file that cannot be opened is not gone to, and the workspace is as it was.
-pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) -> Later {
+pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) {
     match &hit.target {
         Target::File { path, at: None } => {
             let _ = space.open(path, notify);
@@ -40,23 +25,7 @@ pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) -> Later {
         Target::Place(place) => {
             let _ = space.go_to_place(place, notify);
         }
-        Target::Action(action) => match action {
-            ActionId::OpenSettings => space.open_settings(),
-            ActionId::CloseWorkspace => space.close_workspace(),
-            ActionId::ToggleProblems => space.toggle_problems(),
-            ActionId::ToggleTerminal => space.toggle_terminal(),
-            ActionId::NewTerminal => space.new_terminal(),
-            ActionId::CollapseFolders => space.collapse_all(),
-            ActionId::SaveFile => return Later::Save,
-            ActionId::ReloadFolder => {
-                space.refresh();
-                return Later::Reload;
-            }
-            ActionId::GitCommit => return Later::GitCommit,
-            ActionId::GitPush => return Later::GitPush,
-        },
     }
-    Later::Nothing
 }
 
 #[cfg(test)]
@@ -86,7 +55,7 @@ mod tests {
         let dir = Scratch::new("go-file");
         let a = dir.file("a.txt", "one\n");
         let mut space = Workspace::new(dir.0.clone());
-        let later = apply(
+        apply(
             &mut space,
             &hit(
                 Target::File {
@@ -97,7 +66,6 @@ mod tests {
             ),
             notify(),
         );
-        assert_eq!(later, Later::Nothing);
         assert_eq!(space.active_document().expect("shown").path, a);
     }
 
@@ -150,28 +118,7 @@ mod tests {
             path: dir.0.join("gone.txt"),
             at: Some((1, 0)),
         };
-        assert_eq!(
-            apply(&mut space, &hit(target, 0..1), notify()),
-            Later::Nothing
-        );
+        apply(&mut space, &hit(target, 0..1), notify());
         assert!(space.documents.is_empty());
-    }
-
-    #[test]
-    fn the_actions_of_the_workspace_are_done_and_the_ones_that_read_the_disk_are_left_for_later() {
-        let dir = Scratch::new("go-actions");
-        let mut space = Workspace::new(dir.0.clone());
-        let act =
-            |space: &mut Workspace, id| apply(space, &hit(Target::Action(id), 0..0), notify());
-        assert_eq!(act(&mut space, ActionId::OpenSettings), Later::Nothing);
-        assert!(space.settings_open);
-        assert!(!space.problems_open);
-        act(&mut space, ActionId::ToggleProblems);
-        assert!(space.problems_open);
-        act(&mut space, ActionId::ToggleProblems);
-        assert!(!space.problems_open);
-        assert_eq!(act(&mut space, ActionId::SaveFile), Later::Save);
-        assert_eq!(act(&mut space, ActionId::ReloadFolder), Later::Reload);
-        assert_eq!(act(&mut space, ActionId::CollapseFolders), Later::Nothing);
     }
 }

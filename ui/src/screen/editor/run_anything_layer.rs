@@ -1,5 +1,6 @@
 //! Hosts the `Run Anything` launcher over the editor, triggered by pressing `Control` twice
-//! (`DoubleCtrl`) with a compositor-driven `1.2 -> 1.0` scale-and-opacity enter/exit transition.
+//! (`DoubleCtrl`), or by `Cmd+Shift+:` for it to list the actions (what is typed starts with `:`), with a
+//! compositor-driven `1.2 -> 1.0` scale-and-opacity enter/exit transition.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -15,7 +16,7 @@ use super::search_layer::overlay_presentation;
 use refractor_workspace::workspace::Workspace;
 use crate::components::popup::Popup;
 
-/// Wraps its child and opens [`RunAnythingPopup`] on `DoubleCtrl`.
+/// Wraps its child and opens [`RunAnythingPopup`] on `DoubleCtrl`, and on `Cmd+Shift+:` with the actions asked for.
 #[derive(Clone, StatefulWidget)]
 pub struct RunAnythingLayer {
     child: ChildBuilder,
@@ -24,6 +25,9 @@ pub struct RunAnythingLayer {
 impl RunAnythingLayer {
     /// Initial render scale on enter (interpolating `1.2 -> 1.0`, matching Search Anything).
     const SCALE_FROM: f32 = 1.2;
+    /// The shortcut for the actions. A keyboard that types `:` with `Shift+;` reports the one or the other key, so both
+    /// are bound.
+    const ACTIONS_CHORDS: [&'static str; 2] = ["CmdOrCtrl+Shift+:", "CmdOrCtrl+Shift+;"];
 
     pub fn new(child: impl Widget + 'static) -> Self {
         Self {
@@ -36,6 +40,8 @@ struct OpenSession {
     root: PathBuf,
     workspace_name: String,
     recent: Vec<String>,
+    /// What the popup starts with typed: nothing for the commands, `:` for the actions.
+    initial: &'static str,
 }
 
 struct RunAnythingLayerState {
@@ -60,7 +66,7 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let store = ProviderHandle::<Workspace>::of(ctx);
         let updater = this.updater();
-        let open = move || {
+        let open = move |initial: &'static str| {
             let (root, workspace_name, recent) = {
                 let space = store.read();
                 (
@@ -77,10 +83,15 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
                         root,
                         workspace_name,
                         recent,
+                        initial,
                     });
                     state.controller.reset();
                     state.controller.forward_from_first_tick();
                 } else {
+                    // Already open (or closing): it stays, with what the shortcut asks to be typed.
+                    if let Some(session) = state.session.as_mut() {
+                        session.initial = initial;
+                    }
                     state.controller.forward();
                 }
             });
@@ -103,7 +114,7 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
                             aimer::events::window::request_animation_frame();
                         }
                     }),
-                );
+                ).query(session.initial);
                 let dismiss_controller = this.controller.clone();
                 let dismiss_updater = this.updater();
                 AnimatedPaint::new(this.controller.clone(), card)
@@ -122,9 +133,15 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
             None => ZeroSizedBox.boxed(),
         };
 
-        Shortcuts::new()
+        let open_actions = open.clone();
+        let mut shortcuts = Shortcuts::new()
             .window(true)
-            .bind_str("DoubleCtrl", open)
+            .bind_str("DoubleCtrl", move || open(""));
+        for chord in RunAnythingLayer::ACTIONS_CHORDS {
+            let open_actions = open_actions.clone();
+            shortcuts = shortcuts.bind_str(chord, move || open_actions(":"));
+        }
+        shortcuts
             .child(
                 Stack::new()
                     .add_child(AnyWidget::from(this.child.clone().boxed()))

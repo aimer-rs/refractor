@@ -13,7 +13,7 @@ use std::rc::Rc;
 pub const HEIGHT: u32 = 32;
 const LINE: u32 = 2;
 
-/// The tabs of the search: All, Types, Files, Symbols, Actions and Text. The one that is shown has the pink of the app under it.
+/// The tabs of the search: All, Types, Files, Symbols and Text. The one that is shown has the pink of the app under it.
 #[derive(Clone, StatelessWidget)]
 pub struct SearchTabs {
     active: Tab,
