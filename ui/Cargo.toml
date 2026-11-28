@@ -1,0 +1,22 @@
+[package]
+name = "refractor-ui"
+version.workspace = true
+edition.workspace = true
+description = "Everything of Refractor that draws: the app shell, the screens, the editor and its panels"
+
+[dependencies]
+aimer = { workspace = true, features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
+saltty.workspace = true
+serde_json.workspace = true
+refractor-base.workspace = true
+refractor-lsp.workspace = true
+refractor-git.workspace = true
+refractor-search.workspace = true
+refractor-docs.workspace = true
+refractor-text.workspace = true
+refractor-cargo.workspace = true
+refractor-workspace.workspace = true
+
+[dev-dependencies]
+refractor-base = { workspace = true, features = ["test-util"] }
+refractor-lsp = { workspace = true, features = ["test-util"] }

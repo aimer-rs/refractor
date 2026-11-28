@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use aimer::console::info;
 use aimer::time::Duration;
 
 use aimer::{FocusNode, ProviderHandle, Venus};
@@ -263,6 +264,7 @@ impl Workspace {
     /// folder directly, or starts on the `Workspaces` welcome screen when no workspace is passed.
     pub fn initial() -> Self {
         let first_argument = std::env::args_os().nth(1).map(PathBuf::from);
+        info!("first args: {first_argument:?}");
         let from_env = std::env::var_os("REFRACTOR_ROOT").map(PathBuf::from);
         if let Some(root) = explicit_root(first_argument, from_env) {
             RecentWorkspaces::record_and_save(&root);

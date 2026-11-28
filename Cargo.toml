@@ -4,10 +4,11 @@ version.workspace = true
 edition.workspace = true
 description = "A code editor built with the Aimer framework"
 
-# The app is this package: it owns `main.rs`, the whole `ui`, and what the native builds in `builds/` link
-# (`librefractor`). Everything that is not drawing lives in the crates of the folders beside `src/`, one for each responsibility.
+# The app is this package: it owns `main.rs`, the registration of its fonts, and what the native builds in `builds/` link
+# (`librefractor`). Everything else lives in the crates of the folders beside `src/`, one for each responsibility; the
+# drawing is `ui/` (`refractor-ui`).
 [workspace]
-members = ["base", "lsp", "vcs", "search", "docs", "text", "manifest", "workspace"]
+members = ["base", "lsp", "vcs", "search", "docs", "text", "manifest", "workspace", "ui"]
 resolver = "3"
 
 [workspace.package]
@@ -46,24 +47,14 @@ refractor-docs = { path = "docs" }
 refractor-text = { path = "text" }
 refractor-cargo = { path = "manifest" }
 refractor-workspace = { path = "workspace" }
+refractor-ui = { path = "ui" }
 
 [dependencies]
 aimer = { workspace = true, features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
-saltty.workspace = true
-arborium.workspace = true
-serde_json.workspace = true
 refractor-base.workspace = true
-refractor-lsp.workspace = true
-refractor-git.workspace = true
-refractor-search.workspace = true
 refractor-docs.workspace = true
-refractor-text.workspace = true
-refractor-cargo.workspace = true
 refractor-workspace.workspace = true
-
-[dev-dependencies]
-refractor-base = { workspace = true, features = ["test-util"] }
-refractor-lsp = { workspace = true, features = ["test-util"] }
+refractor-ui.workspace = true
 
 [profile.dev.package.unicode-segmentation]
 opt-level = 3

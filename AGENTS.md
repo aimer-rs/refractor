@@ -7,9 +7,9 @@ Refractor is a code editor built with the Aimer framework. It lives beside the f
 
 ## Workspace layout
 
-The repository is a Cargo workspace. The root package, `refractor`, is the app: `src/main.rs` and everything that draws
-(`src/ui`). It keeps its name and its `cdylib` + `staticlib` crate types, because `builds/` link `librefractor`, and it owns
-`Aimer.toml` and the fonts and icons it lists. Everything that does not draw is a crate in a folder of the repository root, one for
+The repository is a Cargo workspace. The root package, `refractor`, is the app, and it is thin: `src/main.rs` (the entry
+point) and `src/fonts.rs` (registering the font files, which has to sit beside `Aimer.toml`). It keeps its name and its `cdylib` + `staticlib` crate types, because `builds/` link `librefractor`, and it owns
+`Aimer.toml` and the fonts and icons it lists. Everything else is a crate in a folder of the repository root, one for
 each responsibility. The folder has the short name and the package keeps the `refractor-` prefix
 (`lsp/` is `refractor-lsp`). A crate may depend only on the crates above it here:
 
@@ -23,9 +23,10 @@ each responsibility. The folder has the short name and the package keeps the `re
 | `refractor-text` (`text/`) | `Document`, syntax, completion, editing rules, find, diffs of text, file sync, auto-save |
 | `refractor-cargo` (`manifest/`) | `Cargo.toml` and the other tool configuration files |
 | `refractor-workspace` (`workspace/`) | the open folder: tabs, the tree, session, watchers, shells, and the menu and prompt state it is asked in |
+| `refractor-ui` (`ui/`) | everything that draws: the app shell, the screens, the editor and its panels |
 
-- Dependencies point downward only: `base` ← `lsp`, `git`, `docs` ← `search`, `text` ← `cargo` ← `workspace` ← the app.
-  `ui` is never a dependency of a crate. When a crate needs something from above, move the small type down; do not add an edge.
+- Dependencies point downward only: `base` ← `lsp`, `git`, `docs` ← `search`, `text` ← `cargo` ← `workspace` ← `ui` ← the app.
+  Nothing but the app depends on `ui`. When a crate needs something from above, move the small type down; do not add an edge.
 - Pin a third-party crate once, in `[workspace.dependencies]`, and use `.workspace = true`. A crate lists only the `aimer`
   features it uses; the app turns on all of them.
 - A crate's tests live in its own `src/tests/`, wired in with `#[path]` as before. Another crate's tests reach a helper
@@ -85,7 +86,7 @@ module.
   interactive UI chrome. Reserve `theme.accent` (cyan) strictly for git-modified file names.
 - Give each tool panel (e.g. Problems, Terminal, and future panels) its own independent panel rather than
   merging unrelated tools into one shared panel, and style tabbed strips consistently with the editor tab
-  bar (`src/ui/screen/editor/tab.rs`: `theme.bar` strip background, `theme.marker.blend(theme.bar, 0.9)`
+  bar (`ui/src/screen/editor/tab.rs`: `theme.bar` strip background, `theme.marker.blend(theme.bar, 0.9)`
   active background, `2px` `theme.marker` bottom border on the active tab, vertical `theme.divider` rules
   between tabs, and `theme.text` / `theme.muted` labels).
 

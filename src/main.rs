@@ -1,14 +1,14 @@
-mod ui;
+mod fonts;
 
 use std::borrow::Cow;
 
-use refractor_workspace::workspace::Workspace;
-use refractor_base::settings::Settings;
-use crate::ui::app_shell::AppShell;
 use aimer::console::info;
 use aimer::native::macos_windowing::MacosWindowing;
 use aimer::quiver::window_attr::WindowAttr;
 use aimer::*;
+use refractor_base::settings::Settings;
+use refractor_ui::app_shell::AppShell;
+use refractor_workspace::workspace::Workspace;
 
 // this is the entry point of the app
 #[aimer::main]
@@ -17,29 +17,25 @@ fn main() {
     let mut workspace = Workspace::initial();
     workspace.reconfigure_lsp(&settings, std::rc::Rc::new(|| {}));
     let mut workspace_path = workspace.root.as_path().to_string_lossy();
-    if workspace_path.is_empty() {
-        workspace_path = Cow::Borrowed("no-open-any-workspace-mainmenu");
-    }
-    
-    let remember_key = format!(
-        "refractor-main{}-{}",
-        if cfg!(debug_assertions) { "-debug" } else { "" },
-        workspace_path
-    );
-    
-    info!("Remember key: {remember_key}");
 
-    ui::fonts::register();
-    ui::app_shell::menu_commands::install();
+    let mut window_attr = WindowAttr::new()
+        .title("Refractor")
+        .inner_size(1100, 720)
+        .min_inner_size(640, 400);
+
+    if !workspace_path.is_empty() {
+        let remember_key = format!(
+            "refractor-main{}-{}",
+            if cfg!(debug_assertions) { "-debug" } else { "" },
+            workspace_path
+        );
+        window_attr = window_attr.remember(remember_key);
+    }
+    fonts::register();
+    refractor_ui::app_shell::menu_commands::install();
 
     AimerApp::new()
-        .window(
-            WindowAttr::new()
-                .title("Refractor")
-                .inner_size(1100, 720)
-                .min_inner_size(640, 400)
-                .remember(remember_key),
-        )
+        .window(window_attr)
         .setup(|| {
             // The title bar is drawn over the page, so the editor's own title strip runs to the top.
             MacosWindowing::new()
@@ -57,11 +53,13 @@ fn main() {
         .child(
             // The settings are outside the workspace: the shell reads the theme from them, and the tabs read the
             // rest of them, and the workspace has no use for them.
-            Provider::new().create(move || settings.clone()).child(
-                Provider::new()
-                    .create(move || workspace.clone())
-                    .child(AppShell),
-            ),
+            Provider::new()
+                .create(move || settings.clone())
+                .child(
+                    Provider::new()
+                        .create(move || workspace.clone())
+                        .child(AppShell),
+                ),
         )
         .run()
 }
