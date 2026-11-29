@@ -1,6 +1,6 @@
 use super::context_menu::show_tree_menu;
 use super::file_row::{FileRow, HEIGHT as ROW_HEIGHT};
-use super::tree_drag::{DraggedEntries, accept_drop};
+use super::tree_drag::{DraggedEntries, accept_drop, accept_files};
 use refractor_base::tree::Row;
 use refractor_workspace::workspace::{Workspace, notifier, run_tree_action};
 use refractor_workspace::tree_ops;
@@ -10,7 +10,7 @@ use crate::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::theme::CodeTheme;
 use refractor_workspace::tree_menu::Action as TreeAction;
 use aimer::decoration::Decoration;
-use aimer::dnd::{DragTarget, DragTargetState};
+use aimer::dnd::{DragTarget, DragTargetState, DropZone};
 use aimer::events::pointer::PointerButton;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
@@ -20,6 +20,7 @@ use aimer::{
     NumberExt, ProviderContext, ProviderHandle, ScrollBehavior, ScrollController, Scrollable,
     Shortcuts, SizedBox, Stack, State, StateView, StatefulWidget, Text, Vec2d, Widget, list,
 };
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// Bottom padding inside the scrollable tree so the root drop zone stays reachable below the last row.
@@ -104,7 +105,10 @@ impl State<FileTree> for FileTreeState {
 
         let root = store.read().root.clone();
         let check_root = root.clone();
+        let import_root = root.clone();
         let drop_store = store.clone();
+        let import_store = store.clone();
+        let (outer_root, outer_store) = (import_root.clone(), import_store.clone());
         // Clicking blank space focuses the tree and clears any selection; right-clicking also opens the menu for the workspace root.
         let blank_store = store.clone();
         let blank_focus = focus.clone();
@@ -137,30 +141,44 @@ impl State<FileTree> for FileTreeState {
                 accept_drop(dragged, root.clone(), &drop_store);
             })
             .child(move |drop_state: DragTargetState| {
-                let indicator = if drop_state.is_hovered && drop_state.will_accept {
-                    theme.marker
-                } else {
-                    Color::Transparent
-                };
-                let drop_line = Container::new()
-                    .height(2)
-                    .width(Dimension::Percent(100.0))
-                    .margin(pad(4, 10, 0, 10))
-                    .decoration([BorderRadius::all(1.px()).notype(), indicator.notype()])
-                    .child(SizedBox::new());
-                Container::new()
-                    .width(Dimension::Percent(100.0))
-                    .padding(pad(top_pad, 0, BOTTOM_PAD, 0))
-                    .child(Column::new().children(list![
-                        SizedBox::new().height(HEADER_HEIGHT),
-                        child.clone(),
-                        drop_line
-                    ]))
+                let (child, zone_store, zone_root) = (child.clone(), import_store.clone(), import_root.clone());
+                // Files dragged in from another application are copied into the workspace folder when they land here, outside any row.
+                DropZone::new()
+                    .on_drop(move |paths: Vec<PathBuf>| {
+                        accept_files(paths, zone_root.clone(), &zone_store)
+                    })
+                    .child(move |zone: DragTargetState| {
+                        let indicator = if (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered {
+                            theme.marker
+                        } else {
+                            Color::Transparent
+                        };
+                        let drop_line = Container::new()
+                            .height(2)
+                            .width(Dimension::Percent(100.0))
+                            .margin(pad(4, 10, 0, 10))
+                            .decoration([BorderRadius::all(1.px()).notype(), indicator.notype()])
+                            .child(SizedBox::new());
+                        Container::new()
+                            .width(Dimension::Percent(100.0))
+                            .padding(pad(top_pad, 0, BOTTOM_PAD, 0))
+                            .child(Column::new().children(list![
+                                SizedBox::new().height(HEADER_HEIGHT),
+                                child.clone(),
+                                drop_line
+                            ]))
+                    })
             });
 
         // `Focusable` sits beside `Scrollable` (not wrapping it) so `Scrollable::on_key_press` does not consume Arrow/Home/End/PageUp/PageDown
         // before the tree's own focus-scoped `Shortcuts` handle them. Wrapping `blank` (which records real layout bounds) below `HEADER_HEIGHT`
         // keeps `Focusable` bounded to the tree area below the titlebar strip so titlebar presses remain unclaimed and can drag the window.
+        // The blank space under the last row, which the scrolled content does not reach, copies files dragged in from another application
+        // into the workspace folder too: the whole tree takes them, as it takes a row of itself.
+        let blank = ChildBuilder::from_widget(blank);
+        let blank = DropZone::new()
+            .on_drop(move |paths: Vec<PathBuf>| accept_files(paths, outer_root.clone(), &outer_store))
+            .child(move |_zone: DragTargetState| blank.clone());
         let focus_anchor = Focusable::new().node(focus).child(blank);
         let below_header = Column::new().children(list![
             SizedBox::new().height(HEADER_HEIGHT),

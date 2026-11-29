@@ -1048,6 +1048,12 @@ impl Workspace {
         self.lsp_notice.is_settling()
     }
 
+    /// Whether a job of the language server that says how far it is has begun and is not shown as a fill yet, which it is once it has
+    /// gone on for [`refractor_lsp::FILL_AFTER`]: the workspace is to be touched then, whether or not the server says anything meanwhile.
+    pub fn lsp_fill_pending(&self) -> bool {
+        self.lsp_summary().is_some_and(|summary| summary.fill_pending)
+    }
+
     /// Opens the notification center, or closes it. What it holds was looked at when it opened, and is when it closes: it is
     /// in front of the user for as long as it is open.
     pub fn toggle_notifications(&mut self) {
@@ -1176,30 +1182,36 @@ impl Workspace {
 pub fn notifier(handle: &ProviderHandle<Workspace>) -> Rc<dyn Fn()> {
     let handle = handle.clone();
     let looking_again = Rc::new(std::cell::Cell::new(false));
+    let waiting_for_fill = Rc::new(std::cell::Cell::new(false));
     Rc::new(move || {
-        let mut settling = false;
+        let (mut settling, mut fill_pending) = (false, false);
         handle.update(|space| {
             space.touch();
             settling = space.lsp_notice_is_settling();
+            fill_pending = space.lsp_fill_pending();
         });
         if settling && !looking_again.replace(true) {
-            look_again_at_the_language_server(&handle, Rc::clone(&looking_again));
+            look_again_later(&handle, LspNotice::SETTLE + Duration::from_millis(100), Rc::clone(&looking_again));
+        }
+        if fill_pending && !waiting_for_fill.replace(true) {
+            look_again_later(&handle, refractor_lsp::FILL_AFTER + Duration::from_millis(50), Rc::clone(&waiting_for_fill));
         }
     })
 }
 
-/// A server at rest says nothing, so what ends the notification of its start is time: the workspace is touched once the server has
-/// been at rest for as long as it takes (see [`LspNotice::SETTLE`]).
-fn look_again_at_the_language_server(handle: &ProviderHandle<Workspace>, looking_again: Rc<std::cell::Cell<bool>>) {
+/// A server at rest says nothing, and a job that has not gone on long enough to be shown as a fill says nothing more of that, so what
+/// ends the notification of its start and what turns its bar into a fill is time: the workspace is touched once it has passed
+/// (for the first, see [`LspNotice::SETTLE`]).
+fn look_again_later(handle: &ProviderHandle<Workspace>, after: Duration, waiting: Rc<std::cell::Cell<bool>>) {
     let Some(venus) = Venus::current() else {
-        looking_again.set(false);
+        waiting.set(false);
         return;
     };
     let handle = handle.clone();
     let sleeper = venus.clone();
     venus.spawn(async move {
-        let _ = sleeper.sleep(LspNotice::SETTLE + Duration::from_millis(100)).await;
-        looking_again.set(false);
+        let _ = sleeper.sleep(after).await;
+        waiting.set(false);
         handle.update(|space| space.touch());
     });
 }
@@ -1487,6 +1499,7 @@ pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
 
 pub mod diff;
 mod format;
+mod import;
 mod preview;
 mod rename;
 mod tabs;

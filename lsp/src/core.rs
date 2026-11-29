@@ -57,6 +57,9 @@ pub struct Summary {
     pub progress: Option<String>,
     /// How far through the current job the server is, `0..=100`, when it reported a percentage.
     pub progress_percentage: Option<u32>,
+    /// Whether a job that says how far it is has begun and is not shown as a fill yet, which it is once it has gone on for a while: what
+    /// shows the summary is to look again by then, whether or not the server says anything meanwhile.
+    pub fill_pending: bool,
     pub errors: usize,
     pub warnings: usize,
 }
@@ -365,6 +368,7 @@ impl Core {
                 status: Some(Status::Failed(why.clone())),
                 progress: None,
                 progress_percentage: None,
+                fill_pending: false,
                 errors: 0,
                 warnings: 0,
             };
@@ -372,10 +376,12 @@ impl Core {
         match &self.session {
             Some(session) => {
                 let (errors, warnings) = session.counts_of(path);
+                let shown = session.shown_progress(Instant::now());
                 Summary {
                     status: Some(session.status().clone()),
-                    progress: session.progress_label(),
-                    progress_percentage: session.progress_percentage(),
+                    progress: shown.as_ref().map(|shown| shown.label.clone()),
+                    progress_percentage: shown.as_ref().and_then(|shown| shown.percentage),
+                    fill_pending: shown.as_ref().is_some_and(|shown| shown.fill_pending),
                     errors,
                     warnings,
                 }
@@ -384,6 +390,7 @@ impl Core {
                 status: None,
                 progress: None,
                 progress_percentage: None,
+                fill_pending: false,
                 errors: 0,
                 warnings: 0,
             },
@@ -976,6 +983,7 @@ mod tests {
                 status: Some(Status::Ready),
                 progress: None,
                 progress_percentage: None,
+                fill_pending: false,
                 errors: 1,
                 warnings: 1
             }
@@ -1139,6 +1147,7 @@ mod tests {
                 status,
                 progress: None,
                 progress_percentage: None,
+                fill_pending: false,
                 errors,
                 warnings,
             }
@@ -1188,6 +1197,7 @@ mod tests {
                 status: Some(Status::Ready),
                 progress: Some("Indexing 42%".into()),
                 progress_percentage: Some(42),
+                fill_pending: false,
                 errors,
                 warnings,
             }
@@ -1206,6 +1216,7 @@ mod tests {
             status: Some(Status::Stopped),
             progress: Some("Indexing".into()),
             progress_percentage: None,
+            fill_pending: false,
             errors: 0,
             warnings: 0,
         }
@@ -1225,13 +1236,11 @@ mod tests {
         assert_eq!(core.summary(Path::new(FILE)).progress_percentage, None);
         fake.says(Incoming::Notification { method: protocol::PROGRESS.into(), params: json!({"token": "a", "value": {"kind": "begin", "title": "Loading workspace", "percentage": 5}}) });
         assert!(core.receive(), "something to show");
-        assert_eq!(
-            core.summary(Path::new(FILE))
-                .progress
-                .as_deref(),
-            Some("Loading workspace 5%")
-        );
-        assert_eq!(core.summary(Path::new(FILE)).progress_percentage, Some(5));
+        // A job that says how far it is is named at first, and shown as a fill once it has gone on for a while: see `FILL_AFTER`.
+        let at_first = core.summary(Path::new(FILE));
+        assert_eq!(at_first.progress.as_deref(), Some("Loading workspace"));
+        assert_eq!(at_first.progress_percentage, None);
+        assert!(at_first.fill_pending, "a fill is on its way");
         fake.says(Incoming::Notification {
             method: protocol::PROGRESS.into(),
             params: json!({"token": "a", "value": {"kind": "end"}}),

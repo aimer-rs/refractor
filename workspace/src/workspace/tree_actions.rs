@@ -836,7 +836,7 @@ pub fn run_tree_action(
 
 /// Collects `path` itself plus any descendant files (skipping `.git` and `target`) so directory
 /// moves, renames, copies, and deletions report every affected file to `rust-analyzer`'s VFS.
-fn collect_watch_paths(path: &Path) -> Vec<PathBuf> {
+pub(super) fn collect_watch_paths(path: &Path) -> Vec<PathBuf> {
     let mut out = vec![path.to_path_buf()];
     if !path.is_dir() {
         return out;

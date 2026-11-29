@@ -2,12 +2,14 @@
 
 use aimer::decoration::Decoration;
 use aimer::style::BorderRadius;
-use aimer::{AnyWidget, Color, Container, Icons, SizedBox, StaticSvg, Widget};
+use aimer::style::TextStyle;
+use aimer::{AnyWidget, Color, Container, Icons, SizedBox, StaticSvg, Text, Widget};
 use refractor_workspace::notifications::{Level, Notification};
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::progress_bar::ProgressBar;
+use crate::components::progress_text::ProgressText;
 use crate::theme::CodeTheme;
 
 /// The mark of a notification of `level`, and its color.
@@ -51,6 +53,24 @@ pub fn button_face(glyph: &'static StaticSvg, hovered: bool, theme: CodeTheme) -
 const BUTTON_ICON: u32 = 13;
 const BUTTON_SIZE: u32 = BUTTON_ICON + 4;
 
+/// Whether a notification says how far it is, as a percentage after its message: it is going on, and how far is known.
+fn says_percentage(notification: &Notification) -> bool {
+    notification.loading && notification.progress.is_some()
+}
+
+/// The text of a notification, broken over lines where it is long. What is going on with how far it is known is said with the
+/// percentage after it, which glides with the bar under it; any other says its message as it is.
+pub fn message(notification: &Notification, style: TextStyle) -> AnyWidget {
+    if says_percentage(notification) {
+        ProgressText::new(notification.message.clone(), notification.progress, style)
+            .with_key(format!("notification-text-{}", notification.id.number()))
+            .wrapped()
+            .boxed()
+    } else {
+        Text::new(notification.message.clone()).text_style(style).wrapped().boxed()
+    }
+}
+
 /// The bar under the text of a notification that is going on, `width` wide: how far it is when that is known, and a bar that sweeps
 /// when it is not. Nothing for one that is over.
 pub fn progress(notification: &Notification, width: f32) -> Option<AnyWidget> {
@@ -66,6 +86,20 @@ pub fn progress(notification: &Notification, width: f32) -> Option<AnyWidget> {
 mod tests {
     use super::*;
     use refractor_workspace::notifications::Notifications;
+
+    #[test]
+    fn what_is_going_on_with_a_known_progress_says_its_percentage_and_nothing_else_does() {
+        let mut notifications = Notifications::default();
+        let going = notifications.begin("Indexing");
+        let said = notifications.push(Level::Info, "said");
+        let item = |notifications: &Notifications, id| notifications.get(id).expect("kept").clone();
+        assert!(!says_percentage(&item(&notifications, going)), "not known how far: the message");
+        notifications.set_progress(going, Some(0.4));
+        assert!(says_percentage(&item(&notifications, going)));
+        assert!(!says_percentage(&item(&notifications, said)));
+        notifications.finish(going, Level::Success, "Indexed");
+        assert!(!says_percentage(&item(&notifications, going)), "over: only what it says");
+    }
 
     #[test]
     fn only_what_is_going_on_has_a_bar_under_its_text() {

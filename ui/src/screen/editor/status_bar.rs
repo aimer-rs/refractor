@@ -30,6 +30,9 @@ use aimer::time::Duration;
 const HEIGHT: u32 = 26;
 /// Delay before showing the progress bar for transient ready->working bursts (e.g. instant check on save).
 const BUSY_DEBOUNCE: Duration = Duration::from_millis(250);
+/// How long working is kept up after the server says it is at rest, in case it is only between two jobs: a server starting up is at
+/// rest for a few milliseconds between one job and the next, many times, and ready is not what it is.
+const BUSY_HOLD: Duration = Duration::from_millis(600);
 
 /// What the status bar shows for the language server.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +71,12 @@ fn lsp_indicator(summary: Option<&Summary>) -> LspIndicator {
 /// so brief checks (like an instant check on save) do not flicker the status bar.
 fn should_debounce_busy(displayed: &LspIndicator, next: &LspIndicator) -> bool {
     matches!(displayed, LspIndicator::Ready) && matches!(next, LspIndicator::Working(_))
+}
+
+/// Returns `true` when going from `displayed` to `next` should wait [`BUSY_HOLD`] for work to come back: the server was working and says
+/// it is at rest, which at the start of a project it is between jobs and not at the end of its work.
+fn should_hold_busy(displayed: &LspIndicator, next: &LspIndicator) -> bool {
+    matches!(displayed, LspIndicator::Working(_)) && matches!(next, LspIndicator::Ready)
 }
 
 /// Soft light pink for the ready sparkles icon, tuned for dark and light status bars.
@@ -345,7 +354,8 @@ struct LspStatusSlotState {
 }
 
 impl LspStatusSlotState {
-    fn schedule_debounce(&mut self) {
+    /// Shows what the server says now after `delay`, unless something has been shown meanwhile.
+    fn schedule_settle(&mut self, delay: Duration) {
         self.debounce_gen += 1;
         let ticket = self.debounce_gen;
         let Some(updater) = self.updater.clone() else {
@@ -356,15 +366,17 @@ impl LspStatusSlotState {
         };
         let sleeper = venus.clone();
         venus.spawn(async move {
-            let _ = sleeper.sleep(BUSY_DEBOUNCE).await;
-            updater.try_set_state(move |state| {
-                if state.debounce_gen == ticket && matches!(state.actual, LspIndicator::Working(_))
-                {
-                    state.displayed = state.actual.clone();
-                }
-            });
+            let _ = sleeper.sleep(delay).await;
+            updater.try_set_state(move |state| state.settled(ticket));
             aimer::events::window::request_animation_frame();
         });
+    }
+
+    /// The wait that `ticket` was given is over: what the server says is shown, if nothing was shown since.
+    fn settled(&mut self, ticket: u64) {
+        if self.debounce_gen == ticket {
+            self.displayed = self.actual.clone();
+        }
     }
 }
 
@@ -388,7 +400,9 @@ impl State<LspStatusSlot> for LspStatusSlotState {
         }
         self.actual = new.actual.clone();
         if should_debounce_busy(&self.displayed, &new.actual) {
-            self.schedule_debounce();
+            self.schedule_settle(BUSY_DEBOUNCE);
+        } else if should_hold_busy(&self.displayed, &new.actual) {
+            self.schedule_settle(BUSY_HOLD);
         } else {
             self.debounce_gen += 1;
             self.displayed = new.actual;
@@ -602,6 +616,7 @@ mod tests {
             status,
             progress: progress.map(str::to_owned),
             progress_percentage,
+            fill_pending: false,
             errors: 0,
             warnings: 0,
         }
@@ -671,6 +686,40 @@ mod tests {
             LspIndicator::Starting,
         )));
         assert_eq!(starting.displayed, LspIndicator::Starting);
+    }
+
+    #[test]
+    fn working_is_held_through_the_gap_between_two_jobs_and_ready_follows_only_when_no_work_comes_back() {
+        let make = |indicator| LspStatusSlotState::create(LspStatusSlot::new(indicator));
+        let mut slot = make(LspIndicator::Working(None));
+        slot.adopt_config_from(make(LspIndicator::Ready));
+        assert_eq!(slot.displayed, LspIndicator::Working(None), "at rest for a moment: still working");
+        let waiting = slot.debounce_gen;
+        // The next job begins within the hold: working goes on, and the wait that was started is not to put ready up.
+        slot.adopt_config_from(make(LspIndicator::Working(Some(0.3))));
+        assert_eq!(slot.displayed, LspIndicator::Working(Some(0.3)));
+        slot.settled(waiting);
+        assert_eq!(slot.displayed, LspIndicator::Working(Some(0.3)), "a wait that was given up changes nothing");
+
+        // At rest for the whole hold: ready.
+        slot.adopt_config_from(make(LspIndicator::Ready));
+        assert_eq!(slot.displayed, LspIndicator::Working(Some(0.3)));
+        slot.settled(slot.debounce_gen);
+        assert_eq!(slot.displayed, LspIndicator::Ready);
+    }
+
+    #[test]
+    fn only_working_that_ends_is_held_and_everything_else_is_shown_at_once() {
+        let working = LspIndicator::Working(None);
+        assert!(should_hold_busy(&working, &LspIndicator::Ready));
+        assert!(should_hold_busy(&LspIndicator::Working(Some(0.5)), &LspIndicator::Ready));
+        assert!(!should_hold_busy(&LspIndicator::Starting, &LspIndicator::Ready));
+        assert!(!should_hold_busy(&working, &LspIndicator::Failed("x".into())), "a failure is not held");
+        assert!(!should_hold_busy(&working, &LspIndicator::None), "nor is a server that is gone");
+        assert!(!should_hold_busy(&LspIndicator::Ready, &working));
+        let mut slot = LspStatusSlotState::create(LspStatusSlot::new(working));
+        slot.adopt_config_from(LspStatusSlotState::create(LspStatusSlot::new(LspIndicator::Failed("boom".into()))));
+        assert_eq!(slot.displayed, LspIndicator::Failed("boom".into()));
     }
 
     #[test]

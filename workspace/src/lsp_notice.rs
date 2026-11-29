@@ -49,17 +49,19 @@ impl LspNotice {
             Some(Status::Ready) => match &summary.progress {
                 Some(progress) => {
                     self.idle_since = None;
-                    // The server's label often has the percentage in it already ("Indexing 95%"): it is not said twice.
-                    let percent = match summary.progress_percentage {
-                        Some(percent) if !progress.contains('%') => format!(" {percent}%"),
-                        _ => String::new(),
+                    // The percentage is not in the message: it is the notification's fraction, and what shows the notification says it as it
+                    // glides there, which is what keeps the number from jumping with each report the server makes. The server's label often
+                    // has it in already ("Indexing 95%"), and is shortened to what the job is.
+                    let title = match summary.progress_percentage {
+                        Some(percent) => progress.strip_suffix(&format!(" {percent}%")).unwrap_or(progress),
+                        None => progress,
                     };
                     // As the status bar did: no percentage yet (or 0) is not known, which is shown as a bar that sweeps.
                     let fraction = summary
                         .progress_percentage
                         .filter(|&percent| percent > 0)
                         .map(|percent| (percent as f32 / 100.0).clamp(0.0, 1.0));
-                    self.working(notifications, format!("Language server: {progress}{percent}"), fraction);
+                    self.working(notifications, format!("Language server: {title}"), fraction);
                 }
                 // Ready and idle for long enough: the start is over. If it was never seen going on, there is nothing to end.
                 None if self.id.is_none() => {
@@ -116,6 +118,7 @@ mod tests {
             status: Some(status),
             progress: progress.map(str::to_owned),
             progress_percentage: percent,
+            fill_pending: false,
             errors: 0,
             warnings: 0,
         }
@@ -159,7 +162,11 @@ mod tests {
         assert_eq!(run.notifications.items().len(), 1, "told once, whatever the number of times it is looked at");
 
         run.says(NOW, &summary(Status::Ready, Some("Indexing"), Some(45)));
-        assert_eq!(latest(&run.notifications), ("Language server: Indexing 45%".to_owned(), Level::Info, true));
+        assert_eq!(
+            latest(&run.notifications),
+            ("Language server: Indexing".to_owned(), Level::Info, true),
+            "the number is not in the message: whatever shows the notification says it, gliding"
+        );
         assert_eq!(run.notifications.latest().expect("told").progress, Some(0.45), "how far it is is the percentage");
         run.says(NOW, &summary(Status::Ready, Some("Fetching"), None));
         assert_eq!(latest(&run.notifications).0, "Language server: Fetching");
@@ -167,7 +174,12 @@ mod tests {
         run.says(NOW, &summary(Status::Ready, Some("Fetching"), Some(0)));
         assert_eq!(run.notifications.latest().expect("told").progress, None, "0% is not known either, as in the status bar");
         run.says(NOW, &summary(Status::Ready, Some("Indexing 95%"), Some(95)));
-        assert_eq!(latest(&run.notifications).0, "Language server: Indexing 95%", "the percentage is said once");
+        assert_eq!(latest(&run.notifications).0, "Language server: Indexing", "the server's own percentage is not left in it");
+        assert_eq!(run.notifications.latest().expect("told").progress, Some(0.95));
+        run.says(NOW, &summary(Status::Ready, Some("Fetching 0%"), Some(0)));
+        assert_eq!(latest(&run.notifications).0, "Language server: Fetching", "nor is a 0%, which is not known");
+        run.says(NOW, &summary(Status::Ready, Some("Roots: 12% done"), Some(12)));
+        assert_eq!(latest(&run.notifications).0, "Language server: Roots: 12% done", "only the percentage that ends it is the server's own");
 
         run.says(NOW, &summary(Status::Ready, None, None));
         assert_eq!(latest(&run.notifications).2, true, "at rest, but not for long enough: it may be about to load the project");

@@ -293,6 +293,7 @@ mod tests {
             status,
             progress: progress.map(str::to_owned),
             progress_percentage: None,
+            fill_pending: false,
             errors: 0,
             warnings: 0,
         }

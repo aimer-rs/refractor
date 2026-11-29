@@ -1,6 +1,6 @@
 use super::context_menu::show_tree_menu;
 use super::tree_drag::{
-    AutoExpandTimer, DraggedEntries, TreeRowInteraction, accept_drop, drag_feedback,
+    AutoExpandTimer, DraggedEntries, TreeRowInteraction, accept_drop, accept_files, drag_feedback,
 };
 use super::tree_view::{
     AnimatedCollapse, FolderAnimation, ROW_HEIGHT, chevron, chevron_spacer, row_shell,
@@ -14,7 +14,7 @@ use crate::components::popup::Popup;
 use crate::file_icons::{file_icon, folder_icon};
 use crate::fonts;
 use crate::theme::CodeTheme;
-use aimer::dnd::{DragSession, DragTarget, DragTargetState};
+use aimer::dnd::{DragSession, DragTarget, DragTargetState, DropZone};
 use aimer::events::element::Modifiers;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::share::{RcProjectExt, ShareRef};
@@ -223,7 +223,8 @@ impl State<FileRow> for FileRowState {
         let root = store.read().root.clone();
         let dest_dir = tree_ops::target_dir(&root, Some((&this.row.path, this.row.is_dir)));
         let check_dir = dest_dir.clone();
-        let drop_dir = dest_dir;
+        let drop_dir = dest_dir.clone();
+        let import_dir = dest_dir;
         let drop_store = store.clone();
         let drop_timer = Rc::clone(&this.auto_expand);
         let hover_timer = Rc::clone(&this.auto_expand);
@@ -249,7 +250,22 @@ impl State<FileRow> for FileRowState {
                 accept_drop(dragged, drop_dir.clone(), &drop_store);
             })
             .child(move |drop_state: DragTargetState| {
-                let drop_highlight = drop_state.is_hovered && drop_state.will_accept;
+                let (row, store, hover_timer, chevron_controller) = (
+                    row.clone(),
+                    store.clone(),
+                    Rc::clone(&hover_timer),
+                    chevron_controller.clone(),
+                );
+                let (zone_dir, zone_store) = (import_dir.clone(), store.clone());
+                // Files dragged in from another application are copied into the folder of this row, or the one of the file's: the row
+                // is lit as it is for a row of the tree dragged onto it.
+                DropZone::new()
+                    .on_drop(move |paths: Vec<PathBuf>| {
+                        accept_files(paths, zone_dir.clone(), &zone_store)
+                    })
+                    .child(move |zone: DragTargetState| {
+                let drop_highlight =
+                    (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered;
                 if row.is_dir && !row.expanded && drop_highlight {
                     hover_timer.arm(row.path.clone(), store.clone());
                 } else {
@@ -329,6 +345,7 @@ impl State<FileRow> for FileRowState {
                         child: ChildBuilder::from_widget(row_shell(
                             row.depth, background, &theme, content,
                         )),
+                    })
                     })
             });
 

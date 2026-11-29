@@ -802,6 +802,7 @@ impl Lsp {
                 status: None,
                 progress: None,
                 progress_percentage: None,
+                fill_pending: false,
                 errors: 0,
                 warnings: 0,
             };

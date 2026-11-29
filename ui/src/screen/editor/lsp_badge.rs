@@ -1061,6 +1061,7 @@ mod tests {
             status,
             progress: progress.map(str::to_owned),
             progress_percentage: None,
+            fill_pending: false,
             errors,
             warnings,
         }

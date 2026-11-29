@@ -3,6 +3,7 @@
 
 use std::f32::consts::PI;
 
+use super::chase::{self, Chaser};
 use crate::theme::CodeTheme;
 use aimer::animation::{
     AnimatedPaint, AnimationController, ElementBounds, PaintPresentation, curves,
@@ -30,10 +31,6 @@ const INDETERMINATE_PEAK_SCALE: f32 = 2.6;
 const NORMAL_SPEED_WEIGHT: f32 = 0.65;
 /// Full back-and-forth sweep period for the indeterminate capsule, in seconds.
 const PERIOD_SECS: f32 = 2.4;
-/// Duration of smooth determinate progress transitions.
-const DETERMINATE_DURATION: Duration = Duration::from_millis(280);
-/// Stop animating determinate progress once within this distance of the target.
-const CONVERGE_EPSILON: f32 = 0.003;
 
 /// Computes `(left, fill_width)` in logical pixels for the active pill inside a track of
 /// `width × height`.
@@ -124,7 +121,8 @@ fn progress_presentation(
     let (left, fill_width) = match mode {
         ProgressMode::Indeterminate => bar_geometry(size.width, size.height, None, p),
         ProgressMode::Determinate { from, to } => {
-            let fraction = from + (to - from) * p;
+            // The fill glides to what it was last told, from where it had got to: see [`Chaser`].
+            let fraction = chase::glide(from, to, p);
             bar_geometry(size.width, size.height, Some(fraction), 0.0)
         }
     };
@@ -188,12 +186,11 @@ impl ProgressBar {
 
 struct ProgressBarState {
     fraction: Option<f32>,
-    from_fraction: f32,
-    target_fraction: f32,
     width: f32,
     height: f32,
     indeterminate: AnimationController,
-    determinate: AnimationController,
+    /// The fill, which glides to the fraction it is told of.
+    fill: Chaser,
 }
 
 impl State<ProgressBar> for ProgressBarState {
@@ -201,21 +198,15 @@ impl State<ProgressBar> for ProgressBarState {
         let indeterminate =
             AnimationController::new(Duration::from_secs_f32(PERIOD_SECS), curves::LINEAR);
         indeterminate.set_repeat(true);
-        let determinate = AnimationController::new(DETERMINATE_DURATION, curves::EASE_OUT);
-        let initial = widget.fraction.unwrap_or(0.0);
         if widget.fraction.is_none() {
             indeterminate.forward_from_first_tick();
-        } else {
-            determinate.set_value(1.0);
         }
         Self {
             fraction: widget.fraction,
-            from_fraction: initial,
-            target_fraction: initial,
             width: widget.width,
             height: widget.height,
             indeterminate,
-            determinate,
+            fill: Chaser::new(widget.fraction.unwrap_or(0.0)),
         }
     }
 
@@ -227,7 +218,6 @@ impl State<ProgressBar> for ProgressBarState {
             self.fraction = new.fraction;
             match self.fraction {
                 None => {
-                    self.determinate.reset();
                     self.indeterminate.reset();
                     self.indeterminate.forward_from_first_tick();
                 }
@@ -235,22 +225,9 @@ impl State<ProgressBar> for ProgressBarState {
                     self.indeterminate.reset();
                     if was_indeterminate {
                         // Start cleanly from the reported value when leaving indeterminate mode.
-                        self.from_fraction = target;
-                        self.target_fraction = target;
-                        self.determinate.set_value(1.0);
+                        self.fill = Chaser::new(target);
                     } else {
-                        let t = self.determinate.value().clamp(0.0, 1.0);
-                        let current =
-                            self.from_fraction + (self.target_fraction - self.from_fraction) * t;
-                        self.from_fraction = current;
-                        self.target_fraction = target;
-                        if (target - current).abs() > CONVERGE_EPSILON {
-                            self.determinate.reset();
-                            self.determinate.forward_from_first_tick();
-                        } else {
-                            self.from_fraction = target;
-                            self.determinate.set_value(1.0);
-                        }
+                        self.fill.retarget(target);
                     }
                 }
             }
@@ -267,13 +244,10 @@ impl State<ProgressBar> for ProgressBarState {
 
         let (controller, mode) = match this.fraction {
             None => (this.indeterminate.clone(), ProgressMode::Indeterminate),
-            Some(_) => (
-                this.determinate.clone(),
-                ProgressMode::Determinate {
-                    from: this.from_fraction,
-                    to: this.target_fraction,
-                },
-            ),
+            Some(_) => {
+                let (from, to) = this.fill.span();
+                (this.fill.controller(), ProgressMode::Determinate { from, to })
+            }
         };
 
         let fill_bar = AnimatedPaint::new(
@@ -423,7 +397,17 @@ mod tests {
         );
         assert_eq!(mid.opacity, 1.0);
         assert_eq!(mid.corner_radius, 3.0);
-        assert_eq!(mid.reveal, Some(ElementBounds::new(0.0, 0.0, 50.0, 6.0)));
+        // The fill glides from where it was to what it was told, and is not halfway at the half of the time: see [`chase::glide`].
+        let width = 100.0 * chase::glide(0.2, 0.8, 0.5);
+        assert!(width > 50.0 && width < 80.0, "ahead of the halfway, and short of the end: {width}");
+        assert_eq!(mid.reveal, Some(ElementBounds::new(0.0, 0.0, width, 6.0)));
+        let arrived = progress_presentation(
+            size,
+            ProgressMode::Determinate { from: 0.2, to: 0.8 },
+            1.0,
+        );
+        let end = arrived.reveal.expect("a fill").width;
+        assert!((end - 80.0).abs() < 1e-3, "it ends exactly where it was told: {end}");
 
         let sweep = progress_presentation(size, ProgressMode::Indeterminate, 0.25);
         let (left, width) = bar_geometry(100.0, 6.0, None, 0.25);

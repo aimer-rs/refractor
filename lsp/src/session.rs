@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use aimer::input::input::TextSnapshot;
+use aimer::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::config::ServerConfig;
@@ -55,7 +56,25 @@ struct Job {
     title: String,
     message: Option<String>,
     percentage: Option<u32>,
+    /// When the server began it.
+    began: Instant,
 }
+
+/// What is shown of what the server is busy with: see [`Session::shown_progress`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// What the server is doing, with how far it is when the percentage is shown.
+    pub label: String,
+    /// How far through it the server is, when that is worth a fill.
+    pub percentage: Option<u32>,
+    /// Whether a job that says how far it is has begun and has not gone on for [`FILL_AFTER`] yet: it is shown as a fill once it has.
+    pub fill_pending: bool,
+}
+
+/// How long a job that says how far it is has to go on before it is shown as a fill. A server scans the files of the project twice in a
+/// fraction of a second at the start, from nothing to all of it each time; a bar that filled and emptied for each of them would be
+/// flicker, and it is not shown to go that far until a job is going to take time.
+pub const FILL_AFTER: Duration = Duration::from_millis(1000);
 
 impl Job {
     /// What is shown of it: its title and how far it is, or what it says it is doing.
@@ -64,6 +83,18 @@ impl Job {
             (Some(percentage), _) => format!("{} {percentage}%", self.title),
             (None, Some(message)) if !message.is_empty() => format!("{}: {message}", self.title),
             _ => self.title.clone(),
+        }
+    }
+}
+
+impl Job {
+    /// What it is without how far it is: its title, and what it says it is doing where it says no percentage. What a job that says how
+    /// far it is says of what it is on, such as the path of the folder it scans, changes with every report, and is not what it is.
+    fn plain_label(&self) -> String {
+        if self.percentage.is_some() {
+            self.title.clone()
+        } else {
+            self.label()
         }
     }
 }
@@ -819,6 +850,48 @@ impl Session {
         self.jobs.last().and_then(|job| job.percentage)
     }
 
+    /// What is shown of what the server is busy with at `now`, which is steadier than [`progress_label`](Self::progress_label) and
+    /// [`progress_percentage`](Self::progress_percentage) are: a job that says how far it is is shown with its percentage only once it has
+    /// gone on for [`FILL_AFTER`], and then it stays the one shown, whatever job without a percentage begins beside it. Until one is,
+    /// the latest job is named, without a percentage.
+    pub fn shown_progress(&self, now: Instant) -> Option<Shown> {
+        if self.is_over() {
+            return None;
+        }
+        let age = |job: &Job| now.saturating_duration_since(job.began);
+        if let Some(job) = self
+            .jobs
+            .iter()
+            .rev()
+            .find(|job| job.percentage.is_some() && age(job) >= FILL_AFTER)
+        {
+            return Some(Shown {
+                label: job.label(),
+                percentage: job.percentage,
+                fill_pending: false,
+            });
+        }
+        let fill_pending = self
+            .jobs
+            .iter()
+            .any(|job| job.percentage.is_some() && age(job) < FILL_AFTER);
+        match self.jobs.last() {
+            Some(job) => Some(Shown {
+                label: job.plain_label(),
+                percentage: None,
+                fill_pending,
+            }),
+            None => (!self.quiescent).then(|| Shown {
+                label: self
+                    .busy_with
+                    .clone()
+                    .unwrap_or_else(|| "Working".to_owned()),
+                percentage: None,
+                fill_pending: false,
+            }),
+        }
+    }
+
     /// How many errors and how many warnings the server has published for `path`, as it is now.
     pub fn counts_of(&self, path: &Path) -> (usize, usize) {
         let Some(said) = self
@@ -868,6 +941,7 @@ impl Session {
                     title,
                     message,
                     percentage,
+                    began: Instant::now(),
                 });
             }
             (
@@ -2363,6 +2437,112 @@ mod tests {
             method: protocol::PROGRESS.into(),
             params: json!({"token": token, "value": value}),
         }
+    }
+
+    /// The server begins `token`, called `title`, at `percentage`, and returns when it began.
+    fn begin(session: &mut Session, token: &str, title: &str, percentage: Option<u32>) -> Instant {
+        let mut value = json!({"kind": "begin", "title": title});
+        if let Some(percentage) = percentage {
+            value["percentage"] = json!(percentage);
+        }
+        session.receive(progress(json!(token), value));
+        session.jobs.iter().find(|job| job.token == token).expect("the job began").began
+    }
+
+    fn report(session: &mut Session, token: &str, percentage: u32) {
+        session.receive(progress(json!(token), json!({"kind": "report", "percentage": percentage})));
+    }
+
+    #[test]
+    fn a_job_with_a_percentage_is_shown_as_a_fill_only_once_it_has_gone_on_for_a_while() {
+        let mut session = ready(incremental_utf8());
+        let began = begin(&mut session, "roots", "Roots Scanned", Some(0));
+        report(&mut session, "roots", 17);
+        let early = session.shown_progress(began + FILL_AFTER / 2).expect("busy");
+        assert_eq!(
+            early,
+            Shown { label: "Roots Scanned".to_owned(), percentage: None, fill_pending: true },
+            "named, and not yet a number: it may be over before it is worth showing"
+        );
+        let later = session.shown_progress(began + FILL_AFTER).expect("busy");
+        assert_eq!(
+            later,
+            Shown { label: "Roots Scanned 17%".to_owned(), percentage: Some(17), fill_pending: false }
+        );
+    }
+
+    #[test]
+    fn a_job_that_is_over_before_it_is_worth_a_fill_never_shows_one() {
+        let mut session = ready(incremental_utf8());
+        let began = begin(&mut session, "roots", "Roots Scanned", Some(0));
+        report(&mut session, "roots", 60);
+        report(&mut session, "roots", 100);
+        assert_eq!(session.shown_progress(began + FILL_AFTER / 4), None, "done, and nothing else is going on");
+    }
+
+    #[test]
+    fn the_job_that_is_a_fill_stays_the_one_shown_when_a_job_with_no_percentage_begins_beside_it() {
+        let mut session = ready(incremental_utf8());
+        let began = begin(&mut session, "index", "Indexing", Some(3));
+        report(&mut session, "index", 40);
+        let check = begin(&mut session, "check", "cargo check", None);
+        let now = began.max(check) + FILL_AFTER;
+        assert_eq!(
+            session.shown_progress(now),
+            Some(Shown { label: "Indexing 40%".to_owned(), percentage: Some(40), fill_pending: false }),
+            "the check does not turn the bar back into a sweep"
+        );
+        session.receive(progress(json!("index"), json!({"kind": "end"})));
+        assert_eq!(
+            session.shown_progress(now),
+            Some(Shown { label: "cargo check".to_owned(), percentage: None, fill_pending: false }),
+            "and when it is over the check is what there is"
+        );
+    }
+
+    #[test]
+    fn a_job_that_has_not_gone_on_long_does_not_take_the_place_of_one_that_has() {
+        let mut session = ready(incremental_utf8());
+        let first = begin(&mut session, "index", "Indexing", Some(10));
+        report(&mut session, "index", 50);
+        let second = begin(&mut session, "later", "Scanning", Some(0));
+        let now = first.max(second) + FILL_AFTER / 4;
+        let early = session.shown_progress(now.max(first + FILL_AFTER)).expect("busy");
+        assert_eq!(early.percentage, Some(50), "the one that is a fill is shown still: {early:?}");
+        assert_eq!(early.label, "Indexing 50%");
+    }
+
+    #[test]
+    fn what_is_named_while_no_fill_is_shown_is_the_latest_job_without_the_numbers_that_change() {
+        let mut session = ready(incremental_utf8());
+        let began = begin(&mut session, "fetch", "Fetching", None);
+        session.receive(progress(json!("fetch"), json!({"kind": "report", "message": "cargo metadata: started"})));
+        assert_eq!(
+            session.shown_progress(began),
+            Some(Shown { label: "Fetching: cargo metadata: started".to_owned(), percentage: None, fill_pending: false })
+        );
+        let roots = begin(&mut session, "roots", "Roots Scanned", Some(0));
+        session.receive(progress(
+            json!("roots"),
+            json!({"kind": "report", "percentage": 17, "message": "66/379: /home/x/.cargo/registry/src/a"}),
+        ));
+        let shown = session.shown_progress(roots).expect("busy");
+        assert_eq!(shown.label, "Roots Scanned", "no number, and not the path it is on");
+        assert!(shown.fill_pending);
+    }
+
+    #[test]
+    fn a_server_that_names_no_job_is_busy_as_it_says_and_one_that_is_idle_or_over_shows_nothing() {
+        let mut session = ready(incremental_utf8());
+        let now = Instant::now();
+        assert_eq!(session.shown_progress(now), None);
+        session.receive(server_status(false, Some("Loading")));
+        assert_eq!(
+            session.shown_progress(now),
+            Some(Shown { label: "Loading".to_owned(), percentage: None, fill_pending: false })
+        );
+        session.receive(server_status(true, None));
+        assert_eq!(session.shown_progress(now), None);
     }
 
     #[test]

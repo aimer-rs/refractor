@@ -58,10 +58,7 @@ impl StatelessWidget for CenterRow {
                     .boxed(),
                 Expanded::new()
                     .child(Column::new().gaps(LayoutSpacing::vertical(2)).children([
-                        Text::new(notification.message.clone())
-                            .text_style(fonts::ui().font_size(13).color(theme.text))
-                            .wrapped()
-                            .boxed(),
+                        tone::message(notification, fonts::ui().font_size(13).color(theme.text)),
                         Text::new(when)
                             .text_style(fonts::ui().font_size(11).color(theme.muted))
                             .boxed(),

@@ -6,7 +6,7 @@ use aimer::style::{LayoutSpacing, Theme};
 use aimer::haptics::Haptics;
 use aimer::{
     BoxAlignment, BuildContext, Container, PanController, PanListener, Row, StatelessWidget, Text,
-    Widget,
+    Widget, Center
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -124,7 +124,7 @@ impl StatelessWidget for ZoomControls {
             GestureDetector::new().on_tap(move || on_tap()).child(
                 Container::new()
                     .padding(pad(0, 6, 0, 6))
-                    .child(Text::new(label).text_style(fonts::ui().font_size(12).color(theme.text))),
+                    .child(Center::new().child(Text::new(label).text_style(fonts::ui().font_size(12).color(theme.text)))),
             )
         };
         let (out, zoom_in, fit) = (

@@ -240,9 +240,7 @@ impl State<ToastCard> for ToastCardState {
         // is shown, which is how it is found that there is more than the lines that show: it is told to the state, once, when it changes.
         let (expanded, overflows) = (this.expanded, this.overflows);
         let probe = this.updater();
-        let message = Text::new(notification.message.clone())
-            .text_style(fonts::ui().font_size(13).color(theme.text))
-            .wrapped();
+        let message = tone::message(notification, fonts::ui().font_size(13).color(theme.text));
         let cut = AnimatedPaint::new(this.still.clone(), message).geometry_effect(move |_progress, size, _origin| {
             let tall = ToastCard::overflows(size.height);
             if tall != overflows {

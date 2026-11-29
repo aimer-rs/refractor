@@ -110,6 +110,16 @@ pub fn accept_drop(dragged: DraggedEntries, dest_dir: PathBuf, store: &ProviderH
     }
 }
 
+/// Copies `paths`, which were dragged in from another application, into the folder `dest_dir` of the workspace. The workspace tells the
+/// user what was copied and what could not be.
+pub fn accept_files(paths: Vec<PathBuf>, dest_dir: PathBuf, store: &ProviderHandle<Workspace>) {
+    let mut copied = false;
+    store.update(|space| copied = !space.import_dropped(&paths, &dest_dir).copied.is_empty());
+    if copied {
+        refresh_status(store);
+    }
+}
+
 /// The floating feedback pill drawn under the cursor while dragging one or more file or folder rows.
 pub fn drag_feedback(entries: &DraggedEntries, theme: CodeTheme) -> AnyWidget {
     let kind = material(
