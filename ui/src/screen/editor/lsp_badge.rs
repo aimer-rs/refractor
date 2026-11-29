@@ -2,7 +2,7 @@
 //! a check when it has nothing to say against it, the count of its errors and the count of its warnings, and a
 //! spinner while the server is still starting or working.
 
-use super::spinner::Spinner;
+use crate::components::spinner::Spinner;
 use refractor_workspace::workspace::{
     FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
 };

@@ -27,6 +27,8 @@ pub struct Popup;
 impl Popup {
     /// The gap between what a popup hangs from and the popup.
     pub const GAP: f32 = 4.0;
+    /// How thick the line around a popup is. It is inside the box: what the box holds has this much less room on each side.
+    pub const BORDER: f32 = 1.0;
     /// How opaque the pink is that marks the row that is chosen in a list: the same in each, so that they read as one family.
     pub const ROW_HIGHLIGHT: f32 = 0.16;
     /// Shared enter/leave transition timings for floating overlays and modal prompts.
@@ -118,7 +120,7 @@ impl Popup {
                 BorderSlice::new()
                     .color(theme.divider.blend(theme.text, 0.05))
                     .style(BorderStyle::Solid)
-                    .stroke(1.0),
+                    .stroke(Self::BORDER),
             ))
     }
 

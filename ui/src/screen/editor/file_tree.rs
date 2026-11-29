@@ -291,3 +291,150 @@ impl State<FileTree> for FileTreeState {
             .child(nav)
     }
 }
+
+/// Measures what a big folder costs the tree, in the debug build, in a headless window:
+/// `cargo nextest run -p refractor-ui --run-ignored only bench_file_tree --no-capture`. One at a time: benchmarks that run together
+/// disturb each other.
+#[cfg(test)]
+mod bench {
+    use super::*;
+    use aimer::modal::ModalHost;
+    use aimer::quiver::winit::dpi::PhysicalSize;
+    use aimer::style::AnimatedTheme;
+    use aimer::time::{Duration, Instant};
+    use aimer::{AimerApp, AnyWidget, HeadlessAimerApp, HeadlessOptions, Provider, StatelessWidget};
+    use refractor_base::scratch::Scratch;
+    use refractor_base::settings::Settings;
+    use std::cell::RefCell;
+
+    /// Takes the handle of the workspace for the test to change it, and shows the tree in a window that is 700 px tall.
+    #[derive(Clone, StatelessWidget)]
+    struct Capture(Rc<RefCell<Option<ProviderHandle<Workspace>>>>);
+
+    impl StatelessWidget for Capture {
+        fn build(&self, ctx: &BuildContext) -> impl Widget {
+            *self.0.borrow_mut() = Some(ProviderHandle::<Workspace>::of(ctx));
+            SizedBox::new()
+                .width(Dimension::Px(300.0))
+                .height(Dimension::Px(700.0))
+                .box_child(FileTree)
+        }
+    }
+
+    /// A project in a scratch folder, shown in the tree in a headless window.
+    struct Opened {
+        app: HeadlessAimerApp<ModalHost<AnyWidget>>,
+        store: ProviderHandle<Workspace>,
+        scratch: Scratch,
+        /// How long the window took to start and show the first frames, in milliseconds.
+        first_frames: f64,
+    }
+
+    /// A project with a `docs` folder and a `src` folder of `files` files, with `src` open: the tree has `files + 2` rows.
+    fn open(files: usize) -> Opened {
+        let scratch = Scratch::new(&format!("tree-bench-{files}"));
+        let src = scratch.0.join("src");
+        std::fs::create_dir_all(&src).expect("a folder");
+        for n in 0..files {
+            std::fs::write(src.join(format!("module_{n:05}.rs")), "").expect("a file");
+        }
+        std::fs::create_dir_all(scratch.0.join("docs")).expect("a folder");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.toggle(&src);
+        let slot = Rc::new(RefCell::new(None));
+        let capture = Capture(Rc::clone(&slot));
+        // Its type is erased, so that the window can be named.
+        let widget: AnyWidget = AnimatedTheme::new()
+            .data(CodeTheme::dark())
+            .duration(Duration::ZERO)
+            .child(
+                Provider::new()
+                    .create(Settings::default)
+                    .child(Provider::new().create(move || space.clone()).child(capture)),
+            )
+            .boxed();
+        let started = Instant::now();
+        let mut app = AimerApp::start_headless_with(
+            widget,
+            HeadlessOptions {
+                size: PhysicalSize::new(300, 700),
+                scale_factor: 1.0,
+            },
+        );
+        app.pump_frames(2);
+        let first_frames = started.elapsed().as_secs_f64() * 1000.0;
+        let store = slot.borrow().clone().expect("the tree was built");
+        Opened {
+            app,
+            store,
+            scratch,
+            first_frames,
+        }
+    }
+
+    impl Opened {
+        /// How many rows the tree has built: the widgets that are alive, which is what a change of the tree has to go through.
+        fn built(&self) -> usize {
+            self.app
+                .interaction_rects()
+                .into_iter()
+                .filter(|(name, _)| *name == "FileRow")
+                .count()
+        }
+    }
+
+    fn millis(since: Instant) -> f64 {
+        since.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Opens a folder of `files` files, which is the tree of that many rows, and times what the tree does.
+    fn measure(files: usize) {
+        let mut tree = open(files);
+        let (rows, built) = (tree.store.read().rows().len(), tree.built());
+        let steps = 20;
+
+        // Something that touches the workspace and not the rows: what typing and the language server do all the time.
+        let started = Instant::now();
+        for _ in 0..steps {
+            tree.store.update(|space| space.touch());
+            tree.app.pump_frames(1);
+        }
+        let touched = millis(started) / steps as f64;
+
+        // Choosing a row.
+        let started = Instant::now();
+        for step in 0..steps {
+            let chosen = tree
+                .scratch
+                .0
+                .join("src")
+                .join(format!("module_{:05}.rs", step % files.max(1)));
+            tree.store
+                .update(|space| space.select_entry(chosen.clone(), false));
+            tree.app.pump_frames(1);
+        }
+        let selected = millis(started) / steps as f64;
+
+        // Opening and closing the folder that is not big, which is what a user does while the big one is open.
+        let docs = tree.scratch.0.join("docs");
+        let started = Instant::now();
+        for _ in 0..steps {
+            tree.store.update(|space| space.toggle(&docs));
+            tree.app.pump_frames(2);
+        }
+        let toggled = millis(started) / steps as f64;
+
+        eprintln!(
+            "[TREE] files={files:>5} rows={rows:>5} built={built:>5} | first_frames={:>8.2}ms | per update: touch={touched:>8.2}ms select={selected:>8.2}ms toggle(other folder)={toggled:>8.2}ms",
+            tree.first_frames
+        );
+    }
+
+    #[test]
+    #[ignore = "a benchmark"]
+    fn bench_file_tree_frames() {
+        for files in [50, 500, 2000] {
+            measure(files);
+        }
+    }
+}

@@ -41,26 +41,26 @@ pub fn read_dir(dir: &Path) -> io::Result<Vec<Entry>> {
             if HIDDEN.contains(&name.as_str()) {
                 return None;
             }
-            // A link to a directory is a directory; one that points nowhere is a file.
-            let is_dir = entry.path().is_dir();
-            Some(Entry {
-                path: entry.path(),
-                name,
-                is_dir,
-            })
+            let path = entry.path();
+            // What the directory entry says is not asked of the disk again. Only a link has to be followed: a link to a directory is
+            // a directory, and one that points nowhere is a file.
+            let is_dir = match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => path.is_dir(),
+                Ok(kind) => kind.is_dir(),
+                Err(_) => path.is_dir(),
+            };
+            Some(Entry { path, name, is_dir })
         })
         .collect();
-    entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| {
-                a.name
-                    .to_lowercase()
-                    .cmp(&b.name.to_lowercase())
-            })
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    entries.sort_by_cached_key(sort_key);
     Ok(entries)
+}
+
+/// What the entries of a directory are ordered by: folders first, then the name without its case, then the name as it is, so that
+/// names that differ only in case have an order that does not change. The lowercase name is made once for each entry, not once for
+/// each comparison.
+fn sort_key(entry: &Entry) -> (bool, String, String) {
+    (!entry.is_dir, entry.name.to_lowercase(), entry.name.clone())
 }
 
 /// The rows under `root`, with the directories in `expanded` open. A directory that cannot be read
@@ -166,5 +166,60 @@ mod tests {
         assert!(read_dir(&missing).is_err());
         assert!(rows(&missing, &HashSet::new()).is_empty());
     }
-}
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_directory_is_a_directory_and_a_link_to_nowhere_is_a_file() {
+        let scratch = Scratch::new("links");
+        scratch.file("real/inner.rs", "");
+        scratch.file("plain.rs", "");
+        std::os::unix::fs::symlink(scratch.0.join("real"), scratch.0.join("to_dir")).expect("a link");
+        std::os::unix::fs::symlink(scratch.0.join("plain.rs"), scratch.0.join("to_file")).expect("a link");
+        std::os::unix::fs::symlink(scratch.0.join("nowhere"), scratch.0.join("broken")).expect("a link");
+        let entries = read_dir(&scratch.0).unwrap();
+        let kinds: Vec<(&str, bool)> = entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.is_dir))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("real", true),
+                ("to_dir", true),
+                ("broken", false),
+                ("plain.rs", false),
+                ("to_file", false)
+            ]
+        );
+    }
+
+    fn entry(name: &str, is_dir: bool) -> Entry {
+        Entry {
+            path: PathBuf::from("/p").join(name),
+            name: name.to_owned(),
+            is_dir,
+        }
+    }
+
+    #[test]
+    fn names_are_ordered_without_minding_case_and_the_same_letters_in_another_case_keep_a_fixed_order() {
+        // Made by hand: a file system that does not mind case could not hold both `a.rs` and `A.rs`.
+        let mut entries = vec![
+            entry("b.rs", false),
+            entry("a.rs", false),
+            entry("Z.rs", false),
+            entry("A.rs", false),
+            entry("\u{e9}.rs", false),
+            entry("_x.rs", false),
+            entry("src", true),
+            entry("Docs", true),
+        ];
+        entries.sort_by_cached_key(sort_key);
+        let listed: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            listed,
+            ["Docs", "src", "_x.rs", "A.rs", "a.rs", "b.rs", "Z.rs", "\u{e9}.rs"],
+            "folders first; then by the letters without their case; the same letters with the capital first"
+        );
+    }
+}

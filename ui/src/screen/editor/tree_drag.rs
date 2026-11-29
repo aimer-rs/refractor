@@ -98,11 +98,10 @@ pub fn accept_drop(dragged: DraggedEntries, dest_dir: PathBuf, store: &ProviderH
         space.clear_dragging();
         match space.move_paths_to(&dragged.paths, &dest_dir, notify) {
             Ok(_) => {
-                space.message = None;
                 ok = true;
             }
             Err(error) => {
-                space.message = Some(format!("Could not move: {error}"));
+                space.notify_error(format!("Could not move: {error}"));
             }
         }
     });

@@ -125,7 +125,7 @@ impl Workspace {
             })
             .or(self.active);
         if let Some(failure) = failure {
-            self.message = Some(failure.clone());
+            self.notify_error(failure.clone());
             return Err(failure);
         }
         Ok(RenamePlan {
@@ -134,15 +134,15 @@ impl Workspace {
         })
     }
 
-    /// Records how a rename went, which is said in the status bar: how many places in how many files, or why not.
+    /// Records how a rename went, which is told to the user: how many places in how many files, or why not.
     pub fn report_rename(&mut self, result: Result<Renamed, String>) {
-        self.message = Some(match result {
-            Ok(Renamed { places, files: 1 }) => format!("Renamed {places} places"),
-            Ok(Renamed { places, files }) => format!(
+        match result {
+            Ok(Renamed { places, files: 1 }) => self.notify_success(format!("Renamed {places} places")),
+            Ok(Renamed { places, files }) => self.notify_success(format!(
                 "Renamed {places} places in {files} files: the files that were not open are open, not saved"
-            ),
-            Err(why) => why,
-        });
+            )),
+            Err(why) => self.notify_error(why),
+        }
         self.touch();
     }
 }

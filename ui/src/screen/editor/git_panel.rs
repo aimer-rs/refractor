@@ -24,7 +24,10 @@ use crate::fonts;
 use refractor_git::{self as git, CommitSummary, GitPrompt};
 use crate::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::theme::CodeTheme;
-use refractor_workspace::workspace::{Workspace, refresh_git_panel, refresh_status, save_document};
+use refractor_workspace::notifications::{Level, NotificationId};
+use refractor_workspace::workspace::{
+    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status, save_document, update_loading,
+};
 
 const FIELD_HEIGHT: u32 = 32;
 const OUTGOING_LIST_HEIGHT: u32 = 88;
@@ -466,32 +469,31 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
     let root = store.read().root.clone();
     prompt.set_busy(true);
     prompt.set_error(None);
+    let notice = begin_loading(
+        store,
+        if and_push {
+            "Committing and pushing\u{2026}"
+        } else {
+            "Committing\u{2026}"
+        },
+    );
 
     let Some(venus) = Venus::current() else {
         match git::commit(&root, &files, &message) {
             Ok(oid) => {
                 let short = oid[..7.min(oid.len())].to_owned();
                 prompt.clear_message();
-                store.update(|space| {
-                    space.branch = git::branch_of(&space.root);
-                    space.message = Some(format!("Committed {short}"));
-                });
+                store.update(|space| space.branch = git::branch_of(&space.root));
                 if and_push {
-                    if let Err(err) = git::push(&root, None, None) {
-                        prompt.set_error(Some(err));
-                    } else {
-                        store.update(|space| {
-                            space.message = Some(format!("Committed {short} and pushed"));
-                        });
-                    }
+                    update_loading(store, notice, "Pushing\u{2026}");
+                    pushed(prompt, store, notice, &short, git::push(&root, None, None));
+                } else {
+                    finish_loading(store, notice, Level::Success, format!("Committed {short}"));
                 }
                 prompt.set_busy(false);
                 refresh_git_panel(store);
             }
-            Err(err) => {
-                prompt.set_busy(false);
-                prompt.set_error(Some(err));
-            }
+            Err(err) => commit_failed(prompt, store, notice, err),
         }
         return;
     };
@@ -508,35 +510,56 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
             Ok(oid) => {
                 let short = oid[..7.min(oid.len())].to_owned();
                 prompt.clear_message();
-                store.update(|space| {
-                    space.branch = git::branch_of(&space.root);
-                    space.message = Some(format!("Committed {short}"));
-                });
+                store.update(|space| space.branch = git::branch_of(&space.root));
                 if and_push {
+                    update_loading(&store, notice, "Pushing\u{2026}");
                     let push_root = root.clone();
-                    match blocking
+                    let result = blocking
                         .spawn_blocking(move || git::push(&push_root, None, None))
-                        .await
-                    {
-                        Ok(()) => {
-                            store.update(|space| {
-                                space.message = Some(format!("Committed {short} and pushed"));
-                            });
-                        }
-                        Err(err) => {
-                            prompt.set_error(Some(err));
-                        }
-                    }
+                        .await;
+                    pushed(&prompt, &store, notice, &short, result);
+                } else {
+                    finish_loading(&store, notice, Level::Success, format!("Committed {short}"));
                 }
                 prompt.set_busy(false);
                 refresh_status(&store);
             }
-            Err(err) => {
-                prompt.set_busy(false);
-                prompt.set_error(Some(err));
-            }
+            Err(err) => commit_failed(&prompt, &store, notice, err),
         }
     });
+}
+
+/// Tells how the push after a commit ended: the commit was made either way, and a push that failed says why in the prompt too.
+fn pushed(
+    prompt: &Rc<GitPrompt>,
+    store: &ProviderHandle<Workspace>,
+    notice: NotificationId,
+    short: &str,
+    result: Result<(), String>,
+) {
+    match result {
+        Ok(()) => finish_loading(store, notice, Level::Success, format!("Committed {short} and pushed")),
+        Err(err) => {
+            finish_loading(
+                store,
+                notice,
+                Level::Error,
+                format!("Committed {short}, but the push failed: {err}"),
+            );
+            prompt.set_error(Some(err));
+        }
+    }
+}
+
+fn commit_failed(
+    prompt: &Rc<GitPrompt>,
+    store: &ProviderHandle<Workspace>,
+    notice: NotificationId,
+    err: String,
+) {
+    finish_loading(store, notice, Level::Error, format!("Could not commit: {err}"));
+    prompt.set_busy(false);
+    prompt.set_error(Some(err));
 }
 
 fn submit_push(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>) {
@@ -548,21 +571,12 @@ fn submit_push(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>) {
 
     prompt.set_busy(true);
     prompt.set_error(None);
+    let notice = begin_loading(store, format!("Pushing to {remote_branch}\u{2026}"));
 
     let Some(venus) = Venus::current() else {
-        match git::push(&root, remote.as_deref(), branch.as_deref()) {
-            Ok(()) => {
-                prompt.set_busy(false);
-                store.update(|space| {
-                    space.message = Some(format!("Pushed to {remote_branch}"));
-                });
-                refresh_git_panel(store);
-            }
-            Err(err) => {
-                prompt.set_busy(false);
-                prompt.set_error(Some(err));
-            }
-        }
+        let result = git::push(&root, remote.as_deref(), branch.as_deref());
+        push_ended(prompt, store, notice, &remote_branch, result);
+        refresh_git_panel(store);
         return;
     };
 
@@ -570,23 +584,35 @@ fn submit_push(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>) {
     let store = store.clone();
     let blocking = venus.clone();
     venus.spawn(async move {
-        let res = blocking
+        let result = blocking
             .spawn_blocking(move || git::push(&root, remote.as_deref(), branch.as_deref()))
             .await;
-        match res {
-            Ok(()) => {
-                prompt.set_busy(false);
-                store.update(|space| {
-                    space.message = Some(format!("Pushed to {remote_branch}"));
-                });
-                refresh_status(&store);
-            }
-            Err(err) => {
-                prompt.set_busy(false);
-                prompt.set_error(Some(err));
-            }
-        }
+        push_ended(&prompt, &store, notice, &remote_branch, result);
+        refresh_status(&store);
     });
+}
+
+/// Tells how a push ended, and lets the prompt go on: a push that failed says why in the prompt too.
+fn push_ended(
+    prompt: &Rc<GitPrompt>,
+    store: &ProviderHandle<Workspace>,
+    notice: NotificationId,
+    remote_branch: &str,
+    result: Result<(), String>,
+) {
+    prompt.set_busy(false);
+    match result {
+        Ok(()) => finish_loading(store, notice, Level::Success, format!("Pushed to {remote_branch}")),
+        Err(err) => {
+            finish_loading(
+                store,
+                notice,
+                Level::Error,
+                format!("Could not push to {remote_branch}: {err}"),
+            );
+            prompt.set_error(Some(err));
+        }
+    }
 }
 
 fn sidebar_button(

@@ -18,6 +18,8 @@ use refractor_text::file_sync::FileSync;
 use refractor_git::{self as git, Change};
 use refractor_text::go_to_line::GoToLinePrompt;
 use refractor_lsp::{Lsp, Place, Problem, Summary};
+use crate::lsp_notice::LspNotice;
+use crate::notifications::{Level, NotificationId, Notifications};
 use crate::recent_workspaces::RecentWorkspaces;
 use crate::run_anything::{self, MAX_RECENT_COMMANDS};
 use crate::terminal::{TerminalStore, TerminalTab};
@@ -86,8 +88,12 @@ pub struct Workspace {
     pub diff_session: Option<diff::DiffSession>,
     /// The folders that are open in the file tree.
     expanded: HashSet<PathBuf>,
-    /// What the status bar says about the last thing that went wrong, if anything.
-    pub message: Option<String>,
+    /// What the editor has told the user: shown as toasts, and kept in the notification center.
+    pub notifications: Notifications,
+    /// Whether the notification center is open.
+    pub notifications_open: bool,
+    /// Where the notification of the language server's start stands.
+    lsp_notice: LspNotice,
     /// The tab whose close was asked for while it had changes: asking again closes it.
     pub closing: Option<u64>,
     /// The rows of the file tree, made when the folder or what is open in it changes, and not each
@@ -173,7 +179,9 @@ impl Workspace {
             diff_open: false,
             diff_session: None,
             expanded: HashSet::new(),
-            message: None,
+            notifications: Notifications::default(),
+            notifications_open: false,
+            lsp_notice: LspNotice::default(),
             closing: None,
             rows: Rc::new(Vec::new()),
             status: Rc::default(),
@@ -226,7 +234,9 @@ impl Workspace {
             diff_open: false,
             diff_session: None,
             expanded: HashSet::new(),
-            message: None,
+            notifications: Notifications::default(),
+            notifications_open: false,
+            lsp_notice: LspNotice::default(),
             closing: None,
             rows: Rc::new(Vec::new()),
             status: Rc::default(),
@@ -292,7 +302,8 @@ impl Workspace {
         self.rows = Rc::new(Vec::new());
         self.branch = None;
         self.status = Rc::default();
-        self.message = None;
+        self.notifications_open = false;
+        self.lsp_notice.reset(&mut self.notifications);
         self.tree_prompt.close();
         self.go_to_line.close();
         self.find.close(None);
@@ -440,7 +451,6 @@ impl Workspace {
     /// Opens `path` in a tab and shows it, or shows the tab it is already in. `notify` is told when
     /// the new document becomes changed or unchanged. Says why if the file cannot be opened.
     pub fn open(&mut self, path: &Path, notify: Rc<dyn Fn()>) -> io::Result<()> {
-        self.message = None;
         if let Some(document) = self
             .documents
             .iter()
@@ -453,7 +463,7 @@ impl Workspace {
         let document = match Document::open(self.next_id, path, notify) {
             Ok(document) => document,
             Err(error) => {
-                self.message = Some(format!("Could not open {}: {error}", path.display()));
+                self.notify_error(format!("Could not open {}: {error}", path.display()));
                 return Err(error);
             }
         };
@@ -659,7 +669,7 @@ impl Workspace {
             return;
         };
         if document.is_dirty() && self.closing != Some(id) {
-            self.message = Some(format!(
+            self.notify_warning(format!(
                 "{} has unsaved changes: save it, or close it again to discard them",
                 document.name
             ));
@@ -673,7 +683,6 @@ impl Workspace {
     /// closed are lost: see [`request_close`](Self::request_close).
     pub fn close(&mut self, id: u64) {
         self.closing = None;
-        self.message = None;
         if id == Self::DIFF_TAB {
             if self.diff_open {
                 self.diff_open = false;
@@ -924,7 +933,7 @@ impl Workspace {
                 self.terminal_focus.request_focus();
             }
             Err(err) => {
-                self.message = Some(format!("Could not start terminal: {err}"));
+                self.notify_error(format!("Could not start terminal: {err}"));
             }
         }
         aimer::events::window::request_animation_frame();
@@ -957,7 +966,7 @@ impl Workspace {
 
     fn spawn_terminal_session(&mut self) {
         if let Err(err) = self.terminals.spawn(&self.root) {
-            self.message = Some(format!("Could not start terminal: {err}"));
+            self.notify_error(format!("Could not start terminal: {err}"));
         }
     }
 
@@ -986,6 +995,61 @@ impl Workspace {
     /// Records that a document became changed or unchanged.
     pub fn touch(&mut self) {
         self.changes += 1;
+        // The language server tells what it is doing by touching the workspace (see `Lsp::open`).
+        let summary = self.lsp_summary();
+        self.lsp_notice
+            .step(&mut self.notifications, aimer::time::Instant::now(), summary.as_ref());
+    }
+
+    /// Tells the user `message`: as a toast, and in the notification center.
+    pub fn notify(&mut self, level: Level, message: impl Into<String>) {
+        self.notifications.push(level, message);
+    }
+
+    pub fn notify_info(&mut self, message: impl Into<String>) {
+        self.notify(Level::Info, message);
+    }
+
+    pub fn notify_success(&mut self, message: impl Into<String>) {
+        self.notify(Level::Success, message);
+    }
+
+    pub fn notify_warning(&mut self, message: impl Into<String>) {
+        self.notify(Level::Warning, message);
+    }
+
+    pub fn notify_error(&mut self, message: impl Into<String>) {
+        self.notify(Level::Error, message);
+    }
+
+    /// Whether the language server is at rest while its start is still told as going on, which ends once it has been at rest for
+    /// a while: the workspace has to be touched again then, whether or not the server says anything (see [`notifier`]).
+    pub fn lsp_notice_is_settling(&self) -> bool {
+        self.lsp_notice.is_settling()
+    }
+
+    /// Opens the notification center, or closes it. What it holds was looked at when it opened, and is when it closes: it is
+    /// in front of the user for as long as it is open.
+    pub fn toggle_notifications(&mut self) {
+        self.notifications_open = !self.notifications_open;
+        self.notifications.mark_all_read();
+    }
+
+    /// Closes the notification center.
+    pub fn close_notifications(&mut self) {
+        if self.notifications_open {
+            self.toggle_notifications();
+        }
+    }
+
+    /// Tells the user that something is going on, until [`finish_loading`](Self::finish_loading) tells how it ended.
+    pub fn begin_loading(&mut self, message: impl Into<String>) -> NotificationId {
+        self.notifications.begin(message)
+    }
+
+    /// Tells the user how what [`begin_loading`](Self::begin_loading) told of ended.
+    pub fn finish_loading(&mut self, id: NotificationId, level: Level, message: impl Into<String>) {
+        self.notifications.finish(id, level, message);
     }
 
     /// The current save or external file-sync notification for the top-right LSP badge, if active.
@@ -1035,11 +1099,10 @@ impl Workspace {
     pub fn report_save(&mut self, name: &str, result: io::Result<()>) {
         match result {
             Ok(()) => {
-                self.message = None;
                 self.record_file_activity(FileActivityKind::Save);
             }
             Err(error) => {
-                self.message = Some(format!("Could not save {name}: {error}"));
+                self.notify_error(format!("Could not save {name}: {error}"));
             }
         }
         self.closing = None;
@@ -1051,7 +1114,7 @@ impl Workspace {
     pub fn report_external(&mut self, document: &Document, found: &refractor_text::file_sync::Synced) {
         use refractor_text::file_sync::Synced;
         let name = &document.name;
-        let message = match found {
+        let (level, message) = match found {
             Synced::Same => return,
             Synced::Reloaded => {
                 self.record_file_activity(FileActivityKind::Sync);
@@ -1062,13 +1125,20 @@ impl Workspace {
                 self.refresh();
                 return;
             }
-            Synced::Conflict => format!(
-                "{name} changed on disk, and so did you: save to overwrite it, or close the tab to discard your changes"
+            Synced::Conflict => (
+                Level::Warning,
+                format!("{name} changed on disk, and so did you: save to overwrite it, or close the tab to discard your changes"),
             ),
-            Synced::Deleted => format!("{name} was deleted from disk: save to write it again"),
-            Synced::Failed(why) => format!("{name} changed on disk but could not be read: {why}"),
+            Synced::Deleted => (
+                Level::Warning,
+                format!("{name} was deleted from disk: save to write it again"),
+            ),
+            Synced::Failed(why) => (
+                Level::Error,
+                format!("{name} changed on disk but could not be read: {why}"),
+            ),
         };
-        self.message = Some(message);
+        self.notify(level, message);
         self.closing = None;
         self.refresh();
     }
@@ -1085,7 +1155,59 @@ impl Workspace {
 /// what shows the change (a tab, a row of the tree) is drawn again. It is not called on each keystroke.
 pub fn notifier(handle: &ProviderHandle<Workspace>) -> Rc<dyn Fn()> {
     let handle = handle.clone();
-    Rc::new(move || handle.update(|space| space.touch()))
+    let looking_again = Rc::new(std::cell::Cell::new(false));
+    Rc::new(move || {
+        let mut settling = false;
+        handle.update(|space| {
+            space.touch();
+            settling = space.lsp_notice_is_settling();
+        });
+        if settling && !looking_again.replace(true) {
+            look_again_at_the_language_server(&handle, Rc::clone(&looking_again));
+        }
+    })
+}
+
+/// A server at rest says nothing, so what ends the notification of its start is time: the workspace is touched once the server has
+/// been at rest for as long as it takes (see [`LspNotice::SETTLE`]).
+fn look_again_at_the_language_server(handle: &ProviderHandle<Workspace>, looking_again: Rc<std::cell::Cell<bool>>) {
+    let Some(venus) = Venus::current() else {
+        looking_again.set(false);
+        return;
+    };
+    let handle = handle.clone();
+    let sleeper = venus.clone();
+    venus.spawn(async move {
+        let _ = sleeper.sleep(LspNotice::SETTLE + Duration::from_millis(100)).await;
+        looking_again.set(false);
+        handle.update(|space| space.touch());
+    });
+}
+
+/// Tells the user that something is going on, as a toast with a spinner, until [`finish_loading`] tells how it ended. Done outside
+/// an update of the workspace, for what is done in the background.
+pub fn begin_loading(store: &ProviderHandle<Workspace>, message: impl Into<String>) -> NotificationId {
+    let message = message.into();
+    let mut id = None;
+    store.update(|space| id = Some(space.begin_loading(message.clone())));
+    id.expect("the update was made")
+}
+
+/// Says more of what [`begin_loading`] told of.
+pub fn update_loading(store: &ProviderHandle<Workspace>, id: NotificationId, message: impl Into<String>) {
+    let message = message.into();
+    store.update(|space| space.notifications.update(id, message.clone()));
+}
+
+/// Tells how what [`begin_loading`] told of ended: the notification is changed where it is.
+pub fn finish_loading(
+    store: &ProviderHandle<Workspace>,
+    id: NotificationId,
+    level: Level,
+    message: impl Into<String>,
+) {
+    let message = message.into();
+    store.update(|space| space.finish_loading(id, level, message.clone()));
 }
 
 /// Clears `file_activity` after [`FILE_ACTIVITY_DURATION`] if no newer activity superseded `seq`.
@@ -1752,6 +1874,42 @@ mod tests {
     }
 
     #[test]
+    fn the_notification_center_opens_and_closes_and_what_was_in_it_when_it_opened_is_read() {
+        let scratch = Scratch::new("center");
+        let mut space = workspace(&scratch);
+        space.notify_error("one");
+        space.notify_info("two");
+        assert_eq!(space.notifications.unread_count(), 2);
+        assert!(!space.notifications_open);
+
+        space.toggle_notifications();
+        assert!(space.notifications_open);
+        assert_eq!(space.notifications.unread_count(), 0, "it was looked at");
+
+        space.notify_success("three");
+        assert_eq!(space.notifications.unread_count(), 1, "something new that came meanwhile");
+        space.toggle_notifications();
+        assert!(!space.notifications_open);
+        assert_eq!(space.notifications.unread_count(), 0, "it was in front of the user until it was closed");
+
+        space.toggle_notifications();
+        space.close_notifications();
+        space.close_notifications();
+        assert!(!space.notifications_open, "closing it twice is closing it");
+    }
+
+    #[test]
+    fn closing_the_folder_closes_the_center_and_keeps_what_it_held() {
+        let scratch = Scratch::new("center-close");
+        let mut space = workspace(&scratch);
+        space.notify_error("kept");
+        space.toggle_notifications();
+        space.close_workspace();
+        assert!(!space.notifications_open);
+        assert_eq!(space.notifications.items().len(), 1, "what was told is not lost with the folder");
+    }
+
+    #[test]
     fn a_file_that_cannot_be_opened_is_reported_and_changes_nothing() {
         let scratch = Scratch::new("openfail");
         let mut space = workspace(&scratch);
@@ -1764,16 +1922,11 @@ mod tests {
         );
         assert_eq!(space.documents.len(), 1);
         assert_eq!(space.active_document().unwrap().name, "a.rs");
-        assert!(
-            space
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("missing.rs")),
-            "{:?}",
-            space.message
-        );
+        let said = space.notifications.latest().expect("the failure is told");
+        assert!(said.message.contains("missing.rs"), "{said:?}");
+        assert_eq!(said.level, Level::Error);
         space.open(&open, notify()).unwrap();
-        assert!(space.message.is_none(), "the next thing done clears it");
+        assert_eq!(space.notifications.items().len(), 1, "opening a file that opens says nothing more");
     }
 
     #[test]
@@ -1891,20 +2044,16 @@ mod tests {
             .set_text("changed");
         space.request_close(first);
         assert_eq!(space.documents.len(), 1, "changed: not closed");
-        assert!(
-            space
-                .message
-                .as_deref()
-                .is_some_and(|message| message.contains("unsaved")),
-            "{:?}",
-            space.message
-        );
+        let said = space.notifications.latest().expect("the unsaved changes are told");
+        assert!(said.message.contains("unsaved"), "{said:?}");
+        assert_eq!(said.level, Level::Warning);
         space.request_close(first);
         assert!(
             space.documents.is_empty(),
             "asked again: closed, and the changes are gone"
         );
-        assert!(space.message.is_none() && space.closing.is_none());
+        assert!(space.closing.is_none());
+        assert_eq!(space.notifications.items().len(), 1, "closing says nothing more");
     }
 
     #[test]
@@ -1916,18 +2065,12 @@ mod tests {
         let mut space = workspace(&scratch);
         space.open(&path, notify()).unwrap();
         let document = Rc::clone(&space.documents[0]);
-        space.message = Some("an old message".to_owned());
         space.report_external(&document, &Synced::Same);
-        assert_eq!(
-            space.message.as_deref(),
-            Some("an old message"),
-            "nothing found, nothing said"
-        );
+        assert!(space.notifications.is_empty(), "nothing found, nothing said");
         space.report_external(&document, &Synced::Reloaded);
-        assert_eq!(
-            space.message.as_deref(),
-            Some("an old message"),
-            "a clean reload notifies via the LSP badge instead of a status bar warning"
+        assert!(
+            space.notifications.is_empty(),
+            "a clean reload notifies via the LSP badge instead of a notification"
         );
         assert_eq!(
             space.file_activity().map(|a| a.kind),
@@ -1935,9 +2078,11 @@ mod tests {
         );
         space.report_external(&document, &Synced::Conflict);
         let said = space
-            .message
-            .clone()
+            .notifications
+            .latest()
             .expect("a conflict is said");
+        assert_eq!(said.level, Level::Warning);
+        let said = said.message.clone();
         assert!(
             said.starts_with("a.rs changed on disk, and so did you"),
             "{said}"
@@ -1947,18 +2092,19 @@ mod tests {
             "what can be done is said: {said}"
         );
         space.report_external(&document, &Synced::Deleted);
-        assert_eq!(
-            space.message.as_deref(),
-            Some("a.rs was deleted from disk: save to write it again")
-        );
+        let said = space.notifications.latest().expect("a deletion is said");
+        assert_eq!(said.message, "a.rs was deleted from disk: save to write it again");
+        assert_eq!(said.level, Level::Warning);
         space.report_external(
             &document,
             &Synced::Failed("stream did not contain valid UTF-8".to_owned()),
         );
+        let said = space.notifications.latest().expect("a failure is said");
         assert_eq!(
-            space.message.as_deref(),
-            Some("a.rs changed on disk but could not be read: stream did not contain valid UTF-8")
+            said.message,
+            "a.rs changed on disk but could not be read: stream did not contain valid UTF-8"
         );
+        assert_eq!(said.level, Level::Error);
         assert_eq!(space.closing, None);
     }
 
@@ -1974,34 +2120,29 @@ mod tests {
         let (name, result) = (space.documents[0].name.clone(), space.documents[0].save());
         space.report_save(&name, result);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved text");
-        assert!(space.message.is_none());
+        assert!(space.notifications.is_empty(), "a save that went well says nothing");
         let first_seq = space
             .file_activity()
             .expect("a successful save records a save badge activity");
         assert_eq!(first_seq.kind, FileActivityKind::Save);
 
-        space.message = Some("an old message".to_owned());
         space.documents[0].controller.set_text("more");
         std::fs::remove_dir_all(&scratch.0).unwrap();
         let result = space.documents[0].save();
         space.report_save(&name, result);
-        assert!(
-            space
-                .message
-                .as_deref()
-                .is_some_and(|message| message.starts_with("Could not save a.rs")),
-            "{:?}",
-            space.message
-        );
+        let said = space.notifications.latest().expect("the failure is told");
+        assert!(said.message.starts_with("Could not save a.rs"), "{said:?}");
+        assert_eq!(said.level, Level::Error);
         assert_eq!(
             space.file_activity(),
             Some(first_seq),
             "a failed save does not trigger a new save activity"
         );
         space.report_save(&name, Ok(()));
-        assert!(
-            space.message.is_none(),
-            "a save that went well clears what the last one said"
+        assert_eq!(
+            space.notifications.items().len(),
+            1,
+            "a save that went well says nothing more, and what the last one said is kept"
         );
         let second = space.file_activity().expect("second save activity");
         assert_eq!(second.kind, FileActivityKind::Save);

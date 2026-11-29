@@ -1,5 +1,6 @@
 //! The things the editor can be told to do, which Run Anything lists when what is typed starts with `:`.
 
+use crate::notifications::Level;
 use crate::workspace::Workspace;
 use refractor_search::{Match, Pattern};
 
@@ -168,26 +169,33 @@ impl ActionId {
     }
 }
 
-/// Installs the `refractor` and `refrac` commands for the app that is running, and says in a sentence for the status bar how it
-/// went. It writes to the disk, so it is not done inside an update of the workspace (see [`Later`]).
-pub fn install_shell_script() -> String {
+/// Installs the `refractor` and `refrac` commands for the app that is running, and says how it went: the level of the notification,
+/// and the sentence of it. It writes to the disk, so it is not done inside an update of the workspace (see [`Later`]).
+pub fn install_shell_script() -> (Level, String) {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     shell_script_report(refractor_base::cli_install::install(), home.as_deref())
 }
 
-/// The sentence for how installing the shell script went. The folder is written from the home folder (`~/.local/bin`) when it is in it.
-fn shell_script_report(result: std::io::Result<std::path::PathBuf>, home: Option<&std::path::Path>) -> String {
+/// How installing the shell script went, as a notification. The folder is written from the home folder (`~/.local/bin`) when it
+/// is in it.
+fn shell_script_report(
+    result: std::io::Result<std::path::PathBuf>,
+    home: Option<&std::path::Path>,
+) -> (Level, String) {
     use refractor_base::cli_install::{COMMAND, SHORT};
     match result {
         Ok(dir) => {
             let shown = home
                 .and_then(|home| dir.strip_prefix(home).ok())
                 .map_or_else(|| dir.display().to_string(), |rest| format!("~/{}", rest.display()));
-            format!(
-                "Installed `{COMMAND}` and `{SHORT}` in {shown}: run `{SHORT} .` in a terminal (the folder has to be on your PATH)"
+            (
+                Level::Success,
+                format!(
+                    "Installed `{COMMAND}` and `{SHORT}` in {shown}: run `{SHORT} .` in a terminal (the folder has to be on your PATH)"
+                ),
             )
         }
-        Err(error) => format!("Could not install the shell script: {error}"),
+        Err(error) => (Level::Error, format!("Could not install the shell script: {error}")),
     }
 }
 
@@ -290,15 +298,17 @@ mod tests {
     #[test]
     fn how_the_install_went_is_said_with_the_folder_and_what_to_run() {
         use std::path::{Path, PathBuf};
-        let said = shell_script_report(Ok(PathBuf::from("/Users/me/.local/bin")), Some(Path::new("/Users/me")));
+        let (level, said) = shell_script_report(Ok(PathBuf::from("/Users/me/.local/bin")), Some(Path::new("/Users/me")));
+        assert_eq!(level, Level::Success);
         assert!(said.contains("in ~/.local/bin"), "{said}");
         assert!(said.contains("`refractor`") && said.contains("`refrac .`"), "{said}");
-        let said = shell_script_report(Ok(PathBuf::from("/opt/bin")), Some(Path::new("/Users/me")));
+        let (_, said) = shell_script_report(Ok(PathBuf::from("/opt/bin")), Some(Path::new("/Users/me")));
         assert!(said.contains("in /opt/bin"), "outside the home folder it is written whole: {said}");
-        let said = shell_script_report(Ok(PathBuf::from("/opt/bin")), None);
+        let (_, said) = shell_script_report(Ok(PathBuf::from("/opt/bin")), None);
         assert!(said.contains("in /opt/bin"), "{said}");
         let failed = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "/x/refrac exists and was not installed by Refractor");
-        let said = shell_script_report(Err(failed), None);
+        let (level, said) = shell_script_report(Err(failed), None);
+        assert_eq!(level, Level::Error);
         assert_eq!(said, "Could not install the shell script: /x/refrac exists and was not installed by Refractor");
     }
 }

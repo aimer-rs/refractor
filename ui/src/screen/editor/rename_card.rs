@@ -211,7 +211,7 @@ fn submit(
                         .and_then(|plan| plan.apply());
                     store.update(|space| space.report_rename(done));
                 }
-                Err(why) => store.update(|space| space.message = Some(why)),
+                Err(why) => store.update(|space| space.notify_error(why)),
             });
         }
     }

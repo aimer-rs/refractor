@@ -156,7 +156,6 @@ impl Workspace {
 
     fn close_unpinned(&mut self, keep_id: Option<u64>) {
         self.closing = None;
-        self.message = None;
 
         let close_settings = self.settings_open && keep_id != Some(Self::SETTINGS_TAB);
         let close_diff = self.diff_open && keep_id != Some(Self::DIFF_TAB);
@@ -208,7 +207,7 @@ impl Workspace {
                     self.active = Some(*dirty_id);
                 }
                 self.closing = Some(*dirty_id);
-                self.message = Some(format!(
+                self.notify_warning(format!(
                     "{name} has unsaved changes: save it, or close it again to discard them"
                 ));
             }
@@ -216,7 +215,7 @@ impl Workspace {
                 if self.active.is_none() {
                     self.active = Some(*first_id);
                 }
-                self.message = Some(format!(
+                self.notify_warning(format!(
                     "{} tabs with unsaved changes were kept open",
                     skipped_dirty.len()
                 ));
@@ -333,12 +332,9 @@ mod tests {
         let ids: Vec<u64> = space.documents.iter().map(|d| d.id).collect();
         assert_eq!(ids, vec![id_a, id_b]);
         assert_eq!(space.closing, Some(id_b));
-        assert!(
-            space
-                .message
-                .as_deref()
-                .is_some_and(|m| m.contains("b.rs") && m.contains("unsaved changes"))
-        );
+        let said = space.notifications.latest().expect("the unsaved tab is told");
+        assert!(said.message.contains("b.rs") && said.message.contains("unsaved changes"), "{said:?}");
+        assert_eq!(said.level, crate::notifications::Level::Warning);
 
         // Close All closes clean A, still keeps dirty B.
         space.close_all_tabs();

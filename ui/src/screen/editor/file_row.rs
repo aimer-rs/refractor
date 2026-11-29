@@ -260,7 +260,7 @@ impl State<FileRow> for FileRowState {
                     theme.marker.with_alpha(Popup::ROW_HIGHLIGHT)
                 } else if shown {
                     theme.selected
-                } else if (selected || (hovered && !DragSession::is_active())) && !row.is_dir {
+                } else if (selected || (hovered && !DragSession::is_active())) {
                     theme.hover.with_alpha(0.01)
                 } else {
                     Color::Transparent

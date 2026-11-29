@@ -5,6 +5,7 @@ pub(crate) mod file_icons;
 pub mod fonts;
 pub(crate) mod hints;
 pub(crate) mod hover;
+pub(crate) mod notifications;
 pub(crate) mod indent_guides;
 pub(crate) mod problem_lines;
 pub(crate) mod rename;

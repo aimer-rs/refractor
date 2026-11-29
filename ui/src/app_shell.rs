@@ -7,6 +7,7 @@ use refractor_workspace::workspace::Workspace;
 use crate::screen::editor::EditorScreen;
 use crate::screen::workspaces::WorkspacesScreen;
 use refractor_base::settings::{Settings, ThemeMode};
+use crate::notifications::NotificationLayer;
 use crate::theme::CodeTheme;
 use aimer::animation::curves;
 use aimer::style::AnimatedTheme;
@@ -31,6 +32,6 @@ impl StatelessWidget for AppShell {
             .data(CodeTheme::for_mode(mode))
             .duration(Duration::from_millis(300))
             .curve(curves::EASE_IN_OUT)
-            .child(MenuCommands::new(FileOpener::new(screen)))
+            .child(MenuCommands::new(FileOpener::new(NotificationLayer::new(screen))))
     }
 }

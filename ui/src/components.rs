@@ -5,4 +5,6 @@ pub mod marker;
 pub mod mode_icon;
 pub mod pad;
 pub mod popup;
+pub mod progress_bar;
 pub mod rule;
+pub mod spinner;

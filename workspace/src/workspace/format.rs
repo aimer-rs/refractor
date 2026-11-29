@@ -26,12 +26,12 @@ impl Workspace {
             .map(|document| (Rc::clone(document), self.lsp.clone()))
     }
 
-    /// Records how formatting `name` went: clears any status bar message when it succeeded, and
-    /// says why in the status bar when it could not be formatted.
+    /// Records how formatting `name` went: says nothing when it succeeded, and tells the user why when it could not be
+    /// formatted.
     pub fn report_format(&mut self, name: &str, result: Result<(), String>) {
-        self.message = result
-            .err()
-            .map(|why| format!("Could not format {name}: {why}"));
+        if let Err(why) = result {
+            self.notify_error(format!("Could not format {name}: {why}"));
+        }
     }
 }
 

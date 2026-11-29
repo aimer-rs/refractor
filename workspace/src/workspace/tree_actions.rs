@@ -643,9 +643,9 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join("\n");
         match aimer::native::clipboard::set_text(&text) {
-            Ok(()) => self.message = None,
+            Ok(()) => {}
             Err(error) => {
-                self.message = Some(format!("Could not copy path: {error}"));
+                self.notify_error(format!("Could not copy path: {error}"));
             }
         }
     }
@@ -654,9 +654,9 @@ impl Workspace {
     pub fn reveal_in_file_manager(&mut self, path: &Path) {
         let open_directly = path == self.root;
         match tree_ops::reveal_in_file_manager(path, open_directly) {
-            Ok(()) => self.message = None,
+            Ok(()) => {}
             Err(error) => {
-                self.message = Some(format!("Could not reveal {}: {error}", path.display()));
+                self.notify_error(format!("Could not reveal {}: {error}", path.display()));
             }
         }
     }
@@ -780,11 +780,10 @@ pub fn run_tree_action(
             let mut ok = false;
             store.update(|space| match space.paste_into(&dest_dir, notify) {
                 Ok(_) => {
-                    space.message = None;
                     ok = true;
                 }
                 Err(error) => {
-                    space.message = Some(format!("Could not paste: {error}"));
+                    space.notify_error(format!("Could not paste: {error}"));
                 }
             });
             if ok {

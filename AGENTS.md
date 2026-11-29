@@ -22,8 +22,8 @@ each responsibility. The folder has the short name and the package keeps the `re
 | `refractor-docs` (`docs/`) | doc comments, Markdown, the font families (registering the font files stays in the app) |
 | `refractor-text` (`text/`) | `Document`, syntax, completion, editing rules, find, diffs of text, file sync, auto-save |
 | `refractor-cargo` (`manifest/`) | `Cargo.toml` and the other tool configuration files |
-| `refractor-workspace` (`workspace/`) | the open folder: tabs, the tree, session, watchers, shells, the actions Run Anything lists after `:`, and the menu and prompt state it is asked in |
-| `refractor-ui` (`ui/`) | everything that draws: the app shell, the screens, the editor and its panels |
+| `refractor-workspace` (`workspace/`) | the open folder: tabs, the tree, session, watchers, shells, the actions Run Anything lists after `:`, the notifications (`Notifications`, the language server start notice), and the menu and prompt state it is asked in |
+| `refractor-ui` (`ui/`) | everything that draws: the app shell, the screens, the editor and its panels, the toasts and the notification center |
 
 - Dependencies point downward only: `base` ← `lsp`, `git`, `docs` ← `search`, `text` ← `cargo` ← `workspace` ← `ui` ← the app.
   Nothing but the app depends on `ui`. When a crate needs something from above, move the small type down; do not add an edge.

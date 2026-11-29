@@ -28,7 +28,7 @@ use super::context_menu;
 use super::git_log_branches::{BRANCHES_PANE_WIDTH, branches_pane};
 use super::git_log_details::{DETAILS_PANE_WIDTH, details_pane};
 use super::git_log_graph::{COMMIT_ROW_HEIGHT, CommitListItem, commit_list_row};
-use super::spinner::Spinner;
+use crate::components::spinner::Spinner;
 use refractor_workspace::workspace::Workspace;
 use refractor_git::diff::commit_changed_files;
 use refractor_git::log::{

@@ -1,4 +1,5 @@
-//! The spinner shown while the language server works, rendered by Aimer's native Lottie player.
+//! The spinner shown while something is going on (the language server works, a toast is loading), rendered by Aimer's native
+//! Lottie player.
 
 use std::sync::Arc;
 
@@ -8,7 +9,7 @@ use aimer::{State, StateView, StatefulWidget, Widget};
 thread_local! {
     /// The animation, which is parsed once.
     static SCENE: Arc<LottieScene> = {
-        let composition = Composition::parse(include_str!("../../../../assets/animations/loading.json")).expect("the animation of the spinner is a Lottie document");
+        let composition = Composition::parse(include_str!("../../../assets/animations/loading.json")).expect("the animation of the spinner is a Lottie document");
         Arc::new(LottieScene::new(composition))
     };
 }

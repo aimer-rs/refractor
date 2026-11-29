@@ -4,6 +4,7 @@ use std::rc::Rc;
 use serde_json::json;
 
 use super::*;
+use crate::notifications::Level;
 use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
 use refractor_base::scratch::Scratch;
 
@@ -252,10 +253,9 @@ fn only_the_active_file_is_formatted_and_nothing_runs_when_settings_or_no_file_i
     );
 
     space.report_format("second.rs", Err("syntax error".to_owned()));
-    assert_eq!(
-        space.message.as_deref(),
-        Some("Could not format second.rs: syntax error")
-    );
+    let said = space.notifications.latest().expect("the failure is told");
+    assert_eq!(said.message, "Could not format second.rs: syntax error");
+    assert_eq!(said.level, Level::Error);
     space.report_format("second.rs", Ok(()));
-    assert_eq!(space.message, None);
+    assert_eq!(space.notifications.items().len(), 1, "a format that went well says nothing");
 }

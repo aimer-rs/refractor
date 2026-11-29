@@ -1,5 +1,4 @@
 use super::context_menu::show_target_menu;
-use super::progress_bar::ProgressBar;
 use refractor_text::document::Document;
 use refractor_base::language::Language;
 use refractor_workspace::workspace::Workspace;
@@ -8,6 +7,7 @@ use crate::components::icon::{icon, icon_stroked};
 use crate::components::pad::pad;
 use crate::components::rule;
 use crate::fonts;
+use crate::notifications::BellButton;
 use crate::theme::CodeTheme;
 use aimer::animation::AnimatedSwitcher;
 use aimer::decoration::Decoration;
@@ -18,6 +18,7 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, LayoutSpacing, TextOverflow, Theme};
 use aimer::{
+    AnyWidget,
     BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key,
     ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget,
     StatelessWidget, Text, Venus, Widget, ZeroSizedBox, list,
@@ -95,7 +96,6 @@ impl StatelessWidget for StatusBar {
                 .clone()
                 .map(|branch| (branch, space.git_dirty()))
         });
-        let message = ctx.select::<Workspace, Option<String>>(|space| space.message.clone());
         let server = ctx.select::<Workspace, Option<refractor_lsp::Summary>>(|space| {
             space.lsp_summary()
         });
@@ -117,18 +117,6 @@ impl StatelessWidget for StatusBar {
         if indicator != LspIndicator::None {
             left.push(LspStatusSlot::new(indicator).boxed());
         }
-        if let Some(message) = message {
-            left.push(
-                Text::new(message)
-                    .text_style(
-                        fonts::ui()
-                            .font_size(12)
-                            .color(theme.warning)
-                            .text_overflow(TextOverflow::Ellipsis),
-                    )
-                    .boxed(),
-            );
-        }
         let is_rust = document
             .as_ref()
             .is_some_and(|doc| doc.language == Language::Rust);
@@ -141,12 +129,16 @@ impl StatelessWidget for StatusBar {
         if terminal_count > 0 {
             right_items.push(TerminalStatusButton::new(terminal_count).boxed());
         }
+        let (center_open, unread) = ctx.select::<Workspace, (bool, usize)>(|space| {
+            (space.notifications_open, space.notifications.unread_count())
+        });
         if let Some(document) = document {
             right_items.push(CaretStatus::new(document).boxed());
             if is_rust {
                 right_items.push(TargetButton::new(target).boxed());
             }
         }
+        right_items.push(BellButton::new(center_open, unread).boxed());
         let right = Row::new()
             .vertical_alignment(BoxAlignment::Center)
             .gaps(LayoutSpacing::all(6))
@@ -407,21 +399,10 @@ impl State<LspStatusSlot> for LspStatusSlotState {
 
         match &this.displayed {
             LspIndicator::None => ZeroSizedBox.notype(),
-            LspIndicator::Starting => ProgressBar::new(None).notype(),
-            LspIndicator::Working(fraction) => ProgressBar::new(*fraction).notype(),
-            LspIndicator::Ready => Row::new()
-                .vertical_alignment(BoxAlignment::Center)
-                .children([
-                    Text::new("Language server: Ready")
-                        .text_style(
-                            fonts::ui()
-                                .font_size(12)
-                                .color(theme.muted)
-                                .text_overflow(TextOverflow::Ellipsis),
-                        )
-                        .notype(),
-                ])
-                .notype(),
+            // How far it is is in the notification of the start; the bar is not drawn here.
+            LspIndicator::Starting => status_text("Language server: Starting\u{2026}", theme),
+            LspIndicator::Working(_) => status_text("Language server: Working\u{2026}", theme),
+            LspIndicator::Ready => status_text("Language server: Ready", theme),
             LspIndicator::Failed(why) => Text::new(why.clone())
                 .text_style(
                     fonts::ui()
@@ -432,6 +413,21 @@ impl State<LspStatusSlot> for LspStatusSlotState {
                 .notype(),
         }
     }
+}
+
+/// A line of the status bar about the language server, quiet like the rest of it.
+fn status_text(text: &str, theme: CodeTheme) -> AnyWidget {
+    Row::new()
+        .vertical_alignment(BoxAlignment::Center)
+        .children([Text::new(text.to_owned())
+            .text_style(
+                fonts::ui()
+                    .font_size(12)
+                    .color(theme.muted)
+                    .text_overflow(TextOverflow::Ellipsis),
+            )
+            .notype()])
+        .notype()
 }
 
 /// What the status bar says of the file being edited: the caret's line and column, the indent, the

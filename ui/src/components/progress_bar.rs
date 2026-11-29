@@ -1,5 +1,5 @@
-//! A macOS-styled pill progress bar for the status bar: determinate when the language server
-//! reports a percentage, and a smooth ease-in-out sweeping capsule while indeterminate.
+//! A macOS-styled pill progress bar, drawn in the notifications of what is going on: determinate when how far it is is known (the
+//! language server reports a percentage), and a smooth ease-in-out sweeping capsule while indeterminate.
 
 use std::f32::consts::PI;
 
@@ -29,7 +29,7 @@ const INDETERMINATE_PEAK_SCALE: f32 = 2.6;
 /// Linear weight of the normal-fast-normal speed curve (blended with cubic ease-in-out).
 const NORMAL_SPEED_WEIGHT: f32 = 0.65;
 /// Full back-and-forth sweep period for the indeterminate capsule, in seconds.
-const PERIOD_SECS: f32 = 2.0;
+const PERIOD_SECS: f32 = 2.4;
 /// Duration of smooth determinate progress transitions.
 const DETERMINATE_DURATION: Duration = Duration::from_millis(280);
 /// Stop animating determinate progress once within this distance of the target.
@@ -159,7 +159,7 @@ impl ProgressBar {
     /// Creates a progress bar with optional determinate fraction (`0.0..=1.0`).
     pub fn new(fraction: Option<f32>) -> Self {
         Self {
-            key: Some(Key::from("lsp-progress-bar")),
+            key: Some(Key::from("progress-bar")),
             fraction: fraction.map(|f| {
                 if f.is_finite() {
                     f.clamp(0.0, 1.0)
@@ -170,6 +170,19 @@ impl ProgressBar {
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
         }
+    }
+
+    /// How wide the track is, in logical pixels. A bar is as wide as it says: it does not fill what it is given.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Tells this bar from another that is on screen at the same time, which keep their own state (how far they are, where the
+    /// sweep is) by it.
+    pub fn with_key(mut self, key: impl Into<Key>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 }
 
@@ -417,5 +430,14 @@ mod tests {
         assert_eq!(sweep.opacity, 1.0);
         assert_eq!(sweep.corner_radius, 3.0);
         assert_eq!(sweep.reveal, Some(ElementBounds::new(left, 0.0, width, 6.0)));
+    }
+
+    #[test]
+    fn a_bar_is_as_wide_as_it_is_told_and_has_the_key_it_is_given() {
+        let bar = ProgressBar::new(Some(0.5));
+        assert_eq!(bar.width, DEFAULT_WIDTH);
+        let bar = bar.with_width(265.0).with_key("mine");
+        assert_eq!(bar.width, 265.0);
+        assert_eq!(bar.key, Some(Key::from("mine")));
     }
 }

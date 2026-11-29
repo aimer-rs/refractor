@@ -25,7 +25,6 @@ mod param_hint_bubble;
 mod pointer_track;
 mod problem_section;
 mod problems_panel;
-mod progress_bar;
 mod rename_card;
 mod run_anything_layer;
 mod run_anything_popup;
@@ -37,7 +36,6 @@ mod search_preview;
 mod search_row;
 mod search_tabs;
 mod side_panel;
-mod spinner;
 mod status_bar;
 mod tab;
 mod tab_bar;
@@ -257,7 +255,9 @@ impl StatelessWidget for EditorScreen {
 
 /// Dismisses the topmost active modal, prompt, find bar, or tree selection on `Escape`.
 fn handle_escape(store: &ProviderHandle<Workspace>) {
-    if store.read().pending_terminal_close().is_some() {
+    if store.read().notifications_open {
+        store.update(|space| space.close_notifications());
+    } else if store.read().pending_terminal_close().is_some() {
         store.update(|space| space.cancel_close_terminal());
     } else if store.read().tree_prompt().asking().is_some() {
         store.read().tree_prompt().close();

@@ -146,7 +146,7 @@ impl Workspace {
         let files = match commit_changed_files(&self.root, &commit.id) {
             Ok(files) => files,
             Err(err) => {
-                self.message = Some(format!("Could not load commit diff: {err}"));
+                self.notify_error(format!("Could not load commit diff: {err}"));
                 return;
             }
         };
