@@ -132,7 +132,8 @@ impl StatelessWidget for StatusBar {
         let (center_open, unread) = ctx.select::<Workspace, (bool, usize)>(|space| {
             (space.notifications_open, space.notifications.unread_count())
         });
-        if let Some(document) = document {
+        // A picture has no caret, line ending or encoding to say: its footer says what there is to know.
+        if let Some(document) = document.filter(|document| !document.is_image()) {
             right_items.push(CaretStatus::new(document).boxed());
             if is_rust {
                 right_items.push(TargetButton::new(target).boxed());

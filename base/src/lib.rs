@@ -2,6 +2,7 @@
 //! is written in, and how the model of a popup tells what draws it that it changed.
 
 pub mod cli_install;
+pub mod image_file;
 pub mod language;
 pub mod redraw;
 #[cfg(any(test, feature = "test-util"))]

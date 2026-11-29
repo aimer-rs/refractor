@@ -75,6 +75,8 @@ pub struct Document {
     /// Whether the file's lines end in CRLF, which the status bar says. It is read from the first
     /// line break of the file when it is opened.
     pub crlf: bool,
+    /// Whether the file is a picture that is shown and not edited: the text is empty, and the file is never read as text or written.
+    image: bool,
     pub controller: TextEditingController,
     /// The text area's focus, which is the document's so that something outside the text area can ask for
     /// the caret to be where it is.
@@ -133,8 +135,24 @@ impl Document {
         controller.select(0, 0);
         let saved = controller.value();
         Ok(Self::from_parts(
-            id, path, crlf, controller, saved, false, notify,
+            id, path, crlf, false, controller, saved, false, notify,
         ))
+    }
+
+    /// Opens the picture at `path` to be shown. The file is not read: the document has no text, is never changed, and is never
+    /// written, so what the picture is can never be lost through it. Says why if the file is not there.
+    pub fn open_image(id: u64, path: &Path, notify: Rc<dyn Fn()>) -> io::Result<Rc<Self>> {
+        std::fs::metadata(path)?;
+        let controller = TextEditingController::with_str("");
+        let saved = controller.value();
+        Ok(Self::from_parts(
+            id, path, false, true, controller, saved, false, notify,
+        ))
+    }
+
+    /// Whether this is a picture that is shown and not edited; see [`Document::open_image`].
+    pub fn is_image(&self) -> bool {
+        self.image
     }
 
     /// Creates a document at `new_path` carrying over this document's current text, selection, and
@@ -149,6 +167,7 @@ impl Document {
             id,
             new_path,
             self.crlf,
+            self.image,
             controller,
             saved,
             self.dirty.get(),
@@ -162,6 +181,7 @@ impl Document {
         id: u64,
         path: &Path,
         crlf: bool,
+        image: bool,
         controller: TextEditingController,
         saved_value: TextEditingValue,
         initially_dirty: bool,
@@ -224,6 +244,7 @@ impl Document {
             path: path.to_path_buf(),
             language,
             crlf,
+            image,
             controller,
             focus: FocusNode::new(),
             completions: RefCell::new(None),
@@ -266,6 +287,11 @@ impl Document {
     /// replaced. The document is unchanged after, whatever it was before. A file that cannot be read as text is not reloaded, and the
     /// document is as it was.
     pub fn reload(&self) -> io::Result<Reloaded> {
+        if self.image {
+            // A picture has no text to bring to the file: only what was seen of the file is taken note of.
+            self.acknowledge_disk();
+            return Ok(Reloaded::Unchanged);
+        }
         let text = std::fs::read_to_string(&self.path)?;
         // The state of the file as it is read, and not as it is by the time it is looked at again: what is written in between is a change.
         let stamp = Stamp::of(&self.path);
@@ -374,6 +400,10 @@ impl Document {
     /// with. The file is replaced whole or not at all: a crash or a full disk in the middle leaves
     /// the old file, and not half of the new one.
     pub fn save(&self) -> io::Result<()> {
+        if self.image {
+            // Its text is empty, and writing that would replace the picture.
+            return Ok(());
+        }
         let value = self.controller.value();
         write_atomically(&self.path, &value)?;
         self.stamp.set(Stamp::of(&self.path));
@@ -741,6 +771,60 @@ mod tests {
         .expect("opens");
         assert_eq!(makefile.language, Language::Make);
         assert!(makefile.syntax.is_some());
+    }
+
+    #[test]
+    fn a_picture_opens_without_being_read_as_text_and_has_no_text_to_change() {
+        let scratch = Scratch::new("picture-open");
+        let path = scratch.0.join("a.png");
+        let bytes = [0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00];
+        std::fs::write(&path, bytes).unwrap();
+        let (changes, notify) = counter();
+        let document = Document::open_image(3, &path, notify).expect("a file that is there opens");
+        assert!(document.is_image());
+        assert_eq!((document.id, document.name.as_str()), (3, "a.png"));
+        assert_eq!(document.controller.value().text(), "");
+        assert!(!document.is_dirty());
+        assert_eq!(changes.get(), 0);
+        assert!(Document::open(4, &path, counter().1).is_err(), "it is not text");
+        assert!(
+            Document::open_image(5, &scratch.0.join("missing.png"), counter().1).is_err(),
+            "a file that is not there does not open"
+        );
+    }
+
+    #[test]
+    fn a_picture_is_never_written_by_a_save_and_a_reload_leaves_its_bytes_alone() {
+        let scratch = Scratch::new("picture-save");
+        let path = scratch.0.join("a.png");
+        let bytes = [0x89, b'P', 0xff, 0x00, 0x10];
+        std::fs::write(&path, bytes).unwrap();
+        let document = Document::open_image(1, &path, counter().1).unwrap();
+        document.save().expect("saving a picture is nothing to do");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(document.reload().unwrap(), Reloaded::Unchanged);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // What something else wrote is taken note of, so that it is not found again at every look.
+        let longer = [0x89, b'P', 0xff, 0x00, 0x10, 0x11];
+        std::fs::write(&path, longer).unwrap();
+        assert_eq!(document.disk(), Disk::Changed);
+        assert_eq!(document.reload().unwrap(), Reloaded::Unchanged);
+        assert_eq!(document.disk(), Disk::Same);
+        assert_eq!(std::fs::read(&path).unwrap(), longer);
+    }
+
+    #[test]
+    fn a_picture_that_is_moved_is_still_a_picture() {
+        let scratch = Scratch::new("picture-move");
+        let path = scratch.0.join("a.png");
+        std::fs::write(&path, [1, 2, 3]).unwrap();
+        let document = Document::open_image(1, &path, counter().1).unwrap();
+        let moved = document.relocated(2, &scratch.0.join("b.png"), counter().1);
+        assert!(moved.is_image());
+        assert_eq!((moved.id, moved.name.as_str()), (2, "b.png"));
+        let text = Document::open(3, &scratch.file("a.rs", "fn a() {}\n"), counter().1).unwrap();
+        assert!(!text.is_image());
+        assert!(!text.relocated(4, &scratch.0.join("c.rs"), counter().1).is_image());
     }
 
     #[test]

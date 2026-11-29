@@ -5,7 +5,7 @@ edition.workspace = true
 description = "Everything of Refractor that draws: the app shell, the screens, the editor and its panels"
 
 [dependencies]
-aimer = { workspace = true, features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint"] }
+aimer = { workspace = true, features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint", "haptics"] }
 saltty.workspace = true
 serde_json.workspace = true
 refractor-base.workspace = true

@@ -722,6 +722,9 @@ impl Workspace {
                     doc.controller.clone(),
                 ));
             }
+            if self.svg_previews.remove(&previous.id) {
+                self.svg_previews.insert(new_id);
+            }
             self.documents[index] = doc;
             if was_active {
                 self.active = Some(new_id);

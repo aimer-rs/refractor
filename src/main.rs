@@ -47,6 +47,7 @@ fn main() {
                 .fullsize_content_view(true)
                 .traffic_light_position(16.0, 14.0)
                 .has_shadow(true)
+                .titlebar_drag_height(50.0)
                 .accepts_first_mouse(true)
                 .install();
         })

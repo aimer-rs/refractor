@@ -80,6 +80,8 @@ pub struct Workspace {
     pub active: Option<u64>,
     /// Open document tabs that are pinned to the left of the tab bar and skipped by bulk closes.
     pinned: HashSet<u64>,
+    /// The SVG tabs that show their picture beside the text.
+    svg_previews: HashSet<u64>,
     /// Whether the settings are open in a tab, which is the last of the row.
     pub settings_open: bool,
     /// Whether the diff viewer is open in a tab.
@@ -175,6 +177,7 @@ impl Workspace {
             documents: Vec::new(),
             active: None,
             pinned: HashSet::new(),
+            svg_previews: HashSet::new(),
             settings_open: false,
             diff_open: false,
             diff_session: None,
@@ -230,6 +233,7 @@ impl Workspace {
             documents: Vec::new(),
             active: None,
             pinned: HashSet::new(),
+            svg_previews: HashSet::new(),
             settings_open: false,
             diff_open: false,
             diff_session: None,
@@ -290,6 +294,7 @@ impl Workspace {
         self.documents.clear();
         self.active = None;
         self.pinned.clear();
+        self.svg_previews.clear();
         self.settings_open = false;
         self.diff_open = false;
         self.diff_session = None;
@@ -357,9 +362,9 @@ impl Workspace {
         Rc::clone(&self.go_to_line)
     }
 
-    /// Opens the Go to Line / Column modal when an editor document is active.
+    /// Opens the Go to Line / Column modal when a document with text is active.
     pub fn open_go_to_line(&self) {
-        if self.active_document().is_some() {
+        if self.active_document().is_some_and(|document| !document.is_image()) {
             self.go_to_line.open();
         }
     }
@@ -369,9 +374,9 @@ impl Workspace {
         Rc::clone(&self.find)
     }
 
-    /// Opens the in-editor Find bar for the active document, if any.
+    /// Opens the in-editor Find bar for the active document, if it has text.
     pub fn open_find(&self) {
-        if let Some(document) = self.active_document() {
+        if let Some(document) = self.active_document().filter(|document| !document.is_image()) {
             self.find.open_for(document);
         }
     }
@@ -460,7 +465,14 @@ impl Workspace {
             return Ok(());
         }
         let told = Rc::clone(&notify);
-        let document = match Document::open(self.next_id, path, notify) {
+        // A picture is shown and not read as text, and nothing is told of it to a language server or saved for it.
+        let image = refractor_base::image_file::is_image(path);
+        let opened = if image {
+            Document::open_image(self.next_id, path, notify)
+        } else {
+            Document::open(self.next_id, path, notify)
+        };
+        let document = match opened {
             Ok(document) => document,
             Err(error) => {
                 self.notify_error(format!("Could not open {}: {error}", path.display()));
@@ -469,6 +481,13 @@ impl Workspace {
         };
         self.next_id += 1;
         self.active = Some(document.id);
+        if image {
+            self.documents.push(document);
+            return Ok(());
+        }
+        if refractor_base::image_file::is_svg(path) {
+            self.svg_previews.insert(document.id);
+        }
         // A change of its text may be saved by itself a moment after: the document is not kept alive by what watches it.
         let (auto_save, weak) = (Rc::clone(&self.auto_save), Rc::downgrade(&document));
         document.on_edit(Rc::new(move || {
@@ -718,6 +737,7 @@ impl Workspace {
         };
         let closed = self.documents.remove(index);
         self.pinned.remove(&id);
+        self.svg_previews.remove(&id);
         self.lsp.close(&closed.path);
         if self.active == Some(id) {
             self.active = self
@@ -1447,6 +1467,7 @@ pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
         space.documents.clear();
         space.active = None;
         space.pinned.clear();
+        space.svg_previews.clear();
         space.settings_open = false;
         space.set_root(root);
     });
@@ -1466,6 +1487,7 @@ pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
 
 pub mod diff;
 mod format;
+mod preview;
 mod rename;
 mod tabs;
 mod tree_actions;

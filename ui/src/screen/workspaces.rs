@@ -572,25 +572,31 @@ impl State<WorkspaceRow> for WorkspaceRowState {
                         Column::new()
                             .gaps(LayoutSpacing::all(2))
                             .children([
-                                Text::new(this.name.clone())
-                                    .text_style(
-                                        fonts::ui()
-                                            .font_size(12)
-                                            .font_weight(FontWeight::Bold)
-                                            .color(theme.text)
-                                            .text_overflow(TextOverflow::Ellipsis),
+                                SizedBox::new()
+                                    .width(Dimension::Percent(100.0))
+                                    .child(
+                                        Text::new(this.name.clone()).text_style(
+                                            fonts::ui()
+                                                .font_size(12)
+                                                .font_weight(FontWeight::Bold)
+                                                .color(theme.text)
+                                                .text_overflow(TextOverflow::Ellipsis),
+                                        ),
                                     )
                                     .boxed(),
-                                Text::new(this.display_path.clone())
-                                    .text_style(
-                                        fonts::ui()
-                                            .font_size(11)
-                                            .color(if selected || hovered {
-                                                theme.text.with_alpha(0.75)
-                                            } else {
-                                                theme.muted
-                                            })
-                                            .text_overflow(TextOverflow::Ellipsis),
+                                SizedBox::new()
+                                    .width(Dimension::Percent(100.0))
+                                    .child(
+                                        Text::new(this.display_path.clone()).text_style(
+                                            fonts::ui()
+                                                .font_size(11)
+                                                .color(if selected || hovered {
+                                                    theme.text.with_alpha(0.75)
+                                                } else {
+                                                    theme.muted
+                                                })
+                                                .text_overflow(TextOverflow::Ellipsis),
+                                        ),
                                     )
                                     .boxed(),
                             ]),

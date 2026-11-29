@@ -19,6 +19,7 @@ mod git_panel;
 mod git_tree_row;
 mod go_to_line_card;
 mod hover_card;
+mod image_preview;
 mod lsp_badge;
 mod pane;
 mod param_hint_bubble;
@@ -37,6 +38,8 @@ mod search_row;
 mod search_tabs;
 mod side_panel;
 mod status_bar;
+mod svg_preview;
+mod svg_toggle;
 mod tab;
 mod tab_bar;
 mod tab_drag;
@@ -48,6 +51,7 @@ mod tree_prompt_card;
 mod tree_view;
 mod usage_row;
 mod usages_card;
+mod zoom_controls;
 
 use self::editor_area::EditorArea;
 use self::go_to_line_card::GoToLineCard;
@@ -167,22 +171,11 @@ impl StatelessWidget for EditorScreen {
                                 .boxed(),
                             edge(theme).boxed(),
                             Expanded::new()
-                                .child({
-                                    let clear_store = store.clone();
-                                    GestureDetector::new()
-                                        .on_gesture(move |event: GestureEvent| {
-                                            if matches!(event, GestureEvent::TapDown { .. })
-                                                && !clear_store.read().selected_entries.is_empty()
-                                            {
-                                                clear_store.update(|space| space.clear_selection());
-                                            }
-                                        })
-                                        .child(
-                                            SizedBox::new()
-                                                .height(Dimension::Percent(100.0))
-                                                .box_child(EditorArea),
-                                        )
-                                })
+                                .child(
+                                    SizedBox::new()
+                                        .height(Dimension::Percent(100.0))
+                                        .box_child(EditorArea),
+                                )
                                 .boxed(),
                         ]),
                     )
@@ -305,5 +298,126 @@ mod tests {
 
         space.clear_selection();
         assert!(space.selected_entries.is_empty());
+    }
+
+    #[test]
+    fn titlebar_strip_presses_are_unclaimed_while_body_presses_still_clear_tree_selection() {
+        use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
+        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+        use aimer::style::AnimatedTheme;
+        use aimer::time::Duration;
+        use aimer::{AimerApp, AnyWidget, HeadlessOptions, Provider};
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        let scratch = Scratch::new("titlebar-drag-unclaimed");
+        let file = scratch.file("a.rs", "fn main() {}\n");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.select_entry(file.clone(), false);
+
+        #[derive(Clone, StatelessWidget)]
+        struct Harness {
+            store_slot: Rc<RefCell<Option<ProviderHandle<Workspace>>>>,
+            fallback_hits: Rc<Cell<u32>>,
+        }
+
+        impl StatelessWidget for Harness {
+            fn build(&self, ctx: &BuildContext) -> impl Widget {
+                *self.store_slot.borrow_mut() = Some(ProviderHandle::<Workspace>::of(ctx));
+                let hits = Rc::clone(&self.fallback_hits);
+                let fallback = GestureDetector::new()
+                    .on_gesture(move |event: GestureEvent| {
+                        if matches!(event, GestureEvent::TapDown { .. }) {
+                            hits.set(hits.get() + 1);
+                        }
+                    })
+                    .child(
+                        SizedBox::new()
+                            .width(Dimension::Percent(100.0))
+                            .height(Dimension::Percent(100.0)),
+                    );
+                Stack::new().add_child(fallback).add_child(EditorScreen)
+            }
+        }
+
+        let store_slot = Rc::new(RefCell::new(None));
+        let fallback_hits = Rc::new(Cell::new(0));
+        let harness = Harness {
+            store_slot: Rc::clone(&store_slot),
+            fallback_hits: Rc::clone(&fallback_hits),
+        };
+        let widget: AnyWidget = AnimatedTheme::new()
+            .data(CodeTheme::dark())
+            .duration(Duration::ZERO)
+            .child(
+                Provider::new()
+                    .create(Settings::default)
+                    .child(Provider::new().create(move || space.clone()).child(harness)),
+            )
+            .boxed();
+
+        let mut app = AimerApp::start_headless_with(
+            widget,
+            HeadlessOptions {
+                size: PhysicalSize::new(1000, 600),
+                scale_factor: 1.0,
+            },
+        );
+        app.pump_frames(2);
+
+        let store = store_slot.borrow().clone().expect("workspace store");
+        let tree_focus = store.read().tree_focus();
+        let device_id = DeviceId::dummy();
+        let click = |app: &mut aimer::HeadlessAimerApp<_>, x: f64, y: f64| {
+            app.send_window_event(WindowEvent::CursorMoved {
+                device_id,
+                position: PhysicalPosition::new(x, y),
+            });
+            app.send_window_event(WindowEvent::MouseInput {
+                device_id,
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+            });
+            app.send_window_event(WindowEvent::MouseInput {
+                device_id,
+                state: ElementState::Released,
+                button: MouseButton::Left,
+            });
+            app.pump_frames(1);
+        };
+
+        assert!(
+            !tree_focus.has_focus(),
+            "file tree should start unfocused before clicking"
+        );
+
+        // 1. Pressing in the sidebar titlebar strip (beside traffic lights) must not be claimed
+        //    or focus the file tree.
+        click(&mut app, 150.0, 18.0);
+        assert_eq!(
+            fallback_hits.get(),
+            1,
+            "sidebar titlebar strip press should fall through unclaimed so window drag can start"
+        );
+        assert!(
+            !tree_focus.has_focus(),
+            "sidebar titlebar strip press must not hit the file tree focus target"
+        );
+
+        // 2. Pressing in the empty tab bar area must not be claimed.
+        click(&mut app, 600.0, 18.0);
+        assert_eq!(
+            fallback_hits.get(),
+            2,
+            "empty tab bar press should fall through unclaimed so window drag can start"
+        );
+
+        // 3. Pressing in the editor body below the tab bar still clears file-tree selection.
+        assert!(!store.read().selected_entries.is_empty());
+        click(&mut app, 600.0, 120.0);
+        assert!(
+            store.read().selected_entries.is_empty(),
+            "pressing in the editor body should still clear file-tree selection"
+        );
     }
 }

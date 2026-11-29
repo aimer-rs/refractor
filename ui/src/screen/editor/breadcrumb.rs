@@ -4,13 +4,16 @@ use refractor_text::document::Document;
 use crate::file_icons::file_icon;
 use crate::fonts;
 use crate::screen::editor::lsp_badge::LspBadge;
+use crate::screen::editor::svg_toggle::SvgToggle;
 use crate::theme::CodeTheme;
 use aimer::input::ControllerListener;
 use aimer::style::{LayoutSpacing, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Container, Expanded, Icons, Key, NumberExt, Row, SizedBox, State,
-    StateUpdater, StateView, StatefulWidget, Text, Widget, ZeroSizedBox,
+    BoxAlignment, BuildContext, Container, Expanded, Icons, Key, NumberExt, ProviderContext, Row,
+    SizedBox, State, StateUpdater, StateView, StatefulWidget, Text, Widget, ZeroSizedBox,
 };
+use refractor_base::image_file;
+use refractor_workspace::workspace::Workspace;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -114,6 +117,14 @@ impl State<Breadcrumb> for BreadcrumbState {
                     .text_style(strong)
                     .boxed(),
             );
+        }
+
+        // An SVG file has a button at the end of the line for the picture beside its text.
+        if image_file::is_svg(&this.document.path) {
+            let id = this.document.id;
+            let open = ctx.select::<Workspace, bool>(move |space| space.svg_preview_open(id));
+            parts.push(Expanded::new().child(ZeroSizedBox).boxed());
+            parts.push(SvgToggle::new(id, open).boxed());
         }
 
         Container::new()

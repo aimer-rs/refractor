@@ -16,7 +16,7 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{BorderRadius, TextAlign, Theme};
 use aimer::{
-    BuildContext, ChildBuilder, Color, Column, Container, Dimension, FocusNode, Focusable,
+    BuildContext, ChildBuilder, Color, Column, Container, Dimension, Expanded, FocusNode, Focusable,
     NumberExt, ProviderContext, ProviderHandle, ScrollBehavior, ScrollController, Scrollable,
     Shortcuts, SizedBox, Stack, State, StateView, StatefulWidget, Text, Vec2d, Widget, list,
 };
@@ -159,15 +159,15 @@ impl State<FileTree> for FileTreeState {
             });
 
         // `Focusable` sits beside `Scrollable` (not wrapping it) so `Scrollable::on_key_press` does not consume Arrow/Home/End/PageUp/PageDown
-        // before the tree's own focus-scoped `Shortcuts` handle them.
-        let focus_anchor = Focusable::new().node(focus).child(
-            SizedBox::new()
-                .width(Dimension::Percent(100.0))
-                .height(Dimension::Percent(100.0)),
-        );
+        // before the tree's own focus-scoped `Shortcuts` handle them. Wrapping `blank` (which records real layout bounds) below `HEADER_HEIGHT`
+        // keeps `Focusable` bounded to the tree area below the titlebar strip so titlebar presses remain unclaimed and can drag the window.
+        let focus_anchor = Focusable::new().node(focus).child(blank);
+        let below_header = Column::new().children(list![
+            SizedBox::new().height(HEADER_HEIGHT),
+            Expanded::new().child(focus_anchor),
+        ]);
         let tree_body = Stack::new()
-            .add_child(focus_anchor)
-            .add_child(blank)
+            .add_child(below_header)
             .add_child(
                 Scrollable::new()
                     .key("refractor-panel-filetree-scrollable")
