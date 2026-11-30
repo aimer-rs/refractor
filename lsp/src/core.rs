@@ -51,6 +51,9 @@ pub type Starter = Box<dyn Fn(&Path) -> io::Result<Box<dyn Link>>>;
 /// What there is to say of the server and of one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
+    /// The name of the server that this is about (`rust-analyzer`): what it is called in what is told of it. Empty where no server is
+    /// asked for the file.
+    pub server: String,
     /// How the server stands; `None` while none was asked for.
     pub status: Option<Status>,
     /// What the server is busy with, such as loading the project, while it is.
@@ -212,16 +215,27 @@ impl Core {
         if self.root == root {
             return false;
         }
-        // Said to shut down but not waited for: the folder is changing under the user's hands. What is let go ends the process.
+        self.let_go();
+        self.target = None;
+        self.root = root;
+        true
+    }
+
+    /// Lets the server go, and the next [`Self::sync`] runs a new one on the same folder and tells it of the open files again.
+    /// Unlike [`Self::set_root`], the target is kept: it is what the user chose, not what the server knew.
+    pub fn restart(&mut self) {
+        self.let_go();
+    }
+
+    /// Said to shut down but not waited for: what is let go ends the process. Whatever was known of the server is forgotten,
+    /// and a server that could not be run is tried again.
+    fn let_go(&mut self) {
         self.finish(Duration::ZERO);
         self.session = None;
         self.start_error = None;
         self.opened.clear();
         self.dirty.clear();
         self.seen_revision = 0;
-        self.target = None;
-        self.root = root;
-        true
     }
 
     /// Whether `mailbox` is the one of the server that is running. What listens to the mailbox of a server that was let go
@@ -238,11 +252,19 @@ impl Core {
         self.documents.insert(path, controller);
     }
 
-    /// Runs the server if there are documents and it was not, and tells the session of the documents it
+    /// Whether the server is run for the folder though no file of it is open: `rust-analyzer` for a Cargo project, so that it
+    /// has read the project by the time the first file is opened. Other servers are run for the files they are for.
+    fn serves_project(&self) -> bool {
+        self.config.rust_analyzer
+            && !self.root.as_os_str().is_empty()
+            && self.root.join("Cargo.toml").is_file()
+    }
+
+    /// Runs the server if there are documents (or it is for the project, see [`Self::serves_project`]) and it was not, and tells the session of the documents it
     /// does not know.
     pub fn sync(&mut self) -> Synced {
         let (mut started, mut changed) = (None, false);
-        if self.documents.is_empty() {
+        if self.documents.is_empty() && !self.serves_project() {
             return Synced { started, changed };
         }
         if self.link.is_none() && self.start_error.is_none() {
@@ -365,6 +387,7 @@ impl Core {
     pub fn summary(&self, path: &Path) -> Summary {
         if let Some(why) = &self.start_error {
             return Summary {
+                server: self.config.id.clone(),
                 status: Some(Status::Failed(why.clone())),
                 progress: None,
                 progress_percentage: None,
@@ -378,6 +401,7 @@ impl Core {
                 let (errors, warnings) = session.counts_of(path);
                 let shown = session.shown_progress(Instant::now());
                 Summary {
+                    server: self.config.id.clone(),
                     status: Some(session.status().clone()),
                     progress: shown.as_ref().map(|shown| shown.label.clone()),
                     progress_percentage: shown.as_ref().and_then(|shown| shown.percentage),
@@ -387,6 +411,7 @@ impl Core {
                 }
             }
             None => Summary {
+                server: self.config.id.clone(),
                 status: None,
                 progress: None,
                 progress_percentage: None,
@@ -980,6 +1005,7 @@ mod tests {
         assert_eq!(
             core.summary(Path::new(FILE)),
             Summary {
+                server: "rust-analyzer".to_owned(),
                 status: Some(Status::Ready),
                 progress: None,
                 progress_percentage: None,
@@ -1144,6 +1170,7 @@ mod tests {
      {
         let summary = |status: Option<Status>, errors, warnings| {
             Summary {
+                server: String::new(),
                 status,
                 progress: None,
                 progress_percentage: None,
@@ -1194,6 +1221,7 @@ mod tests {
         // What it is busy with is said, and the problems the file has so far with it.
         let busy = |errors, warnings| {
             Summary {
+                server: String::new(),
                 status: Some(Status::Ready),
                 progress: Some("Indexing 42%".into()),
                 progress_percentage: Some(42),
@@ -1213,6 +1241,7 @@ mod tests {
         );
         // A server that is over is not busy, whatever it was last doing.
         let gone = Summary {
+            server: String::new(),
             status: Some(Status::Stopped),
             progress: Some("Indexing".into()),
             progress_percentage: None,
@@ -1248,6 +1277,17 @@ mod tests {
         assert!(core.receive());
         assert_eq!(core.summary(Path::new(FILE)).progress, None);
         assert_eq!(core.summary(Path::new(FILE)).progress_percentage, None);
+    }
+
+    #[test]
+    fn the_summary_names_the_server_whether_or_not_it_runs() {
+        let fake = Fake::new();
+        let mut core = core_with(&fake);
+        assert_eq!(core.summary(Path::new(FILE)).server, "rust-analyzer", "named before it was ever run");
+        core.track(PathBuf::from(FILE), TextEditingController::with_text("x\n"));
+        let _ = core.sync();
+        answer_initialize(&fake, &mut core);
+        assert_eq!(core.summary(Path::new(FILE)).server, "rust-analyzer", "and as it runs");
     }
 
     #[test]

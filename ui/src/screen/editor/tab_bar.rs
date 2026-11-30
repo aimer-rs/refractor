@@ -1,13 +1,13 @@
-use super::tab::{HEIGHT, Tab};
+use super::tab::Tab;
 use super::tab_drag::{TabAutoScroll, TabBarViewport};
 use crate::components::rule;
 use crate::theme::CodeTheme;
-use refractor_workspace::workspace::Workspace;
 use aimer::style::Theme;
 use aimer::{
     BuildContext, Column, Container, Dimension, ProviderContext, Row, ScrollBehavior,
     ScrollController, Scrollable, SizedBox, State, StateView, StatefulWidget, Widget,
 };
+use refractor_workspace::workspace::Workspace;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -65,46 +65,45 @@ impl State<TabBar> for TabBarState {
         });
         let auto_scroll = Rc::clone(&this.auto_scroll);
         // A scrollable takes all the height it is given, so it is given the height of a tab.
-        let row = SizedBox::new()
-            .width(Dimension::Percent(100.0))
-            .height(HEIGHT)
-            .box_child(
-                Container::new()
-                    .color(theme.bar)
-                    .child(TabBarViewport::new(
-                        this.auto_scroll.bounds(),
-                        Scrollable::new()
-                            .controller(this.scroll.clone())
-                            .axis(aimer::ScrollAxis::Horizontal)
-                            .horizontal_scroll_bar(None)
-                            .scroll_behavior(ScrollBehavior::no_bounce())
-                            .child(
-                                Row::new().children(
-                                    tabs.into_iter()
-                                        .enumerate()
-                                        .map(|(index, (id, name, path, active, pinned))| {
-                                            Tab::new(
-                                                id,
-                                                index,
-                                                name,
-                                                path,
-                                                active,
-                                                pinned,
-                                                Rc::clone(&auto_scroll),
-                                            )
-                                            .boxed()
-                                        })
-                                        .chain(
-                                            diff_tab.map(|(title, active)| {
-                                                Tab::diff(title, active).boxed()
-                                            }),
+        Column::new().children([
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .height(Tab::HEIGHT)
+                .color(theme.bar)
+                .box_child(TabBarViewport::new(
+                    this.auto_scroll.bounds(),
+                    Scrollable::new()
+                        .controller(this.scroll.clone())
+                        .axis(aimer::ScrollAxis::Horizontal)
+                        .horizontal_scroll_bar(None)
+                        .scroll_behavior(ScrollBehavior::no_bounce())
+                        .child(
+                            Row::new().children(
+                                tabs.into_iter()
+                                    .enumerate()
+                                    .map(|(index, (id, name, path, active, pinned))| {
+                                        Tab::new(
+                                            id,
+                                            index,
+                                            name,
+                                            path,
+                                            active,
+                                            pinned,
+                                            Rc::clone(&auto_scroll),
                                         )
-                                        .chain(settings.map(|active| Tab::settings(active).boxed()))
-                                        .collect::<Vec<_>>(),
-                                ),
+                                        .boxed()
+                                    })
+                                    .chain(
+                                        diff_tab.map(|(title, active)| {
+                                            Tab::diff(title, active).boxed()
+                                        }),
+                                    )
+                                    .chain(settings.map(|active| Tab::settings(active).boxed()))
+                                    .collect::<Vec<_>>(),
                             ),
-                    )),
-            );
-        Column::new().children([row.boxed(), rule::horizontal(theme.divider).boxed()])
+                        ),
+                )),
+            rule::horizontal(theme.divider).boxed(),
+        ])
     }
 }

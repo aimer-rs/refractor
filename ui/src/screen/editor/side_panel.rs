@@ -3,19 +3,22 @@ use super::git_panel::GitPanel;
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::rule::{self};
+use crate::screen::editor::tab::Tab;
 use crate::theme::CodeTheme;
-use refractor_workspace::workspace::{SidePanelTab, Workspace, toggle_git_panel};
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;
-use aimer::style::{BorderRadius, LayoutSpacing, Theme};
+use aimer::style::{BorderRadius, BorderSlice, BorderStyle, BoxBorder, LayoutSpacing, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
-    Padding, ProviderContext, ProviderHandle, Row, SizedBox, StatelessWidget, Widget, ZeroSizedBox,
-    list,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
+    Icons, Padding, ProviderContext, ProviderHandle, Row, SizedBox, Stack, StatelessWidget, Widget,
+    ZeroSizedBox, list,
 };
+use refractor_workspace::workspace::refresh_git_panel;
+use refractor_workspace::workspace::refresh_status;
+use refractor_workspace::workspace::{SidePanelTab, Workspace, toggle_git_panel};
 
 /// How tall the header is: the same as the row of tabs beside it, so the two line up.
-pub const HEADER_HEIGHT: u32 = 38;
+pub const HEADER_HEIGHT: u32 = 42;
 /// The window's buttons (close, minimise, zoom) are drawn over the left of the header; the name
 /// starts after them.
 const WINDOW_BUTTONS: u32 = 84;
@@ -31,31 +34,36 @@ impl StatelessWidget for SidePanel {
         let store = ProviderHandle::<Workspace>::of(ctx);
         let git_prompt = store.read().git_prompt();
 
-        Container::new()
-            .color(theme.sidebar)
-            .child(Column::new().children(list![
-                // SizedBox::new()
-                //     .width(Dimension::Percent(100.0))
-                //     .height(HEADER_HEIGHT)
-                //     .child(
-                //         Container::new()
-                //             .padding(pad(10, 10, 2, WINDOW_BUTTONS))
-                //             .child(
-                //                 Row::new()
-                //                     .vertical_alignment(BoxAlignment::Center)
-                //                     .gaps(LayoutSpacing::all(2))
-                //                     .children(tabs(tab, theme, store)),
-                //             ),
-                //     ),
-                Expanded::new().child(
+        Container::new().color(theme.sidebar).child(
+            Column::new().children([
+                Container::new()
+                    .width(Dimension::Percent(100.0))
+                    .height(Tab::HEIGHT_WITH_PADDING)
+                    .padding(pad(6, 10, 6, WINDOW_BUTTONS))
+                    .decoration(
+                        BoxBorder::new().bottom(
+                            BorderSlice::new()
+                                .style(BorderStyle::Solid)
+                                .stroke(1)
+                                .color(theme.divider),
+                        ),
+                    )
+                    .box_child(
+                        Row::new()
+                            .vertical_alignment(BoxAlignment::Center)
+                            .gaps(LayoutSpacing::horizontal(4.into()))
+                            .children(tabs(tab, theme, store)),
+                    ),
+                Expanded::new().box_child(
                     Padding::new()
                         .padding(LayoutSpacing::horizontal(6.into()))
                         .child(match tab {
                             SidePanelTab::Files => FileTree.boxed(),
                             SidePanelTab::Git => GitPanel::new(git_prompt).boxed(),
-                        })
-                )
-            ]))
+                        }),
+                ),
+            ]),
+        )
     }
 }
 
@@ -65,44 +73,31 @@ fn tool(
     active: bool,
     theme: CodeTheme,
     on_press: impl Fn() + 'static,
-) -> impl Widget {
+) -> AnyWidget {
     Button::new()
         .no_decor()
         .on_press(on_press)
         .build(move |state| {
-            Container::new()
-                .padding(pad(4, 5, 4, 5))
-                .decoration([
-                    BorderRadius::all(5).notype(),
-                    if active {
-                        theme.marker.with_alpha(0.22)
-                    } else if state.is_hovered {
-                        theme.hover
-                    } else {
-                        Color::Transparent
-                    }
-                    .notype(),
-                ])
-                .child(icon(
-                    glyph,
-                    15,
-                    if active {
-                        theme.marker
-                    } else if state.is_hovered {
-                        theme.text
-                    } else {
-                        theme.muted
-                    },
-                ))
+            Center::new().child(icon(
+                glyph,
+                15,
+                if state.is_hovered {
+                    theme.link_hover
+                } else {
+                    theme.muted
+                },
+            ))
         })
+        .notype()
 }
 
 fn tabs(tab: SidePanelTab, theme: CodeTheme, store: ProviderHandle<Workspace>) -> Vec<AnyWidget> {
     // let files_store = store.clone();
     // let git_store = store.clone();
-    // let collapse = store.clone();
-    list![
-        // Expanded::new().child(ZeroSizedBox).boxed(),
+    let reload = store.clone();
+    let collapse = store.clone();
+    vec![
+        Expanded::new().child(ZeroSizedBox).boxed(),
         // tool(
         //     Icons::FOLDER_OPEN,
         //     tab == SidePanelTab::Files,
@@ -119,17 +114,17 @@ fn tabs(tab: SidePanelTab, theme: CodeTheme, store: ProviderHandle<Workspace>) -
         //         toggle_git_panel(&git_store);
         //     }
         // ),
-        // tool(
-        //     Icons::CHEVRONS_DOWN_UP,
-        //     tab == SidePanelTab::Files,
-        //     theme,
-        //     move || { collapse.update(|space| space.collapse_all()) }
-        // ),
-        // tool(Icons::REFRESH_CW, false, theme, move || {
-        //     reload.update(|space| space.refresh());
-        //     refresh_status(&reload);
-        //     refresh_git_panel(&reload);
-        // }),
+        tool(Icons::REFRESH_CW, false, theme, move || {
+            reload.update(|space| space.refresh());
+            refresh_status(&reload);
+            refresh_git_panel(&reload);
+        }),
+        tool(
+            Icons::CHEVRONS_DOWN_UP,
+            tab == SidePanelTab::Files,
+            theme,
+            move || collapse.update(|space| space.collapse_all()),
+        ),
     ]
 }
 

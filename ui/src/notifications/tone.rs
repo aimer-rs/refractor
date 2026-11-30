@@ -61,13 +61,18 @@ fn says_percentage(notification: &Notification) -> bool {
 /// The text of a notification, broken over lines where it is long. What is going on with how far it is known is said with the
 /// percentage after it, which glides with the bar under it; any other says its message as it is.
 pub fn message(notification: &Notification, style: TextStyle) -> AnyWidget {
+    message_text(notification, notification.message.clone(), style)
+}
+
+/// [`message`] with `text` in place of what the notification says: for a text that is cut to the room it has.
+pub fn message_text(notification: &Notification, text: String, style: TextStyle) -> AnyWidget {
     if says_percentage(notification) {
-        ProgressText::new(notification.message.clone(), notification.progress, style)
+        ProgressText::new(text, notification.progress, style)
             .with_key(format!("notification-text-{}", notification.id.number()))
             .wrapped()
             .boxed()
     } else {
-        Text::new(notification.message.clone()).text_style(style).wrapped().boxed()
+        Text::new(text).text_style(style).wrapped().boxed()
     }
 }
 

@@ -1058,6 +1058,7 @@ mod tests {
         warnings: usize,
     ) -> Summary {
         Summary {
+            server: String::new(),
             status,
             progress: progress.map(str::to_owned),
             progress_percentage: None,

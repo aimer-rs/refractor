@@ -76,7 +76,7 @@ use aimer::{
 };
 
 /// How wide the file tree starts, and the limits of dragging its right edge, in logical pixels.
-const SIDE_PANEL_WIDTH: f32 = 250.0;
+const SIDE_PANEL_WIDTH: f32 = 300.0;
 const SIDE_PANEL_MIN: f32 = 160.0;
 const SIDE_PANEL_MAX: f32 = 560.0;
 

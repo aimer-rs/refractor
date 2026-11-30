@@ -20,9 +20,9 @@ path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
 
 [workspace.dependencies]
-# aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
+aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
 # Uncomment this to do local development. A crate says which features of it that it needs; the app turns on all.
-aimer = { path = "../aimer" }
+# aimer = { path = "../aimer" }
 # Uncomment this to do local development
 # saltty = { path = "../Saltty", features = ["lib"] }
 saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}

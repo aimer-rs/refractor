@@ -290,6 +290,7 @@ mod tests {
 
     fn summary(status: Option<Status>, progress: Option<&str>) -> Summary {
         Summary {
+            server: String::new(),
             status,
             progress: progress.map(str::to_owned),
             progress_percentage: None,

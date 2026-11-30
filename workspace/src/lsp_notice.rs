@@ -37,13 +37,15 @@ impl LspNotice {
         let Some(summary) = summary else {
             return;
         };
+        // What the notifications are about is called by its own name: `rust-analyzer`.
+        let name = summary.server.as_str();
         match summary.status.as_ref() {
             Some(Status::Starting) => {
                 // Starting while the last start was over is a new start.
                 if self.over {
                     *self = Self::default();
                 }
-                self.working(notifications, "Language server starting\u{2026}".to_owned(), None);
+                self.working(notifications, format!("{name} starting\u{2026}"), None);
             }
             Some(Status::Ready) if self.over => {}
             Some(Status::Ready) => match &summary.progress {
@@ -61,21 +63,21 @@ impl LspNotice {
                         .progress_percentage
                         .filter(|&percent| percent > 0)
                         .map(|percent| (percent as f32 / 100.0).clamp(0.0, 1.0));
-                    self.working(notifications, format!("Language server: {title}"), fraction);
+                    self.working(notifications, format!("{name}: {title}"), fraction);
                 }
                 // Ready and idle for long enough: the start is over. If it was never seen going on, there is nothing to end.
                 None if self.id.is_none() => {
-                    self.end(notifications, Level::Success, "Language server ready".to_owned());
+                    self.end(notifications, Level::Success, format!("{name} ready"));
                 }
                 None => {
                     let since = *self.idle_since.get_or_insert(now);
                     if now.saturating_duration_since(since) >= Self::SETTLE {
-                        self.end(notifications, Level::Success, "Language server ready".to_owned());
+                        self.end(notifications, Level::Success, format!("{name} ready"));
                     }
                 }
             },
             Some(Status::Failed(why)) if !self.over => {
-                self.end(notifications, Level::Error, format!("Language server failed: {why}"));
+                self.end(notifications, Level::Error, format!("{name} failed: {why}"));
             }
             Some(Status::Failed(_) | Status::Stopped) | None => {}
         }
@@ -119,6 +121,7 @@ mod tests {
             progress: progress.map(str::to_owned),
             progress_percentage: percent,
             fill_pending: false,
+            server: "rust-analyzer".to_owned(),
             errors: 0,
             warnings: 0,
         }
@@ -157,35 +160,35 @@ mod tests {
     fn the_start_is_told_going_on_with_what_it_loads_and_ends_when_the_server_has_been_at_rest_for_a_while() {
         let mut run = Run::new();
         run.says(NOW, &summary(Status::Starting, None, None));
-        assert_eq!(latest(&run.notifications), ("Language server starting\u{2026}".to_owned(), Level::Info, true));
+        assert_eq!(latest(&run.notifications), ("rust-analyzer starting\u{2026}".to_owned(), Level::Info, true));
         run.says(NOW, &summary(Status::Starting, None, None));
         assert_eq!(run.notifications.items().len(), 1, "told once, whatever the number of times it is looked at");
 
         run.says(NOW, &summary(Status::Ready, Some("Indexing"), Some(45)));
         assert_eq!(
             latest(&run.notifications),
-            ("Language server: Indexing".to_owned(), Level::Info, true),
+            ("rust-analyzer: Indexing".to_owned(), Level::Info, true),
             "the number is not in the message: whatever shows the notification says it, gliding"
         );
         assert_eq!(run.notifications.latest().expect("told").progress, Some(0.45), "how far it is is the percentage");
         run.says(NOW, &summary(Status::Ready, Some("Fetching"), None));
-        assert_eq!(latest(&run.notifications).0, "Language server: Fetching");
+        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Fetching");
         assert_eq!(run.notifications.latest().expect("told").progress, None, "no percentage: not known");
         run.says(NOW, &summary(Status::Ready, Some("Fetching"), Some(0)));
         assert_eq!(run.notifications.latest().expect("told").progress, None, "0% is not known either, as in the status bar");
         run.says(NOW, &summary(Status::Ready, Some("Indexing 95%"), Some(95)));
-        assert_eq!(latest(&run.notifications).0, "Language server: Indexing", "the server's own percentage is not left in it");
+        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Indexing", "the server's own percentage is not left in it");
         assert_eq!(run.notifications.latest().expect("told").progress, Some(0.95));
         run.says(NOW, &summary(Status::Ready, Some("Fetching 0%"), Some(0)));
-        assert_eq!(latest(&run.notifications).0, "Language server: Fetching", "nor is a 0%, which is not known");
+        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Fetching", "nor is a 0%, which is not known");
         run.says(NOW, &summary(Status::Ready, Some("Roots: 12% done"), Some(12)));
-        assert_eq!(latest(&run.notifications).0, "Language server: Roots: 12% done", "only the percentage that ends it is the server's own");
+        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Roots: 12% done", "only the percentage that ends it is the server's own");
 
         run.says(NOW, &summary(Status::Ready, None, None));
         assert_eq!(latest(&run.notifications).2, true, "at rest, but not for long enough: it may be about to load the project");
         assert!(run.notice.is_settling());
         run.says(LspNotice::SETTLE, &summary(Status::Ready, None, None));
-        assert_eq!(latest(&run.notifications), ("Language server ready".to_owned(), Level::Success, false));
+        assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
         assert_eq!(run.notifications.items().len(), 1, "the same notification ended");
         assert!(!run.notice.is_settling());
     }
@@ -202,7 +205,7 @@ mod tests {
         run.says(LspNotice::SETTLE * 2, &summary(Status::Ready, None, None));
         assert_eq!(latest(&run.notifications).2, true, "the rest begins now");
         run.says(LspNotice::SETTLE * 3, &summary(Status::Ready, None, None));
-        assert_eq!(latest(&run.notifications), ("Language server ready".to_owned(), Level::Success, false));
+        assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
     }
 
     #[test]
@@ -214,7 +217,7 @@ mod tests {
         run.says(LspNotice::SETTLE, &summary(Status::Ready, Some("cargo check"), Some(10)));
         run.says(LspNotice::SETTLE * 3, &summary(Status::Ready, None, None));
         assert_eq!(run.notifications.items().len(), 1);
-        assert_eq!(latest(&run.notifications).0, "Language server ready");
+        assert_eq!(latest(&run.notifications).0, "rust-analyzer ready");
     }
 
     #[test]
@@ -225,7 +228,7 @@ mod tests {
         run.says(LspNotice::SETTLE, &summary(Status::Ready, None, None));
         run.says(LspNotice::SETTLE, &summary(Status::Starting, None, None));
         assert_eq!(run.notifications.items().len(), 2);
-        assert_eq!(latest(&run.notifications), ("Language server starting\u{2026}".to_owned(), Level::Info, true));
+        assert_eq!(latest(&run.notifications), ("rust-analyzer starting\u{2026}".to_owned(), Level::Info, true));
     }
 
     #[test]
@@ -233,7 +236,7 @@ mod tests {
         let mut run = Run::new();
         run.says(NOW, &summary(Status::Starting, None, None));
         run.says(NOW, &summary(Status::Failed("no such file".to_owned()), None, None));
-        assert_eq!(latest(&run.notifications), ("Language server failed: no such file".to_owned(), Level::Error, false));
+        assert_eq!(latest(&run.notifications), ("rust-analyzer failed: no such file".to_owned(), Level::Error, false));
         assert_eq!(run.notifications.items().len(), 1);
         run.says(NOW, &summary(Status::Failed("no such file".to_owned()), None, None));
         assert_eq!(run.notifications.items().len(), 1, "told once");
@@ -264,5 +267,25 @@ mod tests {
         assert!(!run.notice.is_settling());
         run.says(NOW, &summary(Status::Starting, None, None));
         assert_eq!(run.notifications.items().len(), 1, "and the next folder is told as the first was");
+    }
+
+    #[test]
+    fn the_notifications_name_the_server_that_they_are_about() {
+        let mut run = Run::new();
+        let mut named = |status, progress: Option<&str>| {
+            let mut said = summary(status, progress, None);
+            said.server = "pyright".to_owned();
+            said
+        };
+        run.says(NOW, &named(Status::Starting, None));
+        assert_eq!(latest(&run.notifications).0, "pyright starting\u{2026}");
+        run.says(NOW, &named(Status::Ready, Some("Indexing")));
+        assert_eq!(latest(&run.notifications).0, "pyright: Indexing");
+        run.says(LspNotice::SETTLE, &named(Status::Ready, None));
+        run.says(LspNotice::SETTLE * 2, &named(Status::Ready, None));
+        assert_eq!(latest(&run.notifications).0, "pyright ready");
+        let mut run = Run::new();
+        run.says(NOW, &named(Status::Failed("no such file".into()), None));
+        assert_eq!(latest(&run.notifications).0, "pyright failed: no such file");
     }
 }

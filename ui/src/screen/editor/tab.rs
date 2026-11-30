@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 /// How tall a tab is.
-pub const HEIGHT: u32 = 38;
+
 
 /// One open file in the row of tabs: its icon and name, the letter git gives it if it changed, and
 /// a button to close it that is a dot while there are unsaved changes. The tab of the file being
@@ -48,6 +48,11 @@ pub struct Tab {
 }
 
 impl Tab {
+    
+    pub const HEIGHT_WITH_PADDING: u32 = Self::HEIGHT + 1;
+    
+    pub const HEIGHT: u32 = 38;
+    
     pub fn new(
         id: u64,
         index: usize,
@@ -228,7 +233,7 @@ impl StatelessWidget for Tab {
                 look = look.border(border);
             }
             Container::new()
-                .height(HEIGHT)
+                .height(Tab::HEIGHT)
                 .padding(LayoutSpacing::new().bottom(if active { 0 } else { 2 }))
                 .box_decoration(look)
                 .box_child(
@@ -258,7 +263,7 @@ impl StatelessWidget for Tab {
                 })
                 .notype()
         };
-        SizedBox::new().height(HEIGHT).box_child(
+        SizedBox::new().height(Tab::HEIGHT).box_child(
             Row::new().children([tab_box.boxed(), rule::vertical(theme.divider).boxed()]),
         )
     }

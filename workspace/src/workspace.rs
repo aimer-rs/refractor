@@ -578,6 +578,8 @@ impl Workspace {
                 ));
             }
         }
+        // A server that is for the project is run with no file open (a moment later, and not here).
+        self.lsp.start();
         self.touch();
     }
 

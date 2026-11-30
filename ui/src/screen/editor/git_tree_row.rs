@@ -401,12 +401,12 @@ impl State<GitTreeRow> for GitTreeRowState {
                         });
                     })
                     .build(move |_| {
-                        let mark: AnyWidget = match change.letter() {
-                            Some(letter) => Text::new(letter)
-                                .text_style(fonts::ui().font_size(12).color(name_color))
-                                .notype(),
-                            None => SizedBox::new().width(1).notype(),
-                        };
+                        // let mark: AnyWidget = match change.letter() {
+                        //     Some(letter) => Text::new(letter)
+                        //         .text_style(fonts::ui().font_size(12).color(name_color))
+                        //         .notype(),
+                        //     None => SizedBox::new().width(1).notype(),
+                        // };
                         Container::new()
                             .width(Dimension::Percent(100.0))
                             .child(
@@ -424,7 +424,7 @@ impl State<GitTreeRow> for GitTreeRowState {
                                                     .font_weight(aimer::FontWeight::Normal),
                                             ),
                                         ),
-                                        mark,
+                                        // mark,
                                     ]),
                             )
                     });

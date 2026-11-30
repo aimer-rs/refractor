@@ -450,6 +450,13 @@ impl LayoutElement for RawTreeRowInteraction {
 }
 
 impl Drawable for RawTreeRowInteraction {
+    // `update` saves the child's bounds from the canvas transform and the child's size, then
+    // forwards, as `RawDropZone` and `RawMouseRegion` do: the same key means the same bounds.
+    #[inline]
+    fn reusable_walk(&self) -> bool {
+        true
+    }
+
     #[inline]
     fn interaction_size(&self, ctx: &BuildContext) -> Option<ResolvedSize> {
         Some(self.child.computed_size(ctx))

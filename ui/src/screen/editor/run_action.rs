@@ -17,6 +17,12 @@ pub fn run(store: &ProviderHandle<Workspace>, action: ActionId) {
         Later::Reload => refresh_status(store),
         Later::GitCommit => open_git_commit(store),
         Later::GitPush => open_git_push(store),
+        Later::ReloadLanguageServer => {
+            // It stops and runs a process, and drops what waited on the old server: not inside an update of the workspace.
+            let lsp = store.read().lsp();
+            lsp.restart();
+            store.update(|space| space.touch());
+        }
         Later::InstallShellScript => {
             let notice = begin_loading(store, "Installing the shell script\u{2026}");
             match Venus::current() {

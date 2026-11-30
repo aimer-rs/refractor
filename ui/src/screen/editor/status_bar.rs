@@ -1,8 +1,4 @@
 use super::context_menu::show_target_menu;
-use refractor_text::document::Document;
-use refractor_base::language::Language;
-use refractor_workspace::workspace::Workspace;
-use refractor_lsp::{Status, Summary};
 use crate::components::icon::{icon, icon_stroked};
 use crate::components::pad::pad;
 use crate::components::rule;
@@ -16,15 +12,19 @@ use aimer::input::ControllerListener;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
+use aimer::share::ShareRef;
 use aimer::style::{BorderRadius, LayoutSpacing, TextOverflow, Theme};
-use aimer::{
-    AnyWidget,
-    BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key,
-    ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget,
-    StatelessWidget, Text, Venus, Widget, ZeroSizedBox, list,
-};
-use std::rc::Rc;
 use aimer::time::Duration;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
+    Key, ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView,
+    StatefulWidget, StatelessWidget, Text, Venus, Widget, ZeroSizedBox, list,
+};
+use refractor_base::language::Language;
+use refractor_lsp::{Status, Summary};
+use refractor_text::document::Document;
+use refractor_workspace::workspace::Workspace;
+use std::rc::Rc;
 
 /// How tall the bar is.
 const HEIGHT: u32 = 26;
@@ -99,29 +99,28 @@ impl StatelessWidget for StatusBar {
         let theme = *CodeTheme::of(ctx);
         let document =
             ctx.select::<Workspace, Option<Rc<Document>>>(|space| space.active_document().cloned());
-        let branch = ctx.select::<Workspace, Option<(String, bool)>>(|space| {
-            space
-                .branch
-                .clone()
-                .map(|branch| (branch, space.git_dirty()))
-        });
-        let server = ctx.select::<Workspace, Option<refractor_lsp::Summary>>(|space| {
-            space.lsp_summary()
-        });
+
+        let server =
+            ctx.select::<Workspace, Option<refractor_lsp::Summary>>(|space| space.lsp_summary());
         let target = ctx.select::<Workspace, Option<String>>(|space| space.lsp_target());
         let terminal_count = ctx.select::<Workspace, usize>(|space| space.terminals().len());
         let small = fonts::ui().font_size(12).color(theme.muted);
 
         let mut left = Vec::new();
-        if let Some((name, dirty)) = branch {
-            left.push(icon(Icons::GIT_BRANCH, 13, theme.muted).boxed());
-            // A `*` after the name says something in the repository is changed.
-            left.push(
-                Text::new(if dirty { format!("{name}*") } else { name })
-                    .text_style(small)
-                    .boxed(),
-            );
+
+        let has_git = ctx.select::<Workspace, bool>(|space| space.branch.is_some());
+        if has_git {
+            let (branch, git_dirty) = ctx.select::<Workspace, (String, bool)>(|space| {
+                space
+                    .branch
+                    .clone()
+                    .map(|branch| (branch, space.git_dirty()))
+                    .unwrap_or(("master".into(), false))
+            });
+            let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
+            left.push(GitLogStatusButton::new(git_log_open, branch, git_dirty).boxed());
         }
+
         let indicator = lsp_indicator(server.as_ref());
         if indicator != LspIndicator::None {
             left.push(LspStatusSlot::new(indicator).boxed());
@@ -130,11 +129,7 @@ impl StatelessWidget for StatusBar {
             .as_ref()
             .is_some_and(|doc| doc.language == Language::Rust);
         let mut right_items = Vec::new();
-        let has_git = ctx.select::<Workspace, bool>(|space| space.branch.is_some());
-        if has_git {
-            let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
-            right_items.push(GitLogStatusButton::new(git_log_open).boxed());
-        }
+
         if terminal_count > 0 {
             right_items.push(TerminalStatusButton::new(terminal_count).boxed());
         }
@@ -258,13 +253,17 @@ impl State<TerminalStatusButton> for TerminalStatusButtonState {
 struct GitLogStatusButton {
     key: Option<Key>,
     open: bool,
+    branch: String,
+    git_dirty: bool,
 }
 
 impl GitLogStatusButton {
-    fn new(open: bool) -> Self {
+    fn new(open: bool, branch: String, git_dirty: bool) -> Self {
         Self {
             key: Some(Key::from("status-bar-git-log-button")),
+            branch,
             open,
+            git_dirty,
         }
     }
 }
@@ -272,6 +271,8 @@ impl GitLogStatusButton {
 struct GitLogStatusButtonState {
     open: bool,
     hovered: bool,
+    branch: String,
+    git_dirty: bool,
 }
 
 impl State<GitLogStatusButton> for GitLogStatusButtonState {
@@ -279,6 +280,8 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
         Self {
             open: widget.open,
             hovered: false,
+            branch: widget.branch,
+            git_dirty: widget.git_dirty,
         }
     }
 
@@ -296,6 +299,13 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
         };
         let enter = this.clone();
         let exit = this.clone();
+        let name = &this.branch;
+        let dirty = this.git_dirty;
+
+        //     left.push(icon(Icons::GIT_BRANCH, 13, theme.muted).boxed());
+        //     // A `*` after the name says something in the repository is changed.
+        //     left.push(
+
         MouseRegion::new()
             .on_hover_enter(move || enter.set_state(|state| state.hovered = true))
             .on_hover_exit(move || exit.set_state(|state| state.hovered = false))
@@ -318,8 +328,8 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
                                     .vertical_alignment(BoxAlignment::Center)
                                     .gaps(LayoutSpacing::all(4))
                                     .children([
-                                        icon(Icons::GIT_COMMIT_HORIZONTAL, 13, fg).boxed(),
-                                        Text::new("Git Log")
+                                        icon(Icons::GIT_MERGE, 13, fg).boxed(),
+                                        Text::new(if dirty { format!("{name}*") } else { name.to_string() })
                                             .text_style(fonts::ui().font_size(12).color(fg))
                                             .boxed(),
                                     ]),
@@ -613,6 +623,7 @@ mod tests {
         progress_percentage: Option<u32>,
     ) -> Summary {
         Summary {
+            server: String::new(),
             status,
             progress: progress.map(str::to_owned),
             progress_percentage,
@@ -689,17 +700,26 @@ mod tests {
     }
 
     #[test]
-    fn working_is_held_through_the_gap_between_two_jobs_and_ready_follows_only_when_no_work_comes_back() {
+    fn working_is_held_through_the_gap_between_two_jobs_and_ready_follows_only_when_no_work_comes_back()
+     {
         let make = |indicator| LspStatusSlotState::create(LspStatusSlot::new(indicator));
         let mut slot = make(LspIndicator::Working(None));
         slot.adopt_config_from(make(LspIndicator::Ready));
-        assert_eq!(slot.displayed, LspIndicator::Working(None), "at rest for a moment: still working");
+        assert_eq!(
+            slot.displayed,
+            LspIndicator::Working(None),
+            "at rest for a moment: still working"
+        );
         let waiting = slot.debounce_gen;
         // The next job begins within the hold: working goes on, and the wait that was started is not to put ready up.
         slot.adopt_config_from(make(LspIndicator::Working(Some(0.3))));
         assert_eq!(slot.displayed, LspIndicator::Working(Some(0.3)));
         slot.settled(waiting);
-        assert_eq!(slot.displayed, LspIndicator::Working(Some(0.3)), "a wait that was given up changes nothing");
+        assert_eq!(
+            slot.displayed,
+            LspIndicator::Working(Some(0.3)),
+            "a wait that was given up changes nothing"
+        );
 
         // At rest for the whole hold: ready.
         slot.adopt_config_from(make(LspIndicator::Ready));
@@ -712,13 +732,27 @@ mod tests {
     fn only_working_that_ends_is_held_and_everything_else_is_shown_at_once() {
         let working = LspIndicator::Working(None);
         assert!(should_hold_busy(&working, &LspIndicator::Ready));
-        assert!(should_hold_busy(&LspIndicator::Working(Some(0.5)), &LspIndicator::Ready));
-        assert!(!should_hold_busy(&LspIndicator::Starting, &LspIndicator::Ready));
-        assert!(!should_hold_busy(&working, &LspIndicator::Failed("x".into())), "a failure is not held");
-        assert!(!should_hold_busy(&working, &LspIndicator::None), "nor is a server that is gone");
+        assert!(should_hold_busy(
+            &LspIndicator::Working(Some(0.5)),
+            &LspIndicator::Ready
+        ));
+        assert!(!should_hold_busy(
+            &LspIndicator::Starting,
+            &LspIndicator::Ready
+        ));
+        assert!(
+            !should_hold_busy(&working, &LspIndicator::Failed("x".into())),
+            "a failure is not held"
+        );
+        assert!(
+            !should_hold_busy(&working, &LspIndicator::None),
+            "nor is a server that is gone"
+        );
         assert!(!should_hold_busy(&LspIndicator::Ready, &working));
         let mut slot = LspStatusSlotState::create(LspStatusSlot::new(working));
-        slot.adopt_config_from(LspStatusSlotState::create(LspStatusSlot::new(LspIndicator::Failed("boom".into()))));
+        slot.adopt_config_from(LspStatusSlotState::create(LspStatusSlot::new(
+            LspIndicator::Failed("boom".into()),
+        )));
         assert_eq!(slot.displayed, LspIndicator::Failed("boom".into()));
     }
 

@@ -447,7 +447,7 @@ fn file_row_widget(
 ) -> AnyWidget {
     let indent = 22 + (depth as u32) * 14;
     let color = change_color(Some(change), &theme);
-    let letter = change.letter().unwrap_or("M");
+    // let letter = change.letter().unwrap_or("M");
     Button::new()
         .no_decor()
         .on_press(move || {
@@ -481,8 +481,8 @@ fn file_row_widget(
                                                 .text_overflow(TextOverflow::Ellipsis),
                                         ),
                                     ),
-                                    Text::new(letter)
-                                        .text_style(fonts::ui().font_size(11).color(color)),
+                                    // Text::new(letter)
+                                    //     .text_style(fonts::ui().font_size(11).color(color)),
                                 ]),
                         ),
                 )

@@ -289,24 +289,7 @@ impl Lsp {
         self.shared.servers.borrow_mut()[idx]
             .core
             .track(path.to_path_buf(), controller.clone());
-        self.shared
-            .quitting
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let weak = Rc::downgrade(&self.shared);
-                on_lifecycle(move |event| {
-                    if event == Lifecycle::Exit
-                        && let Some(shared) = weak.upgrade()
-                    {
-                        // Not while it is being used: a quit that finds the servers busy lets the processes end.
-                        if let Ok(mut servers) = shared.servers.try_borrow_mut() {
-                            for slot in servers.iter_mut() {
-                                slot.core.finish(QUIT_WAIT);
-                            }
-                        }
-                    }
-                })
-            });
+        Shared::watch_quit(&self.shared);
 
         // Only a change of the text is one: a move of the caret changes what the controller holds too.
         let last = RefCell::new(controller.value());
@@ -334,11 +317,42 @@ impl Lsp {
         venus.spawn(async move { Shared::sync(&shared, idx) });
     }
 
+    /// Runs the servers that are for the project itself, without a file open: `rust-analyzer` for a Cargo project, so that it is
+    /// reading the project already when the first file is opened. It is run a moment later, and not here, like in [`Self::open`].
+    /// Does nothing where there is no app running, or no server is to be run.
+    pub fn start(&self) {
+        if self.shared.off {
+            return;
+        }
+        let Some(venus) = Venus::current() else {
+            return;
+        };
+        for idx in 0..self.shared.servers.borrow().len() {
+            let shared = Rc::clone(&self.shared);
+            venus.spawn(async move { Shared::sync(&shared, idx) });
+        }
+    }
+
     /// Moves the project to the folder `root`, which is what every server is run on. Servers that
     /// were running on the old folder are let go, and new ones are run on the new folder for their
     /// open files. Where the folder is the same, nothing is done.
     pub fn set_root(&self, root: PathBuf) {
         *self.shared.root.borrow_mut() = root.clone();
+        self.let_go(|core| core.set_root(root.clone()));
+    }
+
+    /// Lets every server go and runs new ones on the same folder, for the open files: for a server that is stuck or that
+    /// has read something it will not read again. What waited on an old server is given nothing.
+    pub fn restart(&self) {
+        self.let_go(|core| {
+            core.restart();
+            true
+        });
+    }
+
+    /// Lets go of the servers that `go` says were let go, gives nothing to what waited on them, and runs new ones for their
+    /// open files.
+    fn let_go(&self, mut go: impl FnMut(&mut Core) -> bool) {
         let mut waiting = Vec::new();
         let mut defining = Vec::new();
         let mut hovering = Vec::new();
@@ -348,7 +362,7 @@ impl Lsp {
         {
             let mut servers = self.shared.servers.borrow_mut();
             for (idx, slot) in servers.iter_mut().enumerate() {
-                if !slot.core.set_root(root.clone()) {
+                if !go(&mut slot.core) {
                     continue;
                 }
                 changed_slots.push(idx);
@@ -799,6 +813,7 @@ impl Lsp {
     pub fn summary(&self, path: &Path) -> Summary {
         let Some(idx) = self.shared.server_index(path) else {
             return Summary {
+                server: String::new(),
                 status: None,
                 progress: None,
                 progress_percentage: None,
@@ -872,9 +887,34 @@ impl Shared {
             .position(|slot| slot.core.matches_path(path))
     }
 
+    /// Has the servers told when the app quits, for as long as there is a server. Once: it is the same subscription each time.
+    fn watch_quit(this: &Rc<Self>) {
+        this.quitting
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let weak = Rc::downgrade(this);
+                on_lifecycle(move |event| {
+                    if event == Lifecycle::Exit
+                        && let Some(shared) = weak.upgrade()
+                    {
+                        // Not while it is being used: a quit that finds the servers busy lets the processes end.
+                        if let Ok(mut servers) = shared.servers.try_borrow_mut() {
+                            for slot in servers.iter_mut() {
+                                slot.core.finish(QUIT_WAIT);
+                            }
+                        }
+                    }
+                })
+            });
+    }
+
     /// Runs the server at `idx` if it is to be, tells it of the files it does not know, and listens to it.
     fn sync(this: &Rc<Self>, idx: usize) {
         let synced = this.servers.borrow_mut()[idx].core.sync();
+        if synced.started.is_some() {
+            // A server run for the project has no file to have asked for this: it still is to end with the app.
+            Self::watch_quit(this);
+        }
         if let (Some(mailbox), Some(venus)) = (synced.started, Venus::current()) {
             let shared = Rc::clone(this);
             venus.spawn(async move { Shared::listen(&shared, idx, mailbox).await });
@@ -1306,6 +1346,126 @@ mod tests {
         lsp.set_root(PathBuf::from("/project"));
         settle(&venus);
         assert_eq!(roots.borrow().len(), 1);
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn a_restart_runs_the_server_again_on_the_same_root_and_tells_it_of_the_open_files() {
+        let venus = installed();
+        let (old, new) = (Fake::new(), Fake::new());
+        let (lsp, roots) = lsp_on_each_root(vec![old.clone(), new.clone()], "/project");
+        lsp.open(
+            Path::new(FILE),
+            &TextEditingController::with_text("fn main() {}"),
+            Rc::new(|| {}),
+        );
+        settle(&venus);
+        let _ = old.methods();
+        assert_eq!(roots.borrow().len(), 1);
+
+        lsp.restart();
+        settle(&venus);
+
+        assert_eq!(
+            *roots.borrow(),
+            [PathBuf::from("/project"), PathBuf::from("/project")],
+            "run again, on the same folder"
+        );
+        let told = new.methods();
+        assert_eq!(told[0].0, "initialize");
+        assert_eq!(told[0].1["rootUri"], json!("file:///project"));
+        new.mailbox.push(Event::Message(Incoming::Response {
+            id: 1,
+            result: Ok(json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}})),
+        }));
+        settle(&venus);
+        let told = new.methods();
+        assert!(
+            told.iter().any(|(method, params)| method == "textDocument/didOpen"
+                && params["textDocument"]["text"] == json!("fn main() {}")),
+            "the new server is told of the file that is open: {told:?}"
+        );
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn a_restart_gives_nothing_to_what_waited_on_the_old_server_and_keeps_the_target() {
+        let venus = installed();
+        let (old, new) = (Fake::new(), Fake::new());
+        let (lsp, _) = lsp_on_each_root(vec![old.clone(), new], "/project");
+        let controller = TextEditingController::with_text("let x = Ve");
+        lsp.open(Path::new(FILE), &controller, Rc::new(|| {}));
+        settle(&venus);
+        old.mailbox.push(Event::Message(Incoming::Response {
+            id: 1,
+            result: Ok(json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8", "completionProvider": {}}})),
+        }));
+        settle(&venus);
+        lsp.set_target(Some("aarch64-apple-ios".into()));
+        controller.select_bytes(10, 10);
+        let got: Rc<RefCell<Vec<Option<usize>>>> = Rc::default();
+        let into = Rc::clone(&got);
+        lsp.complete(Path::new(FILE), move |answer| into.borrow_mut().push(answer.map(|a| a.items.len())));
+
+        lsp.restart();
+        settle(&venus);
+
+        assert_eq!(*got.borrow(), vec![None], "the old server's answer is not coming");
+        assert_eq!(lsp.target().as_deref(), Some("aarch64-apple-ios"), "the target is the user's choice, not the server's");
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn a_restart_with_no_file_open_runs_no_server() {
+        let venus = installed();
+        let (only, extra) = (Fake::new(), Fake::new());
+        let (lsp, roots) = lsp_on_each_root(vec![only, extra], "/project");
+        lsp.restart();
+        settle(&venus);
+        assert!(roots.borrow().is_empty(), "a server is run for a file, and there is none");
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn a_cargo_project_runs_its_server_with_no_file_open_and_a_plain_folder_does_not() {
+        use refractor_base::scratch::Scratch;
+        let venus = installed();
+        let project = Scratch::new("lsp-eager-project");
+        std::fs::write(project.0.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("a manifest");
+        let plain = Scratch::new("lsp-eager-plain");
+
+        let (fake, spare) = (Fake::new(), Fake::new());
+        let (lsp, roots) = lsp_on_each_root(vec![fake.clone(), spare], &project.0.to_string_lossy());
+        lsp.start();
+        settle(&venus);
+        assert_eq!(*roots.borrow(), [project.0.clone()], "run on entering the folder, for no file");
+        assert_eq!(fake.methods()[0].0, "initialize");
+        lsp.start();
+        settle(&venus);
+        assert_eq!(roots.borrow().len(), 1, "it is run once");
+
+        let (fake, spare) = (Fake::new(), Fake::new());
+        let (lsp, roots) = lsp_on_each_root(vec![fake, spare], &plain.0.to_string_lossy());
+        lsp.start();
+        settle(&venus);
+        assert!(roots.borrow().is_empty(), "a folder that is no project has nothing to serve");
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn entering_a_cargo_project_through_a_new_root_runs_the_server_and_an_empty_root_runs_none() {
+        use refractor_base::scratch::Scratch;
+        let venus = installed();
+        let project = Scratch::new("lsp-eager-root");
+        std::fs::write(project.0.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("a manifest");
+        let (fake, spare) = (Fake::new(), Fake::new());
+        let (lsp, roots) = lsp_on_each_root(vec![fake, spare], "");
+        lsp.start();
+        settle(&venus);
+        assert!(roots.borrow().is_empty(), "no folder is open, and the working folder is not it");
+        lsp.set_root(project.0.clone());
+        settle(&venus);
+        assert_eq!(*roots.borrow(), [project.0.clone()]);
         let _ = Venus::uninstall();
     }
 

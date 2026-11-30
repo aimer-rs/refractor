@@ -13,6 +13,7 @@ pub enum ActionId {
     ToggleTerminal,
     NewTerminal,
     InstallShellScript,
+    ReloadLanguageServer,
     SaveFile,
     CollapseFolders,
     ReloadFolder,
@@ -31,7 +32,7 @@ pub struct Action {
 
 impl Action {
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 11] = [
+    pub const ALL: [Action; 12] = [
         Action {
             id: ActionId::OpenSettings,
             title: "Open Settings",
@@ -66,6 +67,11 @@ impl Action {
             id: ActionId::InstallShellScript,
             title: "Install Shell Script",
             group: "Terminal",
+        },
+        Action {
+            id: ActionId::ReloadLanguageServer,
+            title: "Reload Language Server",
+            group: "Editor",
         },
         Action {
             id: ActionId::CollapseFolders,
@@ -144,6 +150,8 @@ pub enum Later {
     GitPush,
     /// Install the `refractor` command for the terminal, and say how it went (see [`install_shell_script`]).
     InstallShellScript,
+    /// Stop the language servers and run them again (see [`Lsp::restart`](refractor_lsp::Lsp::restart)).
+    ReloadLanguageServer,
 }
 
 impl ActionId {
@@ -164,6 +172,7 @@ impl ActionId {
             ActionId::GitCommit => return Later::GitCommit,
             ActionId::GitPush => return Later::GitPush,
             ActionId::InstallShellScript => return Later::InstallShellScript,
+            ActionId::ReloadLanguageServer => return Later::ReloadLanguageServer,
         }
         Later::Nothing
     }
@@ -293,6 +302,21 @@ mod tests {
         assert_eq!(found[0].0.id, ActionId::InstallShellScript);
         assert_eq!(found[0].0.title, "Install Shell Script");
         assert_eq!(ids(&Action::list("script"))[0], ActionId::InstallShellScript);
+    }
+
+    #[test]
+    fn reloading_the_language_server_is_an_action_found_by_its_title_and_is_left_for_later() {
+        let found = Action::list(Action::query(":reload lang").expect("a prefix"));
+        assert_eq!(found[0].0.id, ActionId::ReloadLanguageServer);
+        assert_eq!(found[0].0.title, "Reload Language Server");
+        assert_eq!(found[0].0.group, "Editor");
+        let dir = Scratch::new("run-reload-lsp");
+        let mut space = Workspace::new(dir.0.clone());
+        assert_eq!(
+            ActionId::ReloadLanguageServer.run(&mut space),
+            Later::ReloadLanguageServer,
+            "it stops and runs a process: not inside the update"
+        );
     }
 
     #[test]

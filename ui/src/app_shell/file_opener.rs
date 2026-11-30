@@ -68,6 +68,8 @@ impl State<FileOpener> for FileOpenerState {
                 });
             }
             Session::keep(store.clone());
+            // The server of a Cargo project reads it from the start, not from the first file that is opened.
+            store.read().lsp().start();
             refresh_status(&store);
         }
 

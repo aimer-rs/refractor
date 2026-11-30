@@ -163,7 +163,6 @@ impl State<FileTree> for FileTreeState {
                             .width(Dimension::Percent(100.0))
                             .padding(pad(top_pad, 0, BOTTOM_PAD, 0))
                             .child(Column::new().children(list![
-                                SizedBox::new().height(HEADER_HEIGHT),
                                 child.clone(),
                                 drop_line
                             ]))
@@ -181,7 +180,6 @@ impl State<FileTree> for FileTreeState {
             .child(move |_zone: DragTargetState| blank.clone());
         let focus_anchor = Focusable::new().node(focus).child(blank);
         let below_header = Column::new().children(list![
-            SizedBox::new().height(HEADER_HEIGHT),
             Expanded::new().child(focus_anchor),
         ]);
         let tree_body = Stack::new()

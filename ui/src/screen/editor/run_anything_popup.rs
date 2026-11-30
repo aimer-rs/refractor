@@ -13,7 +13,7 @@ use std::rc::Rc;
 use aimer::{FocusNode, NumberExt};
 use aimer::decoration::Decoration;
 use aimer::events::element::NamedKey;
-use aimer::input::TextEditingController;
+use aimer::input::{ControllerListener, TextEditingController};
 use aimer::input::button::Button;
 use aimer::input::gesture::DragUpdateData;
 use aimer::input::gesture::gesture_detector::GestureDetector;
@@ -28,7 +28,8 @@ use aimer::{
 use refractor_search::Match;
 use refractor_workspace::actions::{Action, ActionId};
 use refractor_workspace::workspace::Workspace;
-use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind};
+use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
+use refractor_workspace::shell_complete::{self, Candidate, Word};
 use crate::components::icon::icon;
 use crate::components::mode_icon::ModeIcon;
 use crate::components::pad::pad;
@@ -58,6 +59,8 @@ impl RunAnythingPopup {
     const FIELD_TEXT_TOP: u32 = (Self::FIELD_HEIGHT - 18) / 2;
     const ROW_HEIGHT: u32 = 24;
     const MAX_VISIBLE_ROWS: usize = 8;
+    /// The most letters of what a row says of its command: the rest is cut, so that the command keeps its room.
+    const MAX_DETAIL_CHARS: usize = 32;
     const LIST_PAD: u32 = 4;
     const FOOTER_HEIGHT: u32 = 24;
 
@@ -115,8 +118,19 @@ struct RunAnythingPopupState {
     offset: (f32, f32),
     updater: Option<StateUpdater<Self>>,
     executables: Vec<String>,
-    subcommands: HashMap<String, Vec<(String, String)>>,
+    /// What the `--help` of a tool said, for each command (`cargo build`): for where the shell has nothing to say.
+    help: HashMap<String, Vec<(String, String)>>,
+    /// The commands whose help was asked for.
     probed: HashSet<String>,
+    /// What the shell offered, for each text up to the caret that it was asked about.
+    shell_cache: HashMap<String, Vec<Candidate>>,
+    /// Whether the shell is being asked. One question at a time: when it has answered, the line is looked at again, so that a
+    /// question that the typing has passed by is not asked.
+    shell_busy: bool,
+    /// The text and the caret that the entries were made for: to tell a caret that moved from one that did not.
+    shown_for: (String, usize),
+    /// Tells when the caret moves with no change of the text, which a shell completes at too.
+    caret_listener: Option<ControllerListener>,
     query: String,
     entries: Vec<CommandEntry>,
     /// The actions that fit what is typed after the `:`; empty while what is typed is a command.
@@ -127,7 +141,34 @@ struct RunAnythingPopupState {
     selected: Option<usize>,
 }
 
+/// What Tab does with no row chosen.
+enum Common {
+    /// The rows share more of the word than is typed: this is the text with it put in, and where the caret goes.
+    Extend(String, usize),
+    /// One row completes the word: it is put in whole.
+    Only(usize),
+    /// Nothing is shared: the first row is put in.
+    Nothing,
+}
+
 impl RunAnythingPopupState {
+    /// The most texts that the answers of the shell are kept for: the ones that were typed over are asked again when they come back.
+    const SHELL_CACHE_MAX: usize = 64;
+
+    /// Where the caret is in what is typed, at the edge of a letter.
+    fn caret(&self) -> usize {
+        let mut at = self
+            .controller
+            .value()
+            .selection()
+            .focus()
+            .min(self.query.len());
+        while !self.query.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    }
+
     fn recompute_entries(&mut self) {
         if let Some(typed) = Action::query(&self.query) {
             self.actions = Action::list(typed);
@@ -136,13 +177,15 @@ impl RunAnythingPopupState {
             return;
         }
         self.actions.clear();
-        self.entries = run_anything::complete_command(
-            &self.query,
-            &self.recent,
-            &self.executables,
-            &self.subcommands,
-            &self.root,
-        );
+        let caret = self.caret();
+        let hints = Hints {
+            recent: &self.recent,
+            executables: &self.executables,
+            help: &self.help,
+            shell: self.shell_cache.get(&self.query[..caret]).map(Vec::as_slice),
+        };
+        self.entries = run_anything::complete_at(&self.query, caret, &hints, &self.root);
+        self.shown_for = (self.query.clone(), caret);
         self.selected = if self.query.trim().is_empty() && !self.entries.is_empty() {
             Some(0)
         } else {
@@ -150,65 +193,130 @@ impl RunAnythingPopupState {
         };
     }
 
+    /// Makes the entries again for an answer that came while the user was choosing: the row that was chosen stays chosen if it is
+    /// still there.
+    fn recompute_keeping_choice(&mut self) {
+        let chosen = self
+            .selected
+            .and_then(|at| self.entries.get(at))
+            .map(|entry| entry.command.clone());
+        self.recompute_entries();
+        if let Some(command) = chosen
+            && let Some(at) = self.entries.iter().position(|entry| entry.command == command)
+        {
+            self.selected = Some(at);
+        }
+    }
+
     fn refresh_entries(&mut self, query: String) {
         self.query = query;
-        self.maybe_probe_subcommands();
         self.recompute_entries();
+        self.request_completions();
+        self.scroll.jump_to(Vec2d { x: 0.0, y: 0.0 });
+    }
+
+    /// The caret moved with no change of the text: the word it is in is another, and so is what completes it.
+    fn caret_moved(&mut self) {
+        if self.shown_for.1 == self.caret() && self.shown_for.0 == self.query {
+            return;
+        }
+        self.recompute_entries();
+        self.request_completions();
         self.scroll.jump_to(Vec2d { x: 0.0, y: 0.0 });
     }
 
     /// Types `text` in the field, the caret after it, and lists what fits it.
     fn type_text(&mut self, text: &str) {
-        let len = text.len();
+        self.type_text_at(text, text.len());
+    }
+
+    /// Types `text` in the field, the caret at `caret`, and lists what fits the word it is in.
+    fn type_text_at(&mut self, text: &str, caret: usize) {
         self.controller.set_text(text);
-        self.controller.select_bytes(len, len);
+        self.controller.select_bytes(caret, caret);
         self.refresh_entries(text.to_owned());
     }
 
-    fn maybe_probe_subcommands(&mut self) {
-        // What follows a `:` is the title of an action, not a program to ask for its subcommands.
+    /// Asks for what is not known yet of the word at the caret: the shell is asked what completes the line up to it, and where
+    /// there is no shell, or it had nothing to say, the help of the tool is read.
+    fn request_completions(&mut self) {
+        // What follows a `:` is the title of an action, not a command line.
         if Action::query(&self.query).is_some() {
             return;
         }
-        let Some(prog) = run_anything::active_program_for_args(&self.query).map(str::to_owned)
-        else {
-            return;
-        };
-        if !self.probed.insert(prog.clone()) {
+        let line = self.query[..self.caret()].to_owned();
+        let word = Word::at_end_of(&line);
+        // The program is completed from `$PATH`: the shell would list everything it can run.
+        if word.index() == 0 {
             return;
         }
-        let Some(updater) = self.updater.clone() else {
+        if !shell_complete::shell_available() {
+            self.probe_help(&word);
+            return;
+        }
+        match self.shell_cache.get(&line) {
+            Some(found) if found.is_empty() => self.probe_help(&word),
+            Some(_) => {}
+            None => self.ask_shell(line),
+        }
+    }
+
+    fn ask_shell(&mut self, line: String) {
+        if self.shell_busy {
+            return;
+        }
+        let (Some(updater), Some(venus)) = (self.updater.clone(), Venus::current()) else {
             return;
         };
-        let Some(venus) = Venus::current() else {
+        self.shell_busy = true;
+        let root = self.root.clone();
+        let blocking = venus.clone();
+        venus.spawn(async move {
+            let asked = line.clone();
+            // A program that is run: off the thread that draws.
+            let found = blocking
+                .spawn_blocking(move || shell_complete::fish_complete(&asked, &root))
+                .await;
+            let _ = updater.try_set_state(move |state| state.shell_answered(line, found.unwrap_or_default()));
+            aimer::events::window::request_animation_frame();
+        });
+    }
+
+    fn shell_answered(&mut self, line: String, found: Vec<Candidate>) {
+        self.shell_busy = false;
+        if self.shell_cache.len() >= Self::SHELL_CACHE_MAX {
+            self.shell_cache.clear();
+        }
+        self.shell_cache.insert(line, found);
+        self.recompute_keeping_choice();
+        // The typing may have gone on while it was asked, and it may have had nothing to say.
+        self.request_completions();
+    }
+
+    /// Reads the help of the command that the words before `word` make, once.
+    fn probe_help(&mut self, word: &Word) {
+        let path = shell_complete::help_path(&word.before);
+        if path.is_empty() {
+            return;
+        }
+        let key = path.join(" ");
+        if !self.probed.insert(key.clone()) {
+            return;
+        }
+        let (Some(updater), Some(venus)) = (self.updater.clone(), Venus::current()) else {
             return;
         };
         let root = self.root.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let subs = run_anything::probe_subcommands(&prog, &root);
-            let _ = tx.send((prog, subs));
-        });
-        let sleeper = venus.clone();
+        let blocking = venus.clone();
         venus.spawn(async move {
-            loop {
-                match rx.try_recv() {
-                    Ok((prog, subs)) => {
-                        let _ = updater.try_set_state(move |state| {
-                            state.subcommands.insert(prog, subs);
-                            state.recompute_entries();
-                        });
-                        aimer::events::window::request_animation_frame();
-                        break;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        let _ = sleeper
-                            .sleep(aimer::time::Duration::from_millis(16))
-                            .await;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
-                }
-            }
+            let found = blocking
+                .spawn_blocking(move || shell_complete::probe_help(&path, &root))
+                .await;
+            let _ = updater.try_set_state(move |state| {
+                state.help.insert(key, found);
+                state.recompute_keeping_choice();
+            });
+            aimer::events::window::request_animation_frame();
         });
     }
 
@@ -227,25 +335,70 @@ impl RunAnythingPopupState {
         self.reveal(next);
     }
 
-    /// Inserts the full selected history/completion command into the input field and moves the
-    /// caret to the end so the user can edit or append arguments.
+    /// Completes what is typed the way a shell does on Tab: the row that is chosen is put in, the word at the caret replaced and what
+    /// is around it left. With no row chosen, when the rows share more of the word than is typed, that is put in, and no more; and
+    /// when it is the only one, it is put in whole.
     fn complete_selected(&mut self) {
-        let idx = self.selected.unwrap_or(0);
         if Action::query(&self.query).is_some() {
-            if let Some((action, _)) = self.actions.get(idx) {
+            if let Some((action, _)) = self.actions.get(self.selected.unwrap_or(0)) {
                 let completed = format!("{}{}", Action::PREFIX, action.title);
                 self.type_text(&completed);
             }
             return;
         }
+        let idx = match self.selected {
+            Some(idx) => idx,
+            None => match self.common_completion() {
+                Common::Extend(text, caret) => {
+                    self.type_text_at(&text, caret);
+                    return;
+                }
+                Common::Only(idx) => idx,
+                Common::Nothing => 0,
+            },
+        };
         let Some(entry) = self.entries.get(idx) else {
             return;
         };
-        let mut completed = entry.command.clone();
-        if entry.kind == CommandKind::Executable && !completed.ends_with(' ') {
-            completed.push(' ');
+        let (mut text, mut caret) = (entry.command.clone(), entry.caret);
+        // A word that is whole is followed by a space, unless one is there already.
+        if entry.space && !text[caret..].starts_with(char::is_whitespace) {
+            text.insert(caret, ' ');
+            caret += 1;
         }
-        self.type_text(&completed);
+        self.type_text_at(&text, caret);
+    }
+
+    /// What Tab does for a word that the rows complete, when none is chosen: see [`Self::complete_selected`].
+    fn common_completion(&self) -> Common {
+        let words: Vec<(usize, &CommandEntry)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.kind != CommandKind::Recent)
+            .collect();
+        match words.as_slice() {
+            [] => return Common::Nothing,
+            [(idx, _)] => return Common::Only(*idx),
+            _ => {}
+        }
+        let caret = self.caret();
+        let start = words[0].1.start;
+        if start > caret || words.iter().any(|(_, entry)| entry.start != start) {
+            return Common::Nothing;
+        }
+        let typed = &self.query[start..caret];
+        let shared = shell_complete::common_extension(
+            typed,
+            words.iter().map(|(_, entry)| &entry.command[entry.start..entry.caret]),
+        );
+        match shared {
+            Some(shared) if shared.len() > typed.len() => {
+                let text = format!("{}{}{}", &self.query[..start], shared, &self.query[caret..]);
+                Common::Extend(text, start + shared.len())
+            }
+            _ => Common::Nothing,
+        }
     }
 
     /// The action that `Return` does: the one that is chosen, when what is typed asks for the actions.
@@ -293,12 +446,12 @@ impl RunAnythingPopupState {
 impl State<RunAnythingPopup> for RunAnythingPopupState {
     fn create(widget: RunAnythingPopup) -> Self {
         let executables = Vec::new();
-        let subcommands = HashMap::new();
+        let help = HashMap::new();
         let entries = run_anything::complete_command(
             "",
             &widget.recent,
             &executables,
-            &subcommands,
+            &help,
             &widget.root,
         );
         let selected = (!entries.is_empty()).then_some(0);
@@ -314,8 +467,12 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
             offset: (0.0, 0.0),
             updater: None,
             executables,
-            subcommands,
+            help,
             probed: HashSet::new(),
+            shell_cache: HashMap::new(),
+            shell_busy: false,
+            shown_for: (String::new(), 0),
+            caret_listener: None,
             query: String::new(),
             entries,
             actions: Vec::new(),
@@ -330,6 +487,26 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
         self.updater = Some(updater.clone());
+        // A shell completes at the caret, wherever it was moved to: the arrows and a click move it with no change of the text.
+        {
+            let seen = std::cell::Cell::new((self.controller.value().selection().focus(), self.controller.value().len()));
+            let caret_updater = updater.clone();
+            self.caret_listener = Some(self.controller.listen(move |value| {
+                let now = (value.selection().focus(), value.len());
+                let before = seen.replace(now);
+                // A change of the text is told by the field, and is not one of the caret.
+                if before.1 != now.1 || before.0 == now.0 {
+                    return;
+                }
+                let updater = caret_updater.clone();
+                // Not inside what changed the caret: it may be an update of this state.
+                if let Some(venus) = Venus::current() {
+                    venus.spawn(async move {
+                        let _ = updater.try_set_state(|state| state.caret_moved());
+                    });
+                }
+            }));
+        }
         // Grab focus from the editor/terminal and hold Tab so Tab inserts completions instead of
         // moving keyboard focus out of the popup (matching SearchPopup).
         self.focus.request_focus();
@@ -784,6 +961,15 @@ fn highlighted_command_span(text: &str, ranges: &[Range<usize>], theme: &CodeThe
     TextSpan::root(spans)
 }
 
+/// `text` cut to `max` letters, with an ellipsis where it was cut: a long description of a command (`cargo test` has one of
+/// seventy letters) is not to leave the command no room.
+fn shortened(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}\u{2026}", text[..at].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn command_row_widget(
     icon_kind: CommandIcon,
@@ -813,7 +999,7 @@ fn command_row_widget(
                 right_cells.push(icon(Icons::CLOCK, 11, theme.muted).boxed());
             }
             right_cells.push(
-                Text::new(detail.clone())
+                Text::new(shortened(&detail, RunAnythingPopup::MAX_DETAIL_CHARS))
                     .text_style(fonts::ui().font_size(12).color(theme.muted))
                     .boxed(),
             );
@@ -968,6 +1154,147 @@ mod tests {
         let state = opened("");
         assert_eq!(state.controller.value().text(), "");
         assert_eq!(state.selected, Some(0), "the latest command, as before");
+    }
+
+    /// A popup that has been told what the shell offered for `line`, with `text` typed and the caret at `caret`.
+    fn typed_with_shell(text: &str, caret: usize, line: &str, offered: &[(&str, &str)]) -> RunAnythingPopupState {
+        let mut state = opened("");
+        state.shell_cache.insert(
+            line.to_owned(),
+            offered
+                .iter()
+                .map(|(value, description)| Candidate { value: (*value).into(), description: (*description).into() })
+                .collect(),
+        );
+        state.controller.set_text(text);
+        state.controller.select_bytes(caret, caret);
+        state.refresh_entries(text.to_owned());
+        state
+    }
+
+    fn caret_of(state: &RunAnythingPopupState) -> usize {
+        state.controller.value().selection().focus()
+    }
+
+    #[test]
+    fn tab_completes_the_word_at_the_caret_and_leaves_what_follows_it() {
+        let mut state = typed_with_shell(
+            "cargo build --rel --verbose",
+            17,
+            "cargo build --rel",
+            &[("--release", "Build in release mode")],
+        );
+        assert_eq!(state.entries[0].command, "cargo build --release --verbose");
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), "cargo build --release --verbose", "a space follows already, so none is added");
+        assert_eq!(caret_of(&state), "cargo build --release".len(), "the caret is after the word that was put in");
+    }
+
+    #[test]
+    fn a_word_that_is_whole_is_followed_by_a_space_and_a_folder_or_a_flag_that_takes_a_value_is_not() {
+        let mut state = typed_with_shell("cargo build --rel", 17, "cargo build --rel", &[("--release", "")]);
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), "cargo build --release ");
+        assert_eq!(caret_of(&state), 22);
+        let mut state = typed_with_shell("ls my", 5, "ls my", &[("my dir/", "")]);
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), r"ls my\ dir/");
+        assert_eq!(caret_of(&state), r"ls my\ dir/".len(), "no space after a folder: the path goes on");
+        let mut state = typed_with_shell("cargo build --man", 17, "cargo build --man", &[("--manifest-path=", "")]);
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), "cargo build --manifest-path=");
+    }
+
+    #[test]
+    fn with_no_row_chosen_tab_puts_in_what_the_rows_share_and_then_the_first() {
+        let mut state = typed_with_shell(
+            "cargo build --rel",
+            17,
+            "cargo build --rel",
+            &[("--release", "a"), ("--release-x", "b"), ("--release-y", "c")],
+        );
+        assert_eq!(state.selected, None);
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), "cargo build --release", "what is shared, and no space: more may follow");
+        assert_eq!(caret_of(&state), 21);
+        // The new line was not asked of the shell: it is told that it has the same rows.
+        state.shell_cache.insert(
+            "cargo build --release".to_owned(),
+            vec![
+                Candidate { value: "--release".into(), description: String::new() },
+                Candidate { value: "--release-x".into(), description: String::new() },
+            ],
+        );
+        state.refresh_entries("cargo build --release".to_owned());
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), "cargo build --release ", "nothing more is shared: the first is put in");
+    }
+
+    #[test]
+    fn a_row_that_is_chosen_is_put_in_even_when_the_rows_share_more() {
+        let mut state = typed_with_shell(
+            "git checkout ma",
+            15,
+            "git checkout ma",
+            &[("main", ""), ("master", "")],
+        );
+        state.step_selection(1);
+        state.step_selection(1);
+        state.complete_selected();
+        assert_eq!(state.controller.value().text(), "git checkout master ");
+    }
+
+    #[test]
+    fn moving_the_caret_to_another_word_lists_what_completes_that_word() {
+        let mut state = typed_with_shell("cargo bu --verbose", 8, "cargo bu", &[("build", "Compile")]);
+        assert_eq!(state.entries[0].command, "cargo build --verbose");
+        // The caret goes to the end of the line, where nothing was asked of the shell: the word there is a flag.
+        state.controller.select_bytes(18, 18);
+        state.shell_cache.insert(
+            "cargo bu --verbose".to_owned(),
+            vec![Candidate { value: "--verbose".into(), description: String::new() }],
+        );
+        state.caret_moved();
+        assert_eq!(state.shown_for.1, 18);
+        assert_eq!(state.entries[0].command, "cargo bu --verbose");
+        // A caret that did not move is not looked at again.
+        let before = state.entries.clone();
+        state.caret_moved();
+        assert_eq!(state.entries, before);
+    }
+
+    #[test]
+    fn a_caret_past_the_end_or_inside_a_letter_is_brought_to_a_letter() {
+        let mut state = opened("");
+        state.controller.set_text("echo 日本");
+        state.query = "echo 日本".to_owned();
+        state.controller.select_bytes(6, 6);
+        assert_eq!(state.caret(), 5, "inside 日: back to where it starts");
+        state.query = "echo".to_owned();
+        assert_eq!(state.caret(), 4, "past the end of what is typed");
+    }
+
+    #[test]
+    fn an_answer_that_comes_while_choosing_keeps_the_row_that_is_chosen() {
+        let mut state = typed_with_shell("git checkout ", 13, "git checkout ", &[("main", ""), ("dev", "")]);
+        state.step_selection(1);
+        state.step_selection(1);
+        assert_eq!(state.chosen_command().as_deref(), Some("git checkout dev"));
+        state.shell_answered(
+            "git checkout ".to_owned(),
+            vec![Candidate { value: "feature".into(), description: String::new() }, Candidate { value: "dev".into(), description: String::new() }],
+        );
+        assert_eq!(state.chosen_command().as_deref(), Some("git checkout dev"), "it moved to where it is now");
+        assert_eq!(state.selected, Some(1));
+    }
+
+    #[test]
+    fn a_long_description_is_cut_to_leave_the_command_its_room() {
+        assert_eq!(shortened("Recent", 32), "Recent");
+        assert_eq!(shortened("Execute all unit and integration tests and build examples of a local package", 32), "Execute all unit and integration\u{2026}");
+        assert_eq!(shortened("abc", 3), "abc", "as long as it may be is not cut");
+        assert_eq!(shortened("日本語日本語", 3), "日本語\u{2026}", "it is cut at a letter");
+        assert_eq!(shortened("", 3), "");
     }
 
     #[test]

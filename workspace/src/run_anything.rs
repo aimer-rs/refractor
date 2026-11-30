@@ -15,6 +15,8 @@ use std::process::Command;
 
 use refractor_search::Pattern;
 
+use crate::shell_complete::{self, Candidate, Word};
+
 /// Maximum number of recently executed commands remembered per workspace.
 pub const MAX_RECENT_COMMANDS: usize = 30;
 
@@ -45,16 +47,27 @@ pub enum CommandKind {
     Executable,
     Subcommand,
     Path,
+    /// What the user's shell offered for the word at the caret: a flag, a subcommand, a branch, a file.
+    Argument,
 }
 
 /// One row displayed in the Run Anything completion list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEntry {
+    /// The whole line as it is with this chosen: what is run, and what Tab writes in the field.
     pub command: String,
     pub detail: String,
     pub icon: CommandIcon,
     pub kind: CommandKind,
+    /// The ranges of `command` that the typed letters matched.
     pub matched: Vec<Range<usize>>,
+    /// Where in `command` the word that was put in starts, and where the caret goes when it is completed: after it. For a recent
+    /// command, which is put in whole, they are the start of the line and its end.
+    pub start: usize,
+    pub caret: usize,
+    /// Whether a space follows the word when it is completed, as a shell leaves one after a word that is whole (not after a folder,
+    /// or a flag that takes a value).
+    pub space: bool,
 }
 
 /// Classifies a shell command into a semantic icon category based on its leading tokens.
@@ -184,7 +197,7 @@ fn is_safe_probe_program(program: &str) -> bool {
     )
 }
 
-fn run_capture(program: &str, args: &[&str], cwd: &Path) -> Option<String> {
+pub(crate) fn run_capture(program: &str, args: &[&str], cwd: &Path) -> Option<String> {
     let output = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -291,17 +304,225 @@ fn parse_package_json_scripts(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Completes filesystem paths for the final argument token of `query` relative to `root`.
-pub fn complete_path_arg(query: &str, root: &Path) -> Vec<CommandEntry> {
-    let Some(last_space) = query.rfind(char::is_whitespace) else {
-        return Vec::new();
-    };
-    let prefix_cmd = &query[..=last_space];
-    let arg = &query[last_space + 1..];
+/// What [`complete_at`] is given besides the line.
+#[derive(Clone, Copy)]
+pub struct Hints<'a> {
+    pub recent: &'a [String],
+    pub executables: &'a [String],
+    /// What `--help` said, for each command path (`cargo build`): its subcommands and its flags. For where there is no shell to ask.
+    pub help: &'a HashMap<String, Vec<(String, String)>>,
+    /// What the shell offered for the line up to the caret, once it has answered.
+    pub shell: Option<&'a [Candidate]>,
+}
 
-    let (dir_prefix, partial) = match arg.rfind('/') {
-        Some(slash) => (&arg[..=slash], &arg[slash + 1..]),
-        None => ("", arg),
+/// The line with the word that ends at `caret` put where `word` is, and where the caret is after it.
+fn splice(query: &str, word: &Word, caret: usize, text: &str) -> (String, usize) {
+    let mut line = String::with_capacity(query.len() + text.len());
+    line.push_str(&query[..word.start]);
+    line.push_str(text);
+    let end = line.len();
+    line.push_str(&query[caret..]);
+    (line, end)
+}
+
+/// Computes ranked completions of the word that the caret is in, the way a shell does it:
+/// - Nothing typed: the workspace's `recent` commands only.
+/// - The program (the first word, or the first after a `;`, `|` or `&`): fuzzy match across `recent` and the `$PATH` executables.
+/// - An argument: `recent`, then what the shell offered (`hints.shell`), which has the flags, subcommands and values of the tool
+///   as the user's own completions know them. Where the shell has said nothing, what the `--help` of the tool said, and the files.
+///
+/// Each entry is the whole line with the word written in, so that it can be run as it is, and the caret that goes after the word.
+pub fn complete_at(query: &str, caret: usize, hints: &Hints, root: &Path) -> Vec<CommandEntry> {
+    let trimmed_start = query.trim_start();
+    if trimmed_start.is_empty() {
+        let mut seen = HashSet::new();
+        return hints
+            .recent
+            .iter()
+            .filter(|cmd| seen.insert(cmd.as_str()))
+            .map(|cmd| recent_entry(cmd, Vec::new()))
+            .collect();
+    }
+    // A caret in the middle of a letter is moved back to where the letter starts.
+    let mut caret = caret.min(query.len());
+    while !query.is_char_boundary(caret) {
+        caret -= 1;
+    }
+    let word = Word::at_end_of(&query[..caret]);
+    let typed = Pattern::new(&word.text);
+
+    let pattern = Pattern::new(trimmed_start.trim_end());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut scored: Vec<(i32, usize, CommandEntry)> = Vec::new();
+    let mut order = 0usize;
+
+    // 1. Recent workspace commands matching the query always get priority.
+    for cmd in hints.recent {
+        if let Some(found) = pattern.matches(cmd)
+            && seen.insert(cmd.clone())
+        {
+            scored.push((found.score + 200, order, recent_entry(cmd, found.ranges)));
+            order += 1;
+        }
+    }
+
+    if word.index() == 0 {
+        // The program: fuzzy match the discovered `$PATH` executables.
+        for exe in hints.executables {
+            let Some(found) = typed.matches(exe) else {
+                continue;
+            };
+            let inserted = shell_complete::insertion(exe, &word);
+            let (command, caret_after) = splice(query, &word, caret, &inserted.text);
+            if !seen.insert(command.clone()) {
+                continue;
+            }
+            let prefix_bonus = if exe.starts_with(&word.text) { 40 } else { 0 };
+            scored.push((
+                found.score + prefix_bonus,
+                order,
+                CommandEntry {
+                    icon: classify_icon(exe),
+                    matched: shell_complete::shift_ranges(&found.ranges, &inserted, word.start),
+                    command,
+                    detail: "Command".to_owned(),
+                    kind: CommandKind::Executable,
+                    start: word.start,
+                    caret: caret_after,
+                    space: true,
+                },
+            ));
+            order += 1;
+        }
+    } else {
+        let said = hints.shell.filter(|offered| !offered.is_empty());
+        if let Some(offered) = said {
+            for (rank, candidate) in offered.iter().enumerate().take(MAX_RESULTS) {
+                let inserted = shell_complete::insertion(&candidate.value, &word);
+                let (command, caret_after) = splice(query, &word, caret, &inserted.text);
+                if !seen.insert(command.clone()) {
+                    continue;
+                }
+                let matched = if typed.is_empty() {
+                    Vec::new()
+                } else {
+                    typed
+                        .matches(&candidate.value)
+                        .map(|found| shell_complete::shift_ranges(&found.ranges, &inserted, word.start))
+                        .unwrap_or_default()
+                };
+                let is_folder = candidate.value.ends_with('/');
+                let detail = if candidate.description.is_empty() {
+                    "Argument".to_owned()
+                } else {
+                    candidate.description.clone()
+                };
+                // The order the shell gave: it knows what is likelier. Below the recent commands that fit.
+                scored.push((
+                    100 - rank.min(99) as i32,
+                    order,
+                    CommandEntry {
+                        icon: if is_folder { CommandIcon::Folder } else { classify_icon(&command) },
+                        command,
+                        detail,
+                        kind: CommandKind::Argument,
+                        matched,
+                        start: word.start,
+                        caret: caret_after,
+                        space: !candidate.value.ends_with(['/', '=']),
+                    },
+                ));
+                order += 1;
+            }
+        } else {
+            // 2. What `--help` said, for the command that the words before this one make.
+            let key = shell_complete::help_path(&word.before).join(" ");
+            if let Some(items) = hints.help.get(&key) {
+                let wants_flag = word.text.starts_with('-');
+                for (name, description) in items.iter().filter(|(name, _)| name.starts_with('-') == wants_flag) {
+                    // Written as it is: a name of the list may be two words (`run build`), which are not one to be escaped.
+                    let (command, caret_after) = splice(query, &word, caret, name);
+                    if !seen.insert(command.clone()) {
+                        continue;
+                    }
+                    let (score, matched) = if typed.is_empty() {
+                        (50, Vec::new())
+                    } else {
+                        let Some(found) = typed.matches(name) else {
+                            continue;
+                        };
+                        let shifted = found
+                            .ranges
+                            .into_iter()
+                            .map(|range| (range.start + word.start)..(range.end + word.start))
+                            .collect();
+                        (found.score + 50, shifted)
+                    };
+                    scored.push((
+                        score,
+                        order,
+                        CommandEntry {
+                            icon: classify_icon(&command),
+                            command,
+                            detail: description.clone(),
+                            kind: CommandKind::Subcommand,
+                            matched,
+                            start: word.start,
+                            caret: caret_after,
+                            space: true,
+                        },
+                    ));
+                    order += 1;
+                }
+            }
+
+            // 3. The files of the folder, for the word.
+            for path_entry in complete_path_word(query, caret, &word, root) {
+                if seen.insert(path_entry.command.clone()) {
+                    scored.push((10, order, path_entry));
+                    order += 1;
+                }
+            }
+        }
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(_, _, entry)| entry)
+        .collect()
+}
+
+/// A command that was run before, listed as it was.
+fn recent_entry(command: &str, matched: Vec<Range<usize>>) -> CommandEntry {
+    CommandEntry {
+        command: command.to_owned(),
+        detail: "Recent".to_owned(),
+        icon: classify_icon(command),
+        kind: CommandKind::Recent,
+        matched,
+        start: 0,
+        caret: command.len(),
+        space: false,
+    }
+}
+
+/// The files and folders that complete `word` (which ends at `caret` in `query`), relative to `root`: for where the shell has not said
+/// what does. The path is what follows the `=` of a flag, or all of the word; a flag that has no `=` is not a path.
+fn complete_path_word(query: &str, caret: usize, word: &Word, root: &Path) -> Vec<CommandEntry> {
+    let split = if word.text.starts_with('-') {
+        match word.text.find('=') {
+            Some(at) => at + 1,
+            None => return Vec::new(),
+        }
+    } else {
+        0
+    };
+    let (given, path) = word.text.split_at(split);
+    let (dir_prefix, partial) = match path.rfind('/') {
+        Some(slash) => (&path[..=slash], &path[slash + 1..]),
+        None => ("", path),
     };
 
     let search_dir: PathBuf = if dir_prefix.is_empty() {
@@ -323,6 +544,8 @@ pub fn complete_path_arg(query: &str, root: &Path) -> Vec<CommandEntry> {
 
     let show_hidden = partial.starts_with('.');
     let pattern = (!partial.is_empty()).then(|| Pattern::new(partial));
+    // Where the name starts in what the word would say.
+    let name_offset = given.len() + dir_prefix.len();
     let mut scored: Vec<(i32, bool, String, CommandEntry)> = Vec::new();
 
     for entry in entries.flatten() {
@@ -334,15 +557,14 @@ pub fn complete_path_arg(query: &str, root: &Path) -> Vec<CommandEntry> {
         }
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
         let display_name = if is_dir { format!("{name}/") } else { name.clone() };
-        let full_cmd = format!("{prefix_cmd}{dir_prefix}{display_name}");
-        let name_offset = prefix_cmd.len() + dir_prefix.len();
+        let value = format!("{given}{dir_prefix}{display_name}");
 
-        let (score, matched) = match &pattern {
+        let (score, ranges) = match &pattern {
             Some(pat) => {
                 let Some(found) = pat.matches(&name) else {
                     continue;
                 };
-                let shifted = found
+                let shifted: Vec<Range<usize>> = found
                     .ranges
                     .into_iter()
                     .map(|r| (r.start + name_offset)..(r.end + name_offset))
@@ -351,13 +573,15 @@ pub fn complete_path_arg(query: &str, root: &Path) -> Vec<CommandEntry> {
             }
             None => (0, Vec::new()),
         };
+        let inserted = shell_complete::insertion(&value, word);
+        let (command, caret_after) = splice(query, word, caret, &inserted.text);
 
         scored.push((
             score,
             is_dir,
             name,
             CommandEntry {
-                command: full_cmd,
+                command,
                 detail: if is_dir { "Folder" } else { "File" }.to_owned(),
                 icon: if is_dir {
                     CommandIcon::Folder
@@ -365,7 +589,10 @@ pub fn complete_path_arg(query: &str, root: &Path) -> Vec<CommandEntry> {
                     CommandIcon::File
                 },
                 kind: CommandKind::Path,
-                matched,
+                matched: shell_complete::shift_ranges(&ranges, &inserted, word.start),
+                start: word.start,
+                caret: caret_after,
+                space: !is_dir,
             },
         ));
     }
@@ -383,19 +610,7 @@ pub fn complete_path_arg(query: &str, root: &Path) -> Vec<CommandEntry> {
         .collect()
 }
 
-/// Returns the first whitespace-delimited token if `query` already contains a space (meaning the
-/// user is typing arguments/subcommands for that program).
-pub fn active_program_for_args(query: &str) -> Option<&str> {
-    let trimmed_start = query.trim_start();
-    let space = trimmed_start.find(char::is_whitespace)?;
-    let prog = &trimmed_start[..space];
-    (!prog.is_empty()).then_some(prog)
-}
-
-/// Computes ranked, real completions for `query`:
-/// - Empty query: workspace's `recent` commands only.
-/// - First token: fuzzy match across `recent` + discovered `$PATH` `executables`.
-/// - Arguments: fuzzy match across `recent` + real tool `subcommands` + real filesystem paths.
+/// [`complete_at`] with the caret at the end of `query`, and no shell to ask.
 pub fn complete_command(
     query: &str,
     recent: &[String],
@@ -403,125 +618,8 @@ pub fn complete_command(
     subcommands: &HashMap<String, Vec<(String, String)>>,
     root: &Path,
 ) -> Vec<CommandEntry> {
-    let trimmed_start = query.trim_start();
-    if trimmed_start.is_empty() {
-        let mut seen = HashSet::new();
-        return recent
-            .iter()
-            .filter(|cmd| seen.insert(cmd.as_str()))
-            .map(|cmd| CommandEntry {
-                command: cmd.clone(),
-                detail: "Recent".to_owned(),
-                icon: classify_icon(cmd),
-                kind: CommandKind::Recent,
-                matched: Vec::new(),
-            })
-            .collect();
-    }
-
-    let pattern = Pattern::new(trimmed_start.trim_end());
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut scored: Vec<(i32, usize, CommandEntry)> = Vec::new();
-    let mut order = 0usize;
-
-    // 1. Recent workspace commands matching the query always get priority.
-    for cmd in recent {
-        if let Some(found) = pattern.matches(cmd)
-            && seen.insert(cmd.clone())
-        {
-            scored.push((
-                found.score + 200,
-                order,
-                CommandEntry {
-                    command: cmd.clone(),
-                    detail: "Recent".to_owned(),
-                    icon: classify_icon(cmd),
-                    kind: CommandKind::Recent,
-                    matched: found.ranges,
-                },
-            ));
-            order += 1;
-        }
-    }
-
-    if let Some(prog) = active_program_for_args(query) {
-        let rest = &trimmed_start[prog.len()..].trim_start();
-        let on_second_token = !rest.contains(char::is_whitespace);
-
-        // 2. Real subcommand completions for `prog` when typing the second token.
-        if on_second_token && let Some(subs) = subcommands.get(prog) {
-            let sub_pat = (!rest.is_empty()).then(|| Pattern::new(rest));
-            let base_offset = prog.len() + 1;
-            for (sub, desc) in subs {
-                let full = format!("{prog} {sub}");
-                if !seen.insert(full.clone()) {
-                    continue;
-                }
-                let (score, matched) = match &sub_pat {
-                    Some(pat) => {
-                        let Some(found) = pat.matches(sub) else {
-                            continue;
-                        };
-                        let shifted = found
-                            .ranges
-                            .into_iter()
-                            .map(|r| (r.start + base_offset)..(r.end + base_offset))
-                            .collect();
-                        (found.score + 50, shifted)
-                    }
-                    None => (50, Vec::new()),
-                };
-                scored.push((
-                    score,
-                    order,
-                    CommandEntry {
-                        icon: classify_icon(&full),
-                        command: full,
-                        detail: desc.clone(),
-                        kind: CommandKind::Subcommand,
-                        matched,
-                    },
-                ));
-                order += 1;
-            }
-        }
-
-        // 3. Real filesystem path completions for the final argument token.
-        for path_entry in complete_path_arg(trimmed_start, root) {
-            if seen.insert(path_entry.command.clone()) {
-                scored.push((10, order, path_entry));
-                order += 1;
-            }
-        }
-    } else {
-        // First token: fuzzy match discovered `$PATH` executables.
-        for exe in executables {
-            if let Some(found) = pattern.matches(exe)
-                && seen.insert(exe.clone())
-            {
-                let prefix_bonus = if exe.starts_with(trimmed_start) { 40 } else { 0 };
-                scored.push((
-                    found.score + prefix_bonus,
-                    order,
-                    CommandEntry {
-                        icon: classify_icon(exe),
-                        command: exe.clone(),
-                        detail: "Command".to_owned(),
-                        kind: CommandKind::Executable,
-                        matched: found.ranges,
-                    },
-                ));
-                order += 1;
-            }
-        }
-    }
-
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    scored
-        .into_iter()
-        .take(MAX_RESULTS)
-        .map(|(_, _, entry)| entry)
-        .collect()
+    let hints = Hints { recent, executables, help: subcommands, shell: None };
+    complete_at(query, query.len(), &hints, root)
 }
 
 #[cfg(test)]
@@ -609,6 +707,165 @@ Options:
         assert!(paths.iter().any(|e| e.command == "cat src/" && e.icon == CommandIcon::Folder));
         let nested = complete_command("cat src/ma", &recent, &exes, &subs, &scratch.0);
         assert!(nested.iter().any(|e| e.command == "cat src/main.rs" && e.icon == CommandIcon::File));
+    }
+
+    fn hints<'a>(
+        recent: &'a [String],
+        exes: &'a [String],
+        help: &'a HashMap<String, Vec<(String, String)>>,
+        shell: Option<&'a [Candidate]>,
+    ) -> Hints<'a> {
+        Hints { recent, executables: exes, help, shell }
+    }
+
+    fn offered(values: &[(&str, &str)]) -> Vec<Candidate> {
+        values
+            .iter()
+            .map(|(value, description)| Candidate { value: (*value).into(), description: (*description).into() })
+            .collect()
+    }
+
+    #[test]
+    fn what_the_shell_offers_replaces_only_the_word_at_the_caret() {
+        let scratch = Scratch::new("run-anything-shell");
+        let help = HashMap::new();
+        let shell = offered(&[("--release", "Build in release mode"), ("--release-x", "")]);
+        let query = "cargo build --rel --verbose";
+        let caret = "cargo build --rel".len();
+        let found = complete_at(query, caret, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].command, "cargo build --release --verbose");
+        assert_eq!(found[0].caret, "cargo build --release".len(), "the caret is after the word, before what followed it");
+        assert_eq!(found[0].detail, "Build in release mode");
+        assert_eq!(found[0].kind, CommandKind::Argument);
+        assert!(found[0].space);
+        assert_eq!(found[0].matched, vec![12..17], "the letters typed are the ones matched");
+        assert_eq!(found[1].command, "cargo build --release-x --verbose");
+        assert_eq!(found[1].detail, "Argument", "a candidate with nothing said of it is an argument");
+    }
+
+    #[test]
+    fn the_order_the_shell_gave_is_kept_and_a_matching_recent_command_comes_first() {
+        let scratch = Scratch::new("run-anything-shell-order");
+        let help = HashMap::new();
+        let shell = offered(&[("zeta", ""), ("alpha", ""), ("mid", "")]);
+        let recent = vec!["git switch alpha".to_owned()];
+        let found = complete_at("git switch ", 11, &hints(&recent, &[], &help, Some(&shell)), &scratch.0);
+        let commands: Vec<&str> = found.iter().map(|e| e.command.as_str()).collect();
+        assert_eq!(commands, ["git switch alpha", "git switch zeta", "git switch mid"], "recent first, and no row twice");
+        assert_eq!(found[0].kind, CommandKind::Recent);
+    }
+
+    #[test]
+    fn a_value_with_letters_that_mean_something_to_the_shell_is_written_escaped() {
+        let scratch = Scratch::new("run-anything-shell-escape");
+        let help = HashMap::new();
+        let shell = offered(&[("my dir/", ""), ("it's.txt", "")]);
+        let found = complete_at("ls my", 5, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        assert_eq!(found[0].command, r"ls my\ dir/");
+        assert_eq!(found[0].caret, r"ls my\ dir/".len());
+        assert!(!found[0].space, "a folder is followed by more of the path, not a space");
+        assert_eq!(found[0].icon, CommandIcon::Folder);
+        assert_eq!(found[0].matched, vec![3..5], "my");
+        assert_eq!(found[1].command, r"ls it\'s.txt");
+        let found = complete_at(r#"ls "my"#, 7, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        assert_eq!(found[0].command, r#"ls "my dir/"#, "in a quote it stays in the quote");
+    }
+
+    #[test]
+    fn a_flag_that_takes_a_value_is_not_followed_by_a_space() {
+        let scratch = Scratch::new("run-anything-shell-eq");
+        let help = HashMap::new();
+        let shell = offered(&[("--manifest-path=", "Path to Cargo.toml")]);
+        let found = complete_at("cargo build --man", 17, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        assert!(!found[0].space);
+    }
+
+    #[test]
+    fn what_the_shell_has_said_stands_in_for_the_files_and_what_it_has_not_said_is_filled_from_the_disk() {
+        let scratch = Scratch::new("run-anything-shell-fallback");
+        scratch.file("src/main.rs", "");
+        let help = HashMap::new();
+        let shell = offered(&[("other", "")]);
+        let found = complete_at("cat sr", 6, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        assert!(found.iter().all(|e| e.kind != CommandKind::Path), "the shell is asked for files too: {found:?}");
+        let none: Vec<Candidate> = Vec::new();
+        let found = complete_at("cat sr", 6, &hints(&[], &[], &help, Some(&none)), &scratch.0);
+        assert!(found.iter().any(|e| e.command == "cat src/"), "a shell with nothing to say is no reason for nothing: {found:?}");
+        let found = complete_at("cat sr", 6, &hints(&[], &[], &help, None), &scratch.0);
+        assert!(found.iter().any(|e| e.command == "cat src/"), "{found:?}");
+    }
+
+    #[test]
+    fn the_help_of_a_tool_completes_nested_subcommands_and_flags_when_there_is_no_shell() {
+        let scratch = Scratch::new("run-anything-help");
+        let mut help = HashMap::new();
+        help.insert(
+            "cargo build".to_owned(),
+            vec![("--release".to_owned(), "Release".to_owned()), ("--target".to_owned(), "Target".to_owned()), ("extra".to_owned(), "x".to_owned())],
+        );
+        help.insert("docker compose".to_owned(), vec![("up".to_owned(), "Start".to_owned()), ("down".to_owned(), "Stop".to_owned())]);
+        let found = complete_at("cargo build --re", 16, &hints(&[], &[], &help, None), &scratch.0);
+        assert_eq!(found[0].command, "cargo build --release");
+        assert_eq!(found[0].kind, CommandKind::Subcommand);
+        assert!(found.iter().all(|e| !e.command.ends_with("extra")), "a flag is typed, so no subcommand is offered");
+        let found = complete_at("cargo build ", 12, &hints(&[], &[], &help, None), &scratch.0);
+        assert!(found.iter().any(|e| e.command == "cargo build extra"));
+        assert!(found.iter().all(|e| !e.command.contains("--")), "no flag is offered until a dash is typed");
+        let found = complete_at("docker compose u", 16, &hints(&[], &[], &help, None), &scratch.0);
+        assert_eq!(found[0].command, "docker compose up");
+        let found = complete_at("cargo build --release --ta", 26, &hints(&[], &[], &help, None), &scratch.0);
+        assert_eq!(found[0].command, "cargo build --release --target", "the flags before the word do not change what the command is");
+    }
+
+    #[test]
+    fn the_program_is_completed_where_the_caret_is_and_what_follows_it_stays() {
+        let scratch = Scratch::new("run-anything-program");
+        let exes = vec!["cargo".to_owned(), "cat".to_owned(), "git".to_owned()];
+        let help = HashMap::new();
+        let found = complete_at("car build", 3, &hints(&[], &exes, &help, None), &scratch.0);
+        assert_eq!(found[0].command, "cargo build");
+        assert_eq!(found[0].caret, 5);
+        assert_eq!(found[0].kind, CommandKind::Executable);
+        assert!(found[0].space);
+        let found = complete_at("cargo build && gi", 17, &hints(&[], &exes, &help, None), &scratch.0);
+        assert_eq!(found[0].command, "cargo build && git", "after && the program is next");
+        let found = complete_at("cargo build | ca", 16, &hints(&[], &exes, &help, None), &scratch.0);
+        assert!(found.iter().any(|e| e.command == "cargo build | cargo"));
+    }
+
+    #[test]
+    fn a_path_is_completed_after_the_equals_of_a_flag_and_with_its_letters_escaped() {
+        let scratch = Scratch::new("run-anything-eq-path");
+        scratch.file("my dir/a b.txt", "");
+        scratch.file("src/main.rs", "");
+        let help = HashMap::new();
+        let found = complete_at("cargo build --manifest-path=sr", 30, &hints(&[], &[], &help, None), &scratch.0);
+        assert!(found.iter().any(|e| e.command == "cargo build --manifest-path=src/" && e.icon == CommandIcon::Folder), "{found:?}");
+        let found = complete_at("ls my", 5, &hints(&[], &[], &help, None), &scratch.0);
+        assert_eq!(found[0].command, r"ls my\ dir/");
+        let found = complete_at(r"ls my\ dir/a", 13, &hints(&[], &[], &help, None), &scratch.0);
+        assert_eq!(found[0].command, r"ls my\ dir/a\ b.txt");
+        let found = complete_at("cargo build --rel", 17, &hints(&[], &[], &help, None), &scratch.0);
+        assert!(found.iter().all(|e| e.kind != CommandKind::Path), "a flag is not a path");
+    }
+
+    #[test]
+    fn the_caret_in_the_middle_of_a_multi_byte_word_or_past_the_end_does_not_panic() {
+        let scratch = Scratch::new("run-anything-caret");
+        scratch.file("日本語.txt", "");
+        let help = HashMap::new();
+        let found = complete_at("cat 日", "cat 日".len(), &hints(&[], &[], &help, None), &scratch.0);
+        assert!(found.iter().any(|e| e.command == "cat 日本語.txt"), "{found:?}");
+        // A caret inside a letter is brought back to where the letter starts: the word is then empty, and what follows stays.
+        let found = complete_at("cat 日", 6, &hints(&[], &[], &help, None), &scratch.0);
+        assert!(found.iter().all(|e| e.command.ends_with('日')), "{found:?}");
+        // Inside a letter and past the end: both are brought to a letter's edge.
+        let _ = complete_at("cat 日本", 5, &hints(&[], &[], &help, None), &scratch.0);
+        let _ = complete_at("cat x", 99, &hints(&[], &[], &help, None), &scratch.0);
+        let _ = complete_at("", 0, &hints(&[], &[], &help, None), &scratch.0);
+        let long = format!("cat {}", "a".repeat(20_000));
+        let _ = complete_at(&long, long.len(), &hints(&[], &[], &help, None), &scratch.0);
     }
 
     #[test]

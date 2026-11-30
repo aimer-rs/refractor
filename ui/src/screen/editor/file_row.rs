@@ -21,7 +21,7 @@ use aimer::share::{RcProjectExt, ShareRef};
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
 use aimer::{
     AnyWidget, BoxAlignment, BuildContext, ChildBuilder, Color, Column, Expanded, FocusNode, Key,
-    Opacity, ProviderContext, ProviderHandle, Row as Line, SizedBox, State, StateView,
+    Opacity, ProviderContext, ProviderHandle, Row as Line, State, StateView,
     StatefulWidget, StatelessWidget, Text, Widget, list,
 };
 use std::path::PathBuf;
@@ -276,7 +276,7 @@ impl State<FileRow> for FileRowState {
                     theme.marker.with_alpha(Popup::ROW_HIGHLIGHT)
                 } else if shown {
                     theme.selected
-                } else if (selected || (hovered && !DragSession::is_active())) {
+                } else if selected || (hovered && !DragSession::is_active()) {
                     theme.hover.with_alpha(0.01)
                 } else {
                     Color::Transparent
@@ -305,14 +305,14 @@ impl State<FileRow> for FileRowState {
                     16,
                 );
                 // The letter of a change, or a dot on a folder with changes inside it.
-                let mark: AnyWidget = match (change.and_then(Change::letter), row.is_dir && inside)
-                {
-                    (Some(letter), _) => Text::new(letter)
-                        .text_style(fonts::ui().font_size(12).color(name_color))
-                        .notype(),
-                    (None, true) => crate::components::dot::dot(6, theme.accent).notype(),
-                    (None, false) => SizedBox::new().width(1).notype(),
-                };
+                // let mark: AnyWidget = match (change.and_then(Change::letter), row.is_dir && inside)
+                // {
+                //     (Some(letter), _) => Text::new(letter)
+                //         .text_style(fonts::ui().font_size(12).color(name_color))
+                //         .notype(),
+                //     (None, true) => crate::components::dot::dot(6, theme.accent).notype(),
+                //     (None, false) => SizedBox::new().width(1).notype(),
+                // };
                 let content = Line::new()
                     .vertical_alignment(BoxAlignment::Center)
                     .gaps(LayoutSpacing::all(6))
@@ -328,7 +328,7 @@ impl State<FileRow> for FileRowState {
                                     .font_weight(aimer::FontWeight::Normal),
                             ),
                         ),
-                        mark,
+                        // mark,
                     ]);
 
                 MouseRegion::new()

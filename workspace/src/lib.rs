@@ -10,6 +10,7 @@ pub mod notifications;
 pub mod recent_workspaces;
 pub mod run_anything;
 pub mod session;
+pub mod shell_complete;
 pub mod tab_menu;
 pub mod terminal;
 pub mod tree_menu;
