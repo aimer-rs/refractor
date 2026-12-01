@@ -442,6 +442,7 @@ mod tests {
     use aimer::quiver::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
     use aimer::{
         AimerApp, Column, Container, Dimension, HeadlessOptions, ScrollController, Scrollable,
+        SizedBox,
     };
     use std::cell::RefCell;
     use aimer::time::Duration;

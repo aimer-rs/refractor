@@ -33,7 +33,7 @@ pub struct CommitSummary {
     pub time_seconds: i64,
 }
 
-/// Information about commits waiting to be pushed to a remote.
+/// Information about commits waiting to be pushed to or pulled from a remote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PushInfo {
     /// Current checked out branch name.
@@ -44,6 +44,8 @@ pub struct PushInfo {
     pub remote_branch: String,
     /// Commits ahead of upstream in newest-first order.
     pub commits: Vec<CommitSummary>,
+    /// Number of commits behind upstream (incoming from the remote tracking branch).
+    pub behind: usize,
 }
 
 /// Discovers the git repository containing `path`.
@@ -211,7 +213,13 @@ pub fn unpushed_info(dir: &Path) -> Result<PushInfo, String> {
     let upstream_oid = repo
         .find_reference(&upstream_ref_name)
         .ok()
-        .and_then(|r| r.target());
+        .and_then(|r| r.peel_to_commit().ok())
+        .map(|c| c.id());
+
+    let behind = upstream_oid
+        .and_then(|up_oid| repo.graph_ahead_behind(local_oid, up_oid).ok())
+        .map(|(_, behind)| behind)
+        .unwrap_or(0);
 
     let mut revwalk = repo.revwalk().map_err(|e| e.to_string())?;
     revwalk
@@ -248,6 +256,7 @@ pub fn unpushed_info(dir: &Path) -> Result<PushInfo, String> {
         branch: branch_name,
         remote: remote_name,
         commits,
+        behind,
     })
 }
 
@@ -449,5 +458,53 @@ mod tests {
 
         let after_push = unpushed_info(&scratch.0).expect("unpushed after");
         assert_eq!(after_push.commits.len(), 0);
+        assert_eq!(after_push.behind, 0);
+    }
+
+    #[test]
+    fn unpushed_info_reports_outgoing_and_incoming_counts_when_diverged() {
+        let (scratch_a, repo_a) = setup_test_repo("diverge_a");
+        let remote_scratch = Scratch::new("diverge_remote");
+        let _bare = Repository::init_bare(&remote_scratch.0).expect("bare repo init");
+        let remote_url = remote_scratch.0.to_str().expect("utf8 path");
+
+        repo_a
+            .remote("origin", remote_url)
+            .expect("remote added");
+
+        // Initial commit pushed to origin so both sides share a base.
+        scratch_a.file("base.txt", "base");
+        commit(&scratch_a.0, &[PathBuf::from("base.txt")], "Base commit").expect("base commit");
+        let base_info = unpushed_info(&scratch_a.0).expect("base info");
+        push(&scratch_a.0, Some("origin"), Some(&base_info.branch)).expect("push base");
+
+        // Clone into repo_b, make an upstream commit, and push it to origin.
+        let scratch_b = Scratch::new("diverge_b");
+        let _repo_b = Repository::clone(remote_url, &scratch_b.0).expect("clone b");
+        scratch_b.file("remote.txt", "from remote");
+        commit(&scratch_b.0, &[PathBuf::from("remote.txt")], "Remote commit 1")
+            .expect("remote commit");
+        push(&scratch_b.0, Some("origin"), Some(&base_info.branch)).expect("push remote commit");
+
+        // Fetch in repo_a so refs/remotes/origin/<branch> sees the incoming commit.
+        let mut remote = repo_a.find_remote("origin").expect("find origin");
+        remote
+            .fetch(&[&base_info.branch], None, None)
+            .expect("fetch origin");
+
+        // Before any local commits: 0 outgoing, 1 incoming.
+        let behind_only = unpushed_info(&scratch_a.0).expect("behind only info");
+        assert_eq!(behind_only.commits.len(), 0);
+        assert_eq!(behind_only.behind, 1);
+
+        // Add 2 local commits: 2 outgoing, 1 incoming.
+        scratch_a.file("local1.txt", "1");
+        commit(&scratch_a.0, &[PathBuf::from("local1.txt")], "Local 1").expect("local 1");
+        scratch_a.file("local2.txt", "2");
+        commit(&scratch_a.0, &[PathBuf::from("local2.txt")], "Local 2").expect("local 2");
+
+        let diverged = unpushed_info(&scratch_a.0).expect("diverged info");
+        assert_eq!(diverged.commits.len(), 2);
+        assert_eq!(diverged.behind, 1);
     }
 }

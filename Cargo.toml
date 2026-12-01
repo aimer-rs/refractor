@@ -72,4 +72,4 @@ opt-level = 3
 panic = "abort"
 
 [patch."https://github.com/aimer-rs/aimer.git"]
-aimer = { path = "../aimer" }
+# aimer = { path = "../aimer" }

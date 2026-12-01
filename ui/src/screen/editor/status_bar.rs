@@ -1,4 +1,6 @@
+use super::breadcrumb::{Breadcrumb, text_width};
 use super::context_menu::show_target_menu;
+use super::svg_toggle::SvgToggle;
 use crate::components::icon::{icon, icon_stroked};
 use crate::components::pad::pad;
 use crate::components::rule;
@@ -6,6 +8,7 @@ use crate::fonts;
 use crate::notifications::BellButton;
 use crate::theme::CodeTheme;
 use aimer::animation::AnimatedSwitcher;
+use aimer::console::info;
 use aimer::decoration::Decoration;
 use aimer::events::pointer::PointerButton;
 use aimer::input::ControllerListener;
@@ -20,6 +23,7 @@ use aimer::{
     Key, ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView,
     StatefulWidget, StatelessWidget, Text, Venus, Widget, ZeroSizedBox, list,
 };
+use refractor_base::image_file;
 use refractor_base::language::Language;
 use refractor_lsp::{Status, Summary};
 use refractor_text::document::Document;
@@ -89,6 +93,67 @@ fn light_pink(theme: &CodeTheme) -> Color {
     }
 }
 
+/// What the items of the bar other than the breadcrumb take of its width, in logical pixels, which is how the room that the
+/// breadcrumb is left is known: the framework gives a widget the width of the window and not of the place it is in, so the room is
+/// what is left of the window after what is measured here. It is an estimate, which is kept on the safe side.
+struct Taken<'a, 'b> {
+    ctx: &'a BuildContext<'b>,
+    window: f32,
+    left: f32,
+    left_count: usize,
+    right: f32,
+    right_count: usize,
+}
+
+impl<'a, 'b> Taken<'a, 'b> {
+    /// What a button takes round its content: its padding on each side.
+    const BUTTON: f32 = 12.0;
+    /// The space between two items of a group.
+    const GAP: f32 = 6.0;
+    /// The space between the groups, the padding of the bar on each side, and what is kept over for what is not counted.
+    const BETWEEN: f32 = 18.0;
+    const PADDING: f32 = 24.0;
+    const MARGIN: f32 = 16.0;
+
+    fn new(ctx: &'a BuildContext<'b>) -> Self {
+        // Watched, so that the line is given its room again when the window is resized.
+        let window = ctx.select_window_metrics(|metrics| {
+            (metrics.physical_size.width as f64 / metrics.scale_factor).round() as u32
+        });
+        Self {
+            ctx,
+            window: window as f32,
+            left: 0.0,
+            left_count: 0,
+            right: 0.0,
+            right_count: 0,
+        }
+    }
+
+    /// How wide `text` is at `size`.
+    fn text(&self, text: &str, size: u32) -> f32 {
+        text_width(self.ctx, text, size)
+    }
+
+    fn left(&mut self, width: f32) {
+        self.left += width;
+        self.left_count += 1;
+    }
+
+    fn right(&mut self, width: f32) {
+        self.right += width;
+        self.right_count += 1;
+    }
+
+    /// What is left for the breadcrumb.
+    fn room(&self) -> f32 {
+        // The breadcrumb is an item of the left group as well, so there is a gap before it for each item there is.
+        let gaps = Self::GAP * (self.left_count + self.right_count.saturating_sub(1)) as f32;
+        (self.window - self.left - self.right - gaps - Self::BETWEEN - Self::PADDING - Self::MARGIN)
+            .max(0.0)
+    }
+}
+
 /// The bar along the bottom of the window: the branch and what went wrong, if anything, on the
 /// left, and what is known of the file being edited on the right.
 #[derive(Clone, StatelessWidget)]
@@ -121,28 +186,72 @@ impl StatelessWidget for StatusBar {
             left.push(GitLogStatusButton::new(git_log_open, branch, git_dirty).boxed());
         }
 
-        let indicator = lsp_indicator(server.as_ref());
-        if indicator != LspIndicator::None {
-            left.push(LspStatusSlot::new(indicator).boxed());
-        }
+        // let indicator = lsp_indicator(server.as_ref());
+        // if indicator != LspIndicator::None {
+        //     left.push(LspStatusSlot::new(indicator.clone()).boxed());
+        // }
         let is_rust = document
             .as_ref()
             .is_some_and(|doc| doc.language == Language::Rust);
+        // What the other items of the bar take, which is how much room the breadcrumb is left (see `Taken`).
+        let mut taken = Taken::new(ctx);
+        if has_git {
+            let label = ctx.select::<Workspace, String>(|space| {
+                space.branch.clone().unwrap_or_default()
+            });
+            taken.left(Taken::BUTTON + 13.0 + 4.0 + taken.text(&format!("{label}*"), 12));
+        }
+        // match &indicator {
+        //     LspIndicator::None => {}
+        //     LspIndicator::Failed(why) => taken.left(taken.text(why, 12)),
+        //     // The wording changes as the server goes on, so the room is kept for the widest of it.
+        //     _ => taken.left(taken.text("Language server: Starting\u{2026}", 12)),
+        // }
+        // Where the file is, and what holds the caret in it, takes the room that is left.
+        if let Some(document) = &document {
+            let path = ctx.select::<Workspace, std::path::PathBuf>({
+                let file = document.path.clone();
+                move |space| space.relative(&file)
+            });
+            left.push(
+                Expanded::new()
+                    .child(Breadcrumb::new(Rc::clone(document), path, taken.room()))
+                    .boxed(),
+            );
+        }
         let mut right_items = Vec::new();
 
         if terminal_count > 0 {
+            taken.right(Taken::BUTTON + 13.0 + 4.0 + taken.text(&terminal_count.to_string(), 12));
             right_items.push(TerminalStatusButton::new(terminal_count).boxed());
         }
         let (center_open, unread) = ctx.select::<Workspace, (bool, usize)>(|space| {
             (space.notifications_open, space.notifications.unread_count())
         });
+        // An SVG file has a button for the picture beside its text.
+        if let Some(document) = document
+            .as_ref()
+            .filter(|document| image_file::is_svg(&document.path))
+        {
+            let id = document.id;
+            let open = ctx.select::<Workspace, bool>(move |space| space.svg_preview_open(id));
+            taken.right(Taken::BUTTON + 12.0 + 4.0 + taken.text("Preview", 11));
+            right_items.push(SvgToggle::new(id, open).boxed());
+        }
         // A picture has no caret, line ending or encoding to say: its footer says what there is to know.
         if let Some(document) = document.filter(|document| !document.is_image()) {
+            taken.right(CaretStatus::width(&taken, &document));
             right_items.push(CaretStatus::new(document).boxed());
             if is_rust {
+                let triple = target
+                    .as_deref()
+                    .map_or(0.0, |triple| 4.0 + taken.text(triple, 12));
+                taken.right(Taken::BUTTON + 13.0 + triple);
                 right_items.push(TargetButton::new(target).boxed());
             }
         }
+        let count = if unread > 0 { 4.0 + taken.text(&unread.to_string(), 12) } else { 0.0 };
+        taken.right(Taken::BUTTON + 13.0 + count);
         right_items.push(BellButton::new(center_open, unread).boxed());
         let right = Row::new()
             .vertical_alignment(BoxAlignment::Center)
@@ -287,6 +396,8 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
 
     fn adopt_config_from(&mut self, new: Self) {
         self.open = new.open;
+        self.git_dirty = new.git_dirty;
+        self.branch = new.branch;
     }
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
@@ -301,6 +412,8 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
         let exit = this.clone();
         let name = &this.branch;
         let dirty = this.git_dirty;
+        
+        // info!("Dirty: {dirty}");
 
         //     left.push(icon(Icons::GIT_BRANCH, 13, theme.muted).boxed());
         //     // A `*` after the name says something in the repository is changed.
@@ -470,6 +583,20 @@ impl CaretStatus {
             key: Some(Key::from(("caret-status", document.id))),
             document,
         }
+    }
+}
+
+impl CaretStatus {
+    /// How wide the line is, as `build` sets it, with the widest column it may say.
+    fn width(taken: &Taken, document: &Document) -> f32 {
+        let (line, column) = document.controller.cursor_position();
+        let parts = [
+            format!("{line}:{column}"),
+            "UTF-8".to_owned(),
+            document.line_ending().to_owned(),
+            document.language.label().to_owned(),
+        ];
+        parts.iter().map(|part| taken.text(part, 12)).sum::<f32>() + 8.0 * (parts.len() - 1) as f32
     }
 }
 

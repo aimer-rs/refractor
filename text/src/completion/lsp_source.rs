@@ -1,8 +1,7 @@
 //! The language server as the source of the items of one file.
 
 use super::completer::Source;
-use refractor_lsp::{Answer, Item, Lsp};
-use std::ops::Range;
+use refractor_lsp::{Answer, Item, Lsp, ResolvedItem};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -23,8 +22,8 @@ impl Source for LspSource {
         self.lsp.complete(&self.path, done);
     }
 
-    fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<Vec<(Range<usize>, String)>>)>) {
-        match &item.resolve {
+    fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<ResolvedItem>)>) {
+        match item.resolve.as_ref().or(item.doc_resolve.as_ref()) {
             Some(payload) => self.lsp.resolve(&self.path, payload, done),
             None => done(None),
         }

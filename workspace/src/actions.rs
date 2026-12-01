@@ -1,7 +1,7 @@
 //! The things the editor can be told to do, which Run Anything lists when what is typed starts with `:`.
 
 use crate::notifications::Level;
-use crate::workspace::Workspace;
+use crate::workspace::{ProblemsTab, Workspace};
 use refractor_search::{Match, Pattern};
 
 /// What an action does. What it does to the window is not known here: the screen that has the workspace carries it out.
@@ -10,6 +10,7 @@ pub enum ActionId {
     OpenSettings,
     CloseWorkspace,
     ToggleProblems,
+    ProjectProblems,
     ToggleTerminal,
     NewTerminal,
     InstallShellScript,
@@ -32,7 +33,7 @@ pub struct Action {
 
 impl Action {
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 12] = [
+    pub const ALL: [Action; 13] = [
         Action {
             id: ActionId::OpenSettings,
             title: "Open Settings",
@@ -51,6 +52,11 @@ impl Action {
         Action {
             id: ActionId::ToggleProblems,
             title: "Toggle Problems Panel",
+            group: "View",
+        },
+        Action {
+            id: ActionId::ProjectProblems,
+            title: "Project Problems",
             group: "View",
         },
         Action {
@@ -161,6 +167,7 @@ impl ActionId {
             ActionId::OpenSettings => space.open_settings(),
             ActionId::CloseWorkspace => space.close_workspace(),
             ActionId::ToggleProblems => space.toggle_problems(),
+            ActionId::ProjectProblems => space.toggle_problems_tab(ProblemsTab::Project),
             ActionId::ToggleTerminal => space.toggle_terminal(),
             ActionId::NewTerminal => space.new_terminal(),
             ActionId::CollapseFolders => space.collapse_all(),

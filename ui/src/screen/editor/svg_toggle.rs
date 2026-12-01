@@ -14,7 +14,7 @@ use aimer::{
 };
 use refractor_workspace::workspace::Workspace;
 
-/// The button in the breadcrumb of an SVG file that shows the picture beside the text, or takes it away. It is lit while the picture
+/// The button in the status bar for an SVG file that shows the picture beside the text, or takes it away. It is lit while the picture
 /// is shown. Keyed by the document.
 #[derive(Clone, StatefulWidget)]
 pub struct SvgToggle {

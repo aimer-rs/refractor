@@ -9,7 +9,7 @@ struct Fake {
     pending: RefCell<Vec<Box<dyn FnOnce(Option<Answer>)>>>,
     asked: Cell<usize>,
     /// The labels of the items whose rest was asked for, and what is called with the answer.
-    resolving: RefCell<Vec<(String, Box<dyn FnOnce(Edits)>)>>,
+    resolving: RefCell<Vec<(String, Box<dyn FnOnce(Option<ResolvedItem>)>)>>,
 }
 
 impl Source for Fake {
@@ -18,7 +18,7 @@ impl Source for Fake {
         self.pending.borrow_mut().push(done);
     }
 
-    fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Edits)>) {
+    fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<ResolvedItem>)>) {
         self.resolving
             .borrow_mut()
             .push((item.label.clone(), done));
@@ -47,12 +47,21 @@ impl Fake {
 
     /// Answers the request for the rest of an item that was made last.
     fn resolve_last(&self, edits: Edits) {
+        self.resolve_last_item(edits.map(|edits| ResolvedItem {
+            edits,
+            documentation: None,
+            detail: None,
+        }));
+    }
+
+    /// Answers the request for the rest of an item with a full [`ResolvedItem`].
+    fn resolve_last_item(&self, item: Option<ResolvedItem>) {
         let (_, done) = self
             .resolving
             .borrow_mut()
             .pop()
             .expect("an item is waiting to be resolved");
-        done(edits);
+        done(item);
     }
 
     fn answer_first(&self, answer: Option<Answer>) {
@@ -76,6 +85,8 @@ fn item(label: &str, start: usize) -> Item {
             extra: vec![],
         },
         resolve: None,
+        documentation: None,
+        doc_resolve: None,
         deprecated: false,
     }
 }
@@ -793,7 +804,11 @@ fn what_the_server_says_of_an_item_of_an_answer_that_is_gone_is_not_taken_for_on
     assert_eq!(fake.resolved_labels(), ["Circle", "Dx"]);
     // Circle's answer comes now: it is for the answer that is not kept.
     let (_, late) = fake.resolving.borrow_mut().remove(0);
-    late(Some(vec![(0..0, "use circle;\n".to_owned())]));
+    late(Some(ResolvedItem {
+        edits: vec![(0..0, "use circle;\n".to_owned())],
+        documentation: None,
+        detail: None,
+    }));
     completer.accept();
     assert_eq!(
         controller.value().text(),
@@ -1104,4 +1119,71 @@ fn postfix_items_with_an_earlier_range_start_do_not_discard_completions_for_the_
     assert_eq!(all(&completer), ["into", "is_empty"]);
     assert!(completer.handle_key(&NamedKey::Enter));
     assert_eq!(controller.value().text(), "v.into()");
+}
+
+#[test]
+fn holding_shift_resolves_and_caches_completion_documentation() {
+    let (completer, controller, _listener, fake) = served("");
+    controller.replace_range(0..0, "a");
+    fake.answer(answer_of(vec![
+        Item {
+            detail: Some("fn aa(&mut self, value: T)".into()),
+            doc_resolve: Some(serde_json::json!({"label": "aa"})),
+            ..item("aa", 0)
+        },
+        Item {
+            detail: Some("fn ab(&mut self) -> Option<T>".into()),
+            documentation: Some("Removes the last element.".into()),
+            ..item("ab", 0)
+        },
+    ]));
+    // Without Shift held, documentation is not resolved lazily.
+    assert!(!completer.menu().show_docs());
+    assert_eq!(fake.resolved_labels(), Vec::<String>::new());
+
+    // Holding Shift triggers lazy resolve for the selected item (`aa`).
+    completer.set_show_docs(true);
+    assert!(completer.menu().show_docs());
+    assert_eq!(completer.menu().doc(), Some(CompletionDoc::Loading));
+    assert_eq!(fake.resolved_labels(), ["aa"]);
+
+    // When resolve completes, the documentation becomes Ready.
+    fake.resolve_last_item(Some(ResolvedItem {
+        edits: Vec::new(),
+        documentation: Some("Appends an element to the back.".into()),
+        detail: None,
+    }));
+    assert_eq!(
+        completer.menu().doc(),
+        Some(CompletionDoc::Ready {
+            detail: Some("fn aa(&mut self, value: T)".into()),
+            markdown: Some("Appends an element to the back.".into()),
+        })
+    );
+
+    // Moving to an item that already has inline documentation displays it immediately without RPC.
+    completer.handle_key(&NamedKey::ArrowDown);
+    assert_eq!(
+        completer.menu().doc(),
+        Some(CompletionDoc::Ready {
+            detail: Some("fn ab(&mut self) -> Option<T>".into()),
+            markdown: Some("Removes the last element.".into()),
+        })
+    );
+    assert_eq!(fake.resolved_labels(), Vec::<String>::new());
+
+    // Moving back to `aa` hits the cache with no second RPC.
+    completer.handle_key(&NamedKey::ArrowUp);
+    assert_eq!(
+        completer.menu().doc(),
+        Some(CompletionDoc::Ready {
+            detail: Some("fn aa(&mut self, value: T)".into()),
+            markdown: Some("Appends an element to the back.".into()),
+        })
+    );
+    assert_eq!(fake.resolved_labels(), Vec::<String>::new());
+
+    // Releasing Shift hides documentation.
+    completer.set_show_docs(false);
+    assert!(!completer.menu().show_docs());
 }

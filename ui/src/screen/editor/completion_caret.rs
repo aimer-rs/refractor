@@ -1,5 +1,6 @@
 use super::param_hint_bubble::param_hint_layer;
-use refractor_text::completion::{Call, Label, Menu, MenuCell};
+use refractor_docs::markdown;
+use refractor_text::completion::{Call, CompletionDoc, Label, Menu, MenuCell};
 use crate::components::badge::{Badge, Glyph, Hue};
 use crate::components::popup::{Anchor, Popup};
 use crate::fonts;
@@ -39,6 +40,17 @@ const FONT_SIZE: u32 = 13;
 const ROW_GAPS: u32 = 5;
 /// The space between the frame of the menu and its rows.
 const PADDING: u32 = 6;
+/// Layout constants for the documentation card shown beside the completion menu while Alt/Option is held.
+const DOC_WIDTH: f32 = 380.0;
+const DOC_MAX_HEIGHT: f32 = 320.0;
+const DOC_GAP: f32 = 6.0;
+const DOC_PADDING: u32 = 12;
+const DOC_PROSE_LINE: f32 = 17.0;
+const DOC_CODE_LINE: f32 = 16.0;
+const DOC_CODE_BLOCK: f32 = 28.0;
+const DOC_BLOCK_GAP: f32 = 6.0;
+const DOC_CHROME: f32 = 2.0 * DOC_PADDING as f32 + 2.0;
+const DOC_LINE_CHARS: usize = 48;
 
 /// The caret of the code area, with the completion menu hanging under it.
 ///
@@ -189,6 +201,22 @@ impl State<CompletionCaret> for CompletionCaretState {
                     .top(Dimension::Px(top))
                     .child(menu_box(rows, position, total, theme)),
             );
+            if this.menu.show_docs()
+                && let Some(doc) = this.menu.doc()
+            {
+                let (card, card_height) = doc_card(&doc, theme, this.mode);
+                let (doc_field_left, doc_field_top) = place_doc_card(
+                    (field_left, field_top, WIDTH as f32, height as f32),
+                    (DOC_WIDTH, card_height),
+                    extent,
+                );
+                stack = stack.add_child(
+                    Positioned::new()
+                        .left(Dimension::Px(doc_field_left - geometry.x))
+                        .top(Dimension::Px(doc_field_top - geometry.y))
+                        .child(card),
+                );
+            }
         } else {
             this.context.set_popup(None);
             this.context.on_popup_press(None);
@@ -462,7 +490,11 @@ fn footer(position: usize, total: usize, theme: CodeTheme) -> impl Widget {
             .notype()])
         .child(
             Line::new().children([
-                Text::new("Enter or Tab to insert, Esc to close")
+                Text::new(if cfg!(target_os = "macos") {
+                    "Hold Option for docs \u{00b7} Enter or Tab to insert"
+                } else {
+                    "Hold Alt for docs \u{00b7} Enter or Tab to insert"
+                })
                     .text_style(
                         fonts::ui()
                             .font_size(FONT_SIZE - 2)
@@ -479,6 +511,135 @@ fn footer(position: usize, total: usize, theme: CodeTheme) -> impl Widget {
                     .boxed(),
             ]),
         )
+}
+
+/// Combines an optional item signature (`detail`) and markdown documentation into one markdown
+/// string for display in the completion documentation card.
+fn doc_markdown(detail: Option<&str>, doc: Option<&str>) -> Option<String> {
+    let detail = detail.map(str::trim).filter(|s| !s.is_empty());
+    let body = doc.map(str::trim).filter(|s| !s.is_empty())?;
+    match detail {
+        Some(sig) if !(body.starts_with("```") || body.starts_with("~~~")) => {
+            Some(format!("```rust\n{sig}\n```\n\n{body}"))
+        }
+        _ => Some(body.to_owned()),
+    }
+}
+
+/// Estimates the height of the documentation card for `markdown` so it can be placed and scrolled
+/// cleanly beside the completion menu.
+fn estimate_doc_height(markdown: &str) -> f32 {
+    let mut height = DOC_CHROME;
+    let mut in_code = false;
+    let mut after_blank = true;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            if !in_code {
+                height += DOC_CODE_BLOCK + if after_blank { 0.0 } else { DOC_BLOCK_GAP };
+            }
+            in_code = !in_code;
+            after_blank = false;
+        } else if in_code {
+            height += DOC_CODE_LINE;
+        } else if line.trim().is_empty() {
+            after_blank = true;
+        } else {
+            height += DOC_PROSE_LINE
+                * (1 + line.chars().count().saturating_sub(1) / DOC_LINE_CHARS) as f32
+                + if after_blank { DOC_BLOCK_GAP } else { 0.0 };
+            after_blank = false;
+        }
+    }
+    height.max(DOC_CHROME + DOC_PROSE_LINE)
+}
+
+/// Places the documentation card beside the completion menu: to its right when there is room,
+/// flipping to its left if the right side would overflow the viewport, and clamping vertically.
+fn place_doc_card(
+    menu: (f32, f32, f32, f32),
+    doc: (f32, f32),
+    extent: Option<(f32, f32)>,
+) -> (f32, f32) {
+    const MARGIN: f32 = 8.0;
+    let (menu_x, menu_y, menu_w, _menu_h) = menu;
+    let (doc_w, doc_h) = doc;
+    let right_x = menu_x + menu_w + DOC_GAP;
+    let x = match extent {
+        Some((vw, _)) if right_x + doc_w > vw - MARGIN => {
+            let left_x = menu_x - DOC_GAP - doc_w;
+            if left_x >= MARGIN {
+                left_x
+            } else {
+                (vw - doc_w - MARGIN).max(MARGIN)
+            }
+        }
+        _ => right_x,
+    };
+    let y = match extent {
+        Some((_, vh)) => menu_y.min((vh - doc_h - MARGIN).max(MARGIN)).max(MARGIN),
+        None => menu_y,
+    };
+    (x, y)
+}
+
+/// Builds the floating documentation card for `doc` and returns `(widget, estimated_height)`.
+fn doc_card(doc: &CompletionDoc, theme: CodeTheme, mode: ThemeMode) -> (AnyWidget, f32) {
+    match doc {
+        CompletionDoc::Loading => {
+            let height = DOC_CHROME + DOC_PROSE_LINE;
+            let widget = Container::new()
+                .width(DOC_WIDTH)
+                .height(height)
+                .padding(LayoutSpacing::all(DOC_PADDING))
+                .decoration(Popup::frame(theme))
+                .child(
+                    Text::new("Loading documentation\u{2026}")
+                        .text_style(fonts::ui().font_size(12).color(theme.muted)),
+                )
+                .boxed();
+            (widget, height)
+        }
+        CompletionDoc::Ready { detail, markdown } => {
+            let Some(body) = doc_markdown(detail.as_deref(), markdown.as_deref()) else {
+                let height = DOC_CHROME + DOC_PROSE_LINE;
+                let widget = Container::new()
+                    .width(DOC_WIDTH)
+                    .height(height)
+                    .padding(LayoutSpacing::all(DOC_PADDING))
+                    .decoration(Popup::frame(theme))
+                    .child(
+                        Text::new("no any documents")
+                            .text_style(fonts::ui().font_size(12).color(theme.muted)),
+                    )
+                    .boxed();
+                return (widget, height);
+            };
+            let estimate = estimate_doc_height(&body);
+            let scrolls = estimate > DOC_MAX_HEIGHT * 1.08;
+            let height = if scrolls { DOC_MAX_HEIGHT } else { estimate };
+            let viewer = markdown::hover_viewer(&body, &markdown::hover_theme(mode), scrolls);
+            let inner: AnyWidget = if scrolls {
+                SizedBox::new()
+                    .height((DOC_MAX_HEIGHT - DOC_CHROME).max(DOC_PROSE_LINE))
+                    .box_child(viewer)
+            } else {
+                viewer.boxed()
+            };
+            let mut container = Container::new().width(DOC_WIDTH);
+            container = if scrolls {
+                container.height(DOC_MAX_HEIGHT)
+            } else {
+                container.fit_content()
+            };
+            let widget = container
+                .padding(LayoutSpacing::all(DOC_PADDING))
+                .decoration(Popup::frame(theme))
+                .child(inner)
+                .boxed();
+            (widget, height)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -503,6 +664,8 @@ mod tests {
                 extra: vec![],
             },
             resolve: None,
+            documentation: None,
+            doc_resolve: None,
             deprecated: false,
         }
     }
@@ -654,5 +817,38 @@ mod tests {
         assert_eq!(menu_height(0), 2 * PADDING + FOOTER_HEIGHT + 1);
         assert_eq!(menu_height(10) as f32, ROWS_10);
         assert_eq!(menu_height(3) - menu_height(2), ROW_PITCH);
+    }
+
+    #[test]
+    fn doc_card_places_right_when_it_fits_and_flips_left_when_right_overflows() {
+        // Fits to the right of the menu.
+        assert_eq!(
+            place_doc_card((100.0, 50.0, 560.0, 260.0), (380.0, 200.0), Some((1200.0, 800.0))),
+            (100.0 + 560.0 + DOC_GAP, 50.0)
+        );
+        // Right overflows viewport -> flips to the left of the menu.
+        assert_eq!(
+            place_doc_card((500.0, 50.0, 560.0, 260.0), (380.0, 200.0), Some((1200.0, 800.0))),
+            (500.0 - DOC_GAP - 380.0, 50.0)
+        );
+        // Clamps vertically inside viewport.
+        let (_, y) =
+            place_doc_card((100.0, 700.0, 560.0, 260.0), (380.0, 200.0), Some((1200.0, 800.0)));
+        assert_eq!(y, 800.0 - 200.0 - 8.0);
+    }
+
+    #[test]
+    fn doc_markdown_formats_signature_and_documentation() {
+        assert_eq!(
+            doc_markdown(Some("fn push(&mut self, v: T)"), Some("Appends an item.")),
+            Some("```rust\nfn push(&mut self, v: T)\n```\n\nAppends an item.".to_owned())
+        );
+        assert_eq!(
+            doc_markdown(Some("fn push()"), Some("```rust\nfn push()\n```\nDoc")),
+            Some("```rust\nfn push()\n```\nDoc".to_owned()),
+            "does not double-fence when documentation already starts with a code block"
+        );
+        assert_eq!(doc_markdown(Some("fn push()"), None), None);
+        assert_eq!(doc_markdown(None, None), None);
     }
 }

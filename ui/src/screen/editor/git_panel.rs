@@ -12,7 +12,10 @@ use aimer::style::{
     TextStyle, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, ProviderContext, ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument, Text, Venus, Widget, ZeroSizedBox, list,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
+    FontWeight, Icons, Margin, Padding, ProviderContext, ProviderHandle, Row, ScrollBehavior,
+    Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument,
+    Text, Venus, Widget, ZeroSizedBox, list,
 };
 
 use super::git_tree_row::GitTreeRow;
@@ -21,12 +24,13 @@ use crate::components::pad::pad;
 use crate::components::popup::Popup;
 use crate::components::rule;
 use crate::fonts;
-use refractor_git::{self as git, CommitSummary, GitPrompt};
 use crate::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::theme::CodeTheme;
+use refractor_git::{self as git, CommitSummary, GitPrompt};
 use refractor_workspace::notifications::{Level, NotificationId};
 use refractor_workspace::workspace::{
-    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status, save_document, update_loading,
+    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status, save_document,
+    update_loading,
 };
 
 const FIELD_HEIGHT: u32 = 32;
@@ -73,13 +77,11 @@ impl State<GitPanel> for GitPanelState {
         let branch = ctx
             .select::<Workspace, Option<String>>(|space| space.branch.clone())
             .unwrap_or_else(|| "HEAD".to_owned());
-
         let prompt = Rc::clone(&this.prompt);
         let entries = prompt.files();
         let unpushed = prompt.unpushed();
         let busy = prompt.is_busy();
         let error = prompt.error();
-
         let total = entries.len();
         let selected_count = entries.iter().filter(|e| e.selected).count();
         let all_selected = total > 0 && selected_count == total;
@@ -88,8 +90,43 @@ impl State<GitPanel> for GitPanelState {
             .as_ref()
             .map(|info| format!("\u{2192} {}", info.remote_branch))
             .unwrap_or_default();
+        let outgoing_count = unpushed
+            .as_ref()
+            .map(|info| info.commits.len())
+            .unwrap_or(0);
+        let incoming_count = unpushed
+            .as_ref()
+            .map(|info| info.behind)
+            .unwrap_or(0);
 
         // Branch bar
+        let mut branch_items: Vec<AnyWidget> = list![
+            icon(Icons::GIT_BRANCH, 13, theme.marker),
+            Text::new(branch).text_style(
+                fonts::ui()
+                    .font_size(12)
+                    .color(theme.text)
+                    .font_weight(FontWeight::Bold),
+            ),
+            Expanded::new().child(
+                Text::new(remote_label).text_style(
+                    fonts::ui()
+                        .font_size(11)
+                        .color(theme.muted)
+                        .text_overflow(TextOverflow::Ellipsis),
+                ),
+            ),
+        ];
+        if outgoing_count > 0 {
+            branch_items
+                .push(branch_transfer_count(Icons::ARROW_UP, outgoing_count, theme.info).boxed());
+        }
+        if incoming_count > 0 {
+            branch_items.push(
+                branch_transfer_count(Icons::ARROW_DOWN, incoming_count, theme.success).boxed(),
+            );
+        }
+
         let branch_bar = Container::new()
             .width(Dimension::Percent(100.0))
             .padding(pad(6, 10, 6, 10))
@@ -97,23 +134,7 @@ impl State<GitPanel> for GitPanelState {
                 Row::new()
                     .vertical_alignment(BoxAlignment::Center)
                     .gaps(LayoutSpacing::all(6))
-                    .children(list![
-                        icon(Icons::GIT_BRANCH, 13, theme.marker),
-                        Text::new(branch).text_style(
-                            fonts::ui()
-                                .font_size(12)
-                                .color(theme.text)
-                                .font_weight(FontWeight::Bold),
-                        ),
-                        Expanded::new().child(
-                            Text::new(remote_label).text_style(
-                                fonts::ui()
-                                    .font_size(11)
-                                    .color(theme.muted)
-                                    .text_overflow(TextOverflow::Ellipsis),
-                            ),
-                        ),
-                    ]),
+                    .children(branch_items),
             );
 
         // Changes header with Select All checkbox
@@ -203,26 +224,30 @@ impl State<GitPanel> for GitPanelState {
         };
 
         let typed_prompt = Rc::clone(&prompt);
-        let field = TextField::new()
-            .controller(prompt.message_controller())
-            .focus_node(prompt.message_focus())
-            .hint("Commit message...")
-            .hint_style(fonts::ui().font_size(12).color(theme.muted))
-            .text_style(fonts::ui().font_size(12).color(theme.text))
-            .decoration(theme.editor)
-            .focus_decoration(
-                BoxDecoration::new()
-                    .outline(BoxOutline::all(
-                        BorderSlice::new()
-                            .style(BorderStyle::Solid)
-                            .stroke(2)
-                            .color(theme.muted),
-                    ))
-                    .background_color(theme.editor),
-            )
-            .padding(LayoutSpacing::new().left(8).right(8).top(7))
-            .on_changed(move |_: String| typed_prompt.typed())
-            .on_key(on_key);
+        let field = Margin::new()
+            .margin(LayoutSpacing::all(2))
+            .box_child(
+                TextField::new()
+                    .controller(prompt.message_controller())
+                    .focus_node(prompt.message_focus())
+                    .hint("Commit message...")
+                    .hint_style(fonts::ui().font_size(12).color(theme.muted))
+                    .text_style(fonts::ui().font_size(12).color(theme.text))
+                    .decoration(theme.editor)
+                    .focus_decoration(
+                        BoxDecoration::new()
+                            .outline(BoxOutline::all(
+                                BorderSlice::new()
+                                    .style(BorderStyle::Solid)
+                                    .stroke(2)
+                                    .color(theme.muted),
+                            ))
+                            .background_color(theme.editor),
+                    )
+                    .padding(LayoutSpacing::new().left(8).right(8).top(7))
+                    .on_changed(move |_: String| typed_prompt.typed())
+                    .on_key(on_key),
+            );
 
         let commit_btn = {
             let (prompt, store) = (Rc::clone(&prompt), store.clone());
@@ -259,35 +284,36 @@ impl State<GitPanel> for GitPanelState {
         };
 
         let mut commit_box: Vec<AnyWidget> = vec![
+            branch_bar.notype(),
             SizedBox::new()
                 .width(Dimension::Percent(100.0))
                 .height(FIELD_HEIGHT)
                 .box_child(field)
-                .boxed(),
+                .notype(),
         ];
 
-        if let Some(err) = error {
-            commit_box.push(
-                Text::new(err)
-                    .text_style(
+        commit_box.push(
+            Padding::new()
+                .padding(LayoutSpacing::horizontal(8.into()))
+                .box_child(
+                    Text::new(error.unwrap_or(String::new())).text_style(
                         fonts::ui()
                             .font_size(11)
                             .color(theme.error_line)
                             .text_overflow(TextOverflow::Ellipsis),
-                    )
-                    .boxed(),
-            );
-        }
+                    ),
+                ),
+        );
 
         commit_box.push(
             Row::new()
                 .vertical_alignment(BoxAlignment::Center)
                 .gaps(LayoutSpacing::all(6))
                 .children([
-                    Expanded::new().child(commit_push_btn).boxed(),
-                    Expanded::new().child(commit_btn).boxed(),
+                    Expanded::new().child(commit_push_btn).notype(),
+                    Expanded::new().child(commit_btn).notype(),
                 ])
-                .boxed(),
+                .notype(),
         );
 
         let commit_section = Container::new()
@@ -299,96 +325,28 @@ impl State<GitPanel> for GitPanelState {
                     .children(commit_box),
             );
 
-        // Outgoing / Push section
-        let commits = unpushed
-            .as_ref()
-            .map(|u| u.commits.clone())
-            .unwrap_or_default();
-        let outgoing_count = commits.len();
-
-        let push_btn = {
-            let (prompt, store) = (Rc::clone(&prompt), store.clone());
-            sidebar_button(
-                if busy { "Pushing\u{2026}" } else { "Push" },
-                Color::Transparent,
-                theme.hover,
-                Some(theme.divider),
-                theme.text,
-                FontWeight::Bold,
-                move || {
-                    if !busy {
-                        submit_push(&prompt, &store);
-                    }
-                },
-            )
-        };
-
-        let outgoing_header = Container::new()
-            .width(Dimension::Percent(100.0))
-            .padding(pad(6, 8, 6, 10))
-            .child(
-                Row::new()
-                    .vertical_alignment(BoxAlignment::Center)
-                    .gaps(LayoutSpacing::all(6))
-                    .children([
-                        icon(Icons::UPLOAD, 12, theme.muted).boxed(),
-                        Expanded::new()
-                            .child(
-                                Text::new(format!("Outgoing ({outgoing_count})")).text_style(
-                                    fonts::ui()
-                                        .font_size(11)
-                                        .color(theme.muted)
-                                        .font_weight(FontWeight::Bold)
-                                        .text_overflow(TextOverflow::Ellipsis),
-                                ),
-                            )
-                            .boxed(),
-                        push_btn.boxed(),
-                    ]),
-            );
-
-        let mut sections: Vec<AnyWidget> = list![
-            SizedBox::new().height(HEADER_HEIGHT),
-            branch_bar,
-            rule::horizontal(theme.divider),
+        Column::new().children(list![
             toggle_all,
             Expanded::new().child(file_list),
             rule::horizontal(theme.divider),
             commit_section.boxed(),
-            rule::horizontal(theme.divider),
-            outgoing_header,
-        ];
-
-        if !commits.is_empty() {
-            let rows: Vec<AnyWidget> = commits
-                .iter()
-                .map(|c| outgoing_commit_row(theme, store.clone(), c).boxed())
-                .collect();
-            sections.push(
-                SizedBox::new()
-                    .width(Dimension::Percent(100.0))
-                    .height(OUTGOING_LIST_HEIGHT)
-                    .box_child(
-                        Scrollable::new()
-                             .scroll_behavior(ScrollBehavior::no_bounce())
-                            .vertical_scroll_bar(None)
-                            .child(
-                                Container::new()
-                                    .width(Dimension::Percent(100.0))
-                                    .padding(pad(0, 8, 6, 10))
-                                    .child(
-                                        Column::new()
-                                            .gaps(LayoutSpacing::all(3))
-                                            .children(rows),
-                                    ),
-                            ),
-                    )
-                    .boxed(),
-            );
-        }
-
-        Column::new().children(sections)
+        ])
     }
+}
+
+fn branch_transfer_count(glyph: &'static StaticSvg, count: usize, color: Color) -> impl Widget {
+    Row::new()
+        .vertical_alignment(BoxAlignment::Center)
+        .gaps(LayoutSpacing::all(2))
+        .children(list![
+            icon(glyph, 12, color),
+            Text::new(count.to_string()).text_style(
+                fonts::ui()
+                    .font_size(11)
+                    .color(color)
+                    .font_weight(FontWeight::Bold),
+            ),
+        ])
 }
 
 fn outgoing_commit_row(
@@ -538,7 +496,12 @@ fn pushed(
     result: Result<(), String>,
 ) {
     match result {
-        Ok(()) => finish_loading(store, notice, Level::Success, format!("Committed {short} and pushed")),
+        Ok(()) => finish_loading(
+            store,
+            notice,
+            Level::Success,
+            format!("Committed {short} and pushed"),
+        ),
         Err(err) => {
             finish_loading(
                 store,
@@ -557,7 +520,12 @@ fn commit_failed(
     notice: NotificationId,
     err: String,
 ) {
-    finish_loading(store, notice, Level::Error, format!("Could not commit: {err}"));
+    finish_loading(
+        store,
+        notice,
+        Level::Error,
+        format!("Could not commit: {err}"),
+    );
     prompt.set_busy(false);
     prompt.set_error(Some(err));
 }
@@ -602,7 +570,12 @@ fn push_ended(
 ) {
     prompt.set_busy(false);
     match result {
-        Ok(()) => finish_loading(store, notice, Level::Success, format!("Pushed to {remote_branch}")),
+        Ok(()) => finish_loading(
+            store,
+            notice,
+            Level::Success,
+            format!("Pushed to {remote_branch}"),
+        ),
         Err(err) => {
             finish_loading(
                 store,

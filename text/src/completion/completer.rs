@@ -8,11 +8,11 @@
 
 use super::call::Call;
 use super::keywords::rust_keywords;
-use super::menu::{Menu, MenuCell};
+use super::menu::{CompletionDoc, Menu, MenuCell};
 use super::rank::rank;
 use super::word::{Word, WordRules, word_before_with};
 use refractor_base::language::Language;
-use refractor_lsp::{Answer, Item};
+use refractor_lsp::{Answer, Item, ResolvedItem};
 use aimer::events::element::NamedKey;
 use aimer::input::input::TextSnapshot;
 use aimer::input::{TextEditingController, TextEditingValue};
@@ -34,10 +34,9 @@ pub trait Source {
     /// `done` is not called if the answer is no longer wanted.
     fn request(&self, done: Box<dyn FnOnce(Option<Answer>)>);
 
-    /// Asks for the other edits that putting `item` in asks for, such as the line that imports it, which a server
-    /// that offers what is not in scope says when the item is chosen and not before. `done` is called with them, or
+    /// Asks for the resolved edits and documentation of `item`. `done` is called with them, or
     /// with none where they could not be had. The default has none to give.
-    fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<Vec<(Range<usize>, String)>>)>) {
+    fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<ResolvedItem>)>) {
         let _ = item;
         done(None);
     }
@@ -57,8 +56,8 @@ struct Cache {
     view: Option<(String, Vec<u32>)>,
     /// Tells this answer from another, so that what is said of an item of one is not taken for an item of the other.
     serial: u64,
-    /// The other edits of the items that were asked for them, by the number of the item in the list.
-    resolved: HashMap<u32, Vec<(Range<usize>, String)>>,
+    /// Resolved edits and documentation of items that were asked for them, by index in `list`.
+    resolved: HashMap<u32, ResolvedItem>,
 }
 
 pub struct Completer {
@@ -104,6 +103,12 @@ impl Completer {
                     completer.close();
                 }
             }));
+            let selected = me.clone();
+            menu.on_select(Rc::new(move || {
+                if let Some(completer) = selected.upgrade() {
+                    completer.resolve_chosen();
+                }
+            }));
             Self {
                 language,
                 last: RefCell::new(controller.value()),
@@ -137,6 +142,14 @@ impl Completer {
     /// The menu, for what draws it.
     pub fn menu(&self) -> &Rc<MenuCell> {
         &self.menu
+    }
+
+    /// Shows or hides documentation for the selected completion item (driven by holding Alt/Option).
+    pub fn set_show_docs(&self, show: bool) {
+        self.menu.set_show_docs(show);
+        if show && self.menu.is_open() {
+            self.update_chosen_doc();
+        }
     }
 
     /// Works out the menu again. Call it whenever the controller changes: the menu follows what was
@@ -186,6 +199,7 @@ impl Completer {
     fn close(&self) {
         *self.cache.borrow_mut() = None;
         self.generation.set(self.generation.get() + 1);
+        self.menu.set_doc(None);
         self.menu.set(None);
     }
 
@@ -293,13 +307,20 @@ impl Completer {
 
     /// Asks for the other edits of the item that is chosen, if it has some to give that are not had, so that they are
     /// there when it is put in: a moment after it is chosen, which is long before a key is pressed to put it in.
+    /// When Shift is held (`show_docs`), also resolves or displays documentation for the chosen item.
     fn resolve_chosen(&self) {
         let Some((index, item)) = self
             .menu
             .with(|menu| menu.map(|menu| (menu.chosen_index(), menu.chosen().clone())))
         else {
+            self.menu.set_doc(None);
             return;
         };
+        let show_docs = self.menu.show_docs();
+        if show_docs {
+            self.update_chosen_doc();
+            return;
+        }
         let (Some(source), Some(_)) = (&self.source, &item.resolve) else {
             return;
         };
@@ -307,27 +328,100 @@ impl Completer {
             Some(cache) if !cache.resolved.contains_key(&index) => cache.serial,
             _ => return,
         };
+        self.request_resolve(source, serial, index, &item);
+    }
+
+    /// Updates the documentation state for the currently selected item, lazily resolving it from
+    /// the language server if needed and not already cached.
+    fn update_chosen_doc(&self) {
+        let Some((index, item)) = self
+            .menu
+            .with(|menu| menu.map(|menu| (menu.chosen_index(), menu.chosen().clone())))
+        else {
+            self.menu.set_doc(None);
+            return;
+        };
+        if let Some(doc) = &item.documentation {
+            self.menu.set_doc(Some(CompletionDoc::Ready {
+                detail: item.detail.clone(),
+                markdown: Some(doc.clone()),
+            }));
+            // Still pre-resolve imports if needed.
+            if let (Some(source), Some(_)) = (&self.source, &item.resolve)
+                && let Some(serial) = self
+                    .cache
+                    .borrow()
+                    .as_ref()
+                    .filter(|cache| !cache.resolved.contains_key(&index))
+                    .map(|cache| cache.serial)
+            {
+                self.request_resolve(source, serial, index, &item);
+            }
+            return;
+        }
+        if let Some(resolved) = self
+            .cache
+            .borrow()
+            .as_ref()
+            .and_then(|cache| cache.resolved.get(&index).cloned())
+        {
+            self.menu.set_doc(Some(CompletionDoc::Ready {
+                detail: resolved.detail.or_else(|| item.detail.clone()),
+                markdown: resolved.documentation,
+            }));
+            return;
+        }
+        if let Some(source) = &self.source
+            && (item.resolve.is_some() || item.doc_resolve.is_some())
+            && let Some(serial) = self.cache.borrow().as_ref().map(|cache| cache.serial)
+        {
+            self.menu.set_doc(Some(CompletionDoc::Loading));
+            self.request_resolve(source, serial, index, &item);
+        } else {
+            self.menu.set_doc(Some(CompletionDoc::Ready {
+                detail: item.detail.clone(),
+                markdown: None,
+            }));
+        }
+    }
+
+    fn request_resolve(&self, source: &Rc<dyn Source>, serial: u64, index: u32, item: &Item) {
         let me = self.me.clone();
         source.resolve(
-            &item,
-            Box::new(move |edits| {
+            item,
+            Box::new(move |resolved| {
                 if let Some(me) = me.upgrade() {
-                    me.resolved(serial, index, edits.unwrap_or_default());
+                    me.resolved(serial, index, resolved.unwrap_or_default());
                 }
             }),
         );
     }
 
-    /// The other edits of the item `index` of the answer `serial`, which is not the answer that is kept if the word
-    /// has been typed on since.
-    fn resolved(&self, serial: u64, index: u32, edits: Vec<(Range<usize>, String)>) {
-        if let Some(cache) = self
+    /// The resolved edits and documentation of the item `index` of the answer `serial`, which is
+    /// ignored if the word has been typed on since.
+    fn resolved(&self, serial: u64, index: u32, resolved: ResolvedItem) {
+        let updated = if let Some(cache) = self
             .cache
             .borrow_mut()
             .as_mut()
             .filter(|cache| cache.serial == serial)
         {
-            cache.resolved.insert(index, edits);
+            cache.resolved.insert(index, resolved.clone());
+            true
+        } else {
+            false
+        };
+        if updated
+            && self.menu.show_docs()
+            && let Some((chosen_index, item_detail)) = self
+                .menu
+                .with(|menu| menu.map(|menu| (menu.chosen_index(), menu.chosen().detail.clone())))
+            && chosen_index == index
+        {
+            self.menu.set_doc(Some(CompletionDoc::Ready {
+                detail: resolved.detail.or(item_detail),
+                markdown: resolved.documentation,
+            }));
         }
     }
 
@@ -402,7 +496,7 @@ impl Completer {
                 cache
                     .resolved
                     .get(&menu.chosen_index())
-                    .cloned()
+                    .map(|item| item.edits.clone())
             })
             .unwrap_or_default();
         // The other changes are about the text as it was asked about, in which what is before the word is as it is

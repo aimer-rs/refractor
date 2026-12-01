@@ -144,6 +144,8 @@ mod tests {
                 extra: vec![],
             },
             resolve: None,
+            documentation: None,
+            doc_resolve: None,
             deprecated: false,
         }
     }

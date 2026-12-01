@@ -16,7 +16,7 @@ fn main() {
     let settings = Settings::load();
     let mut workspace = Workspace::initial();
     workspace.reconfigure_lsp(&settings, std::rc::Rc::new(|| {}));
-    let mut workspace_path = workspace.root.as_path().to_string_lossy();
+    let workspace_path = workspace.root.as_path().to_string_lossy();
 
     let mut window_attr = WindowAttr::new()
         .title("Refractor")

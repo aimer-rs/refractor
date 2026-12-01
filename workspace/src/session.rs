@@ -91,6 +91,13 @@ impl Session {
         }
     }
 
+    /// Captures the open workspace root and session to persist, or `None` when no workspace is open.
+    pub fn snapshot(space: &Workspace) -> Option<(PathBuf, Self)> {
+        space
+            .has_workspace
+            .then(|| (space.root.clone(), Self::of(space)))
+    }
+
     /// Opens the folders of the tree again, then the files, each at its caret, and shows the tab that was shown. A file that is gone, or cannot be opened, is
     /// left out. Does nothing when something is open already, so that what the user chose is not replaced. Returns whether any file was
     /// opened.
@@ -171,14 +178,15 @@ impl Session {
     /// The file for the folder `root`, among the sessions in `config`, which is the folder the settings are in. The name has the name of
     /// the folder, to be read by a person, and a hash of the whole path, to tell two folders of the same name apart.
     pub fn file_in(config: &Path, root: &Path) -> PathBuf {
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         // FNV-1a, which is the same on every run and every version, as `DefaultHasher` is not promised to be.
-        let hash = root
+        let hash = canonical
             .to_string_lossy()
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             });
-        let name: String = root
+        let name: String = canonical
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
@@ -217,19 +225,24 @@ impl Session {
     }
 
     /// Looks at what is open now and then, and writes it when it is not what was last written. The write is off the UI thread. Does
-    /// nothing outside the runtime.
+    /// nothing outside the runtime or if a keeper is already running for `store`.
     pub fn keep(store: ProviderHandle<Workspace>) {
         let Some(venus) = Venus::current() else {
             return;
         };
+        if !store.read().claim_session_keeper() {
+            return;
+        }
         let sleeper = venus.clone();
         venus.spawn(async move {
             let mut last: Option<(PathBuf, Session)> = None;
             loop {
                 let _ = sleeper.sleep(Self::INTERVAL).await;
-                let (root, session) = {
+                let Some((root, session)) = ({
                     let space = store.read();
-                    (space.root.clone(), Self::of(&space))
+                    Self::snapshot(&space)
+                }) else {
+                    continue;
                 };
                 if last
                     .as_ref()
@@ -532,5 +545,45 @@ mod tests {
                 .starts_with("ü_-")
         );
         assert!(Session::file_in(config, Path::new("/")).starts_with("/c/sessions"));
+    }
+
+    #[test]
+    fn session_file_normalizes_equivalent_paths_to_the_same_file() {
+        let dir = Scratch::new("session-norm");
+        let proj = dir.0.join("proj");
+        std::fs::create_dir_all(&proj).expect("creates project dir");
+        let canonical = std::fs::canonicalize(&proj).expect("canonicalizes");
+        let with_dot = proj.join(".");
+        let config = Path::new("/c");
+
+        let expected = Session::file_in(config, &canonical);
+        assert_eq!(Session::file_in(config, &proj), expected);
+        assert_eq!(Session::file_in(config, &with_dot), expected);
+    }
+
+    #[test]
+    fn closing_a_workspace_stops_session_snapshots_from_overwriting_disk() {
+        let dir = Scratch::new("session-close");
+        let main = dir.file("src/main.rs", "fn main() {}\n");
+
+        let empty = Workspace::empty();
+        assert_eq!(Session::snapshot(&empty), None);
+
+        let mut space = Workspace::new(dir.0.clone());
+        space.open(&main, notify()).expect("opens");
+        assert!(Session::snapshot(&space).is_some());
+
+        space.close_workspace();
+        assert_eq!(Session::snapshot(&space), None);
+        assert!(space.root.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn session_keeper_is_claimed_only_once_across_clones() {
+        let space = Workspace::empty();
+        let cloned = space.clone();
+        assert!(space.claim_session_keeper());
+        assert!(!space.claim_session_keeper());
+        assert!(!cloned.claim_session_keeper());
     }
 }

@@ -31,6 +31,16 @@ impl LspNotice {
         self.idle_since.is_some() && !self.over
     }
 
+    /// How long from `now` until the rest that is going on has lasted [`SETTLE`](Self::SETTLE), which is when it is to be looked at
+    /// again; `None` when there is no rest to wait for (the server is working, or the start is over).
+    ///
+    /// A look that finds the rest too short has to ask this for when to look next: the rest that it was waiting for may have been
+    /// broken by work and begun again since, and nothing else touches the workspace once the server has nothing more to say.
+    pub fn settles_in(&self, now: Instant) -> Option<Duration> {
+        let since = self.idle_since.filter(|_| !self.over)?;
+        Some(Self::SETTLE.saturating_sub(now.saturating_duration_since(since)))
+    }
+
     /// Brings the notification to what `summary` says of the server at `now`, which is `None` when there is nothing to say (no
     /// server is asked for the file that is shown).
     pub fn step(&mut self, notifications: &mut Notifications, now: Instant, summary: Option<&Summary>) {
@@ -206,6 +216,31 @@ mod tests {
         assert_eq!(latest(&run.notifications).2, true, "the rest begins now");
         run.says(LspNotice::SETTLE * 3, &summary(Status::Ready, None, None));
         assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
+    }
+
+    #[test]
+    fn a_rest_that_was_broken_and_begun_again_is_looked_at_again_when_it_has_lasted_long_enough() {
+        let mut run = Run::new();
+        let tenth = LspNotice::SETTLE / 15;
+        run.says(NOW, &summary(Status::Starting, None, None));
+        run.says(NOW, &summary(Status::Ready, Some("cargo check"), None));
+        assert_eq!(run.notice.settles_in(run.start), None, "working: nothing to wait for");
+        run.says(tenth, &summary(Status::Ready, None, None));
+        assert_eq!(run.notice.settles_in(run.start + tenth), Some(LspNotice::SETTLE));
+        // It is checked again before the rest was long enough, and is at rest again after that.
+        run.says(tenth * 5, &summary(Status::Ready, Some("cargo check"), None));
+        run.says(tenth * 10, &summary(Status::Ready, None, None));
+        // The look that was waiting for the first rest finds the second one too short, and has to say when to look next.
+        let at = run.start + LspNotice::SETTLE + tenth;
+        run.notice.step(&mut run.notifications, at, Some(&summary(Status::Ready, None, None)));
+        assert_eq!(latest(&run.notifications).2, true, "not at rest for long enough yet");
+        let wait = run.notice.settles_in(at).expect("still at rest, and the start is not over: look again");
+        // The second rest began at 10 tenths and has to last SETTLE (15); the look is at 16.
+        assert_eq!(wait, tenth * 9);
+        run.notice
+            .step(&mut run.notifications, at + wait, Some(&summary(Status::Ready, None, None)));
+        assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
+        assert_eq!(run.notice.settles_in(at + wait), None, "over: nothing to wait for");
     }
 
     #[test]

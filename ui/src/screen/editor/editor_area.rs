@@ -1,22 +1,18 @@
-use super::breadcrumb::Breadcrumb;
 use super::diff_view::DiffView;
 use super::find_bar::FindOverlay;
-use super::image_preview::ImagePreview;
 use super::git_log_panel::{
-    GitLogPanel, PANEL_HEIGHT as GIT_LOG_HEIGHT, PANEL_MAX as GIT_LOG_MAX,
-    PANEL_MIN as GIT_LOG_MIN,
+    GitLogPanel, PANEL_HEIGHT as GIT_LOG_HEIGHT, PANEL_MAX as GIT_LOG_MAX, PANEL_MIN as GIT_LOG_MIN,
 };
+use super::image_preview::ImagePreview;
 use super::pane::EditorPane;
 use super::problems_panel::{PANEL_HEIGHT, PANEL_MAX, PANEL_MIN, ProblemsPanel};
-use super::tab_bar::TabBar;
 use super::svg_preview::SvgPreview;
+use super::tab_bar::TabBar;
 use super::terminal_panel::TerminalPanel;
-use refractor_text::document::Document;
 use crate::components::rule;
 use crate::fonts;
 use crate::screen::settings::SettingsPage;
 use crate::theme::CodeTheme;
-use refractor_workspace::workspace::Workspace;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
@@ -24,7 +20,8 @@ use aimer::{
     AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext,
     ProviderHandle, Resizable, Row, SizedBox, Stack, StatelessWidget, Text, Widget,
 };
-use std::path::PathBuf;
+use refractor_text::document::Document;
+use refractor_workspace::workspace::{ProblemsTab, Workspace};
 use std::rc::Rc;
 
 /// How far the language server's mark floats from the top and the right of the editor, in logical pixels.
@@ -40,10 +37,8 @@ pub struct EditorArea;
 impl StatelessWidget for EditorArea {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
-        let shown = ctx.select::<Workspace, Option<(Rc<Document>, PathBuf)>>(|space| {
-            space
-                .active_document()
-                .map(|document| (Rc::clone(document), space.relative(&document.path)))
+        let shown = ctx.select::<Workspace, Option<Rc<Document>>>(|space| {
+            space.active_document().cloned()
         });
         // Whether the picture of an SVG file is shown beside its text.
         let svg_preview = ctx.select::<Workspace, bool>(|space| {
@@ -53,10 +48,14 @@ impl StatelessWidget for EditorArea {
         });
         let settings = ctx.select::<Workspace, bool>(|space| space.settings_active());
         let diff_active = ctx.select::<Workspace, bool>(|space| space.diff_active());
-        // The panel of problems is of a file, so it is not shown under the settings or diff view.
-        let problems_open = ctx.select::<Workspace, bool>(|space| space.problems_open)
-            && !settings
-            && !diff_active;
+        // File problems belong to the active editor, whereas Project problems are workspace-wide
+        // and stay visible even when Settings or Diff is active.
+        let (problems_open_raw, problems_tab) = ctx
+            .select::<Workspace, (bool, ProblemsTab)>(|space| {
+                (space.problems_open, space.problems_tab)
+            });
+        let problems_open =
+            problems_open_raw && (problems_tab == ProblemsTab::Project || (!settings && !diff_active));
         let terminal_open = ctx.select::<Workspace, bool>(|space| space.terminal_open);
         let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
         // The tab that is shown, which is how a file that was left is known: it loses the focus, as the settings may say it is saved for.
@@ -71,7 +70,7 @@ impl StatelessWidget for EditorArea {
             } else if diff_active {
                 Some(Workspace::DIFF_TAB)
             } else {
-                shown.as_ref().map(|(document, _)| document.id)
+                shown.as_ref().map(|document| document.id)
             };
             auto_save.switched(shown_tab, documents);
         }
@@ -81,8 +80,7 @@ impl StatelessWidget for EditorArea {
         let body: AnyWidget = match shown {
             _ if settings => SettingsPage.notype(),
             _ if diff_active => DiffView.notype(),
-            Some((document, path)) => {
-                content_column.push(Breadcrumb::new(Rc::clone(&document), path).boxed());
+            Some(document) => {
                 if document.is_image() {
                     // A picture has no text: it is shown, and there is nothing to find in it.
                     ImagePreview::new(document.id, document.path.clone()).notype()
@@ -131,6 +129,7 @@ impl StatelessWidget for EditorArea {
                         ),
                 ),
         };
+
         content_column.push(Expanded::new().child(body).boxed());
         if problems_open {
             // The panel of problems, under the editor, whose top edge is dragged to resize.

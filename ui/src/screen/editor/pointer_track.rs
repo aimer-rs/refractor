@@ -5,23 +5,33 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use aimer::events::element::ElementEvent;
+use aimer::events::element::{ElementEvent, Modifiers};
 use aimer::{
     AnyElement, BuildContext, Dimension, Drawable, Element, EventElement, EventResult,
     EventTreeRole, InteractionBounds, InteractionDisagreement, InteractionSource, LayoutElement,
     Rebuildable, ResolvedSize, Size, SizedBox, Vec2d, VisitorElement, Widget,
 };
 
-/// Transparent pass-through widget that fills its parent's constraints and writes the pointer
-/// window position of every pointer event into `pointer`.
+/// Transparent pass-through widget that fills its parent's constraints, writes the pointer window
+/// position of every pointer event into `pointer`, and optionally observes modifier key changes.
 pub struct PointerTrack {
     pointer: Rc<Cell<Vec2d>>,
+    on_modifiers: Option<Rc<dyn Fn(Modifiers)>>,
 }
 
 impl PointerTrack {
     /// Creates a tracker that stores pointer coordinates in `pointer`.
     pub fn new(pointer: Rc<Cell<Vec2d>>) -> Self {
-        Self { pointer }
+        Self {
+            pointer,
+            on_modifiers: None,
+        }
+    }
+
+    /// Registers a non-consuming callback invoked whenever keyboard modifiers change.
+    pub fn on_modifiers(mut self, callback: Rc<dyn Fn(Modifiers)>) -> Self {
+        self.on_modifiers = Some(callback);
+        self
     }
 }
 
@@ -33,6 +43,7 @@ impl Widget for PointerTrack {
             .to_element(ctx);
         AnyElement::new(RawPointerTrack {
             pointer: self.pointer,
+            on_modifiers: self.on_modifiers,
             child,
             bounds: InteractionBounds::new(),
         })
@@ -41,6 +52,7 @@ impl Widget for PointerTrack {
 
 struct RawPointerTrack {
     pointer: Rc<Cell<Vec2d>>,
+    on_modifiers: Option<Rc<dyn Fn(Modifiers)>>,
     child: AnyElement,
     bounds: InteractionBounds,
 }
@@ -67,8 +79,17 @@ impl EventElement for RawPointerTrack {
     }
 
     fn on_event(&self, event: &ElementEvent) -> EventResult {
-        if let Some(pos) = event.get_pointer_pos() {
-            self.pointer.set(pos);
+        match event {
+            ElementEvent::ModifiersChanged(mods) => {
+                if let Some(callback) = &self.on_modifiers {
+                    callback(*mods);
+                }
+            }
+            _ => {
+                if let Some(pos) = event.get_pointer_pos() {
+                    self.pointer.set(pos);
+                }
+            }
         }
         EventResult::ignored()
     }

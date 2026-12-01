@@ -267,6 +267,64 @@ fn the_symbol_at_a_byte_is_the_innermost_item_that_holds_it() {
 }
 
 #[test]
+fn the_symbols_at_a_byte_are_every_item_that_holds_it_from_the_outermost() {
+    let highlighter = highlighter();
+    let text = TextSnapshot::from_text(ITEMS);
+    let chain = |needle: &str| -> Vec<(&'static str, String)> {
+        highlighter
+            .symbols_at(&text, offset_of(ITEMS, needle))
+            .into_iter()
+            .map(|symbol| (symbol.kind, symbol.name))
+            .collect()
+    };
+    assert_eq!(
+        chain("let a"),
+        [
+            ("mod", "outer".to_owned()),
+            ("impl", "Point".to_owned()),
+            ("fn", "norm".to_owned()),
+        ]
+    );
+    assert_eq!(
+        chain("Point {}"),
+        [
+            ("mod", "outer".to_owned()),
+            ("impl", "Display for Point".to_owned())
+        ]
+    );
+    assert_eq!(chain("free"), [("fn", "free".to_owned())]);
+    assert!(
+        highlighter.symbols_at(&text, ITEMS.len()).is_empty(),
+        "after the last item"
+    );
+    assert!(highlighter
+        .symbols_at(&TextSnapshot::new(), 0)
+        .is_empty());
+}
+
+#[test]
+fn a_symbol_says_where_its_name_is_and_whether_that_is_where_it_is_defined() {
+    let highlighter = highlighter();
+    let text = TextSnapshot::from_text(ITEMS);
+    let symbols = highlighter.symbols_at(&text, offset_of(ITEMS, "let a"));
+    let name_at = |needle: &str, len: usize| {
+        let start = offset_of(ITEMS, needle);
+        start..start + len
+    };
+    // `mod outer` and `fn norm` are defined by their own names; `impl Point` only names the type, which is defined elsewhere.
+    assert_eq!(symbols[0].target, name_at("outer", 5));
+    assert!(symbols[0].is_definition);
+    assert_eq!(symbols[1].target, name_at("Point {\n        fn", 5));
+    assert!(!symbols[1].is_definition);
+    assert_eq!(symbols[2].target, name_at("norm", 4));
+    assert!(symbols[2].is_definition);
+
+    // `impl Trait for Type` goes to the type.
+    let symbols = highlighter.symbols_at(&text, offset_of(ITEMS, "Point {}"));
+    assert_eq!(symbols[1].target, name_at("Point {}", 5));
+}
+
+#[test]
 fn the_symbol_follows_the_text_as_it_is_edited() {
     let highlighter = highlighter();
     let text = TextSnapshot::from_text(ITEMS);

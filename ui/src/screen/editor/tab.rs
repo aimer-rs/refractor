@@ -347,14 +347,18 @@ impl State<TabActionButton> for TabActionButtonState {
             .on_hover_exit(move || exit.set_state(|s| s.hovered = false))
             .child(
                 GestureDetector::new()
-                    .on_gesture(move |event: GestureEvent| {
-                        if let GestureEvent::Tap { pointer } = event {
-                            match pointer.button {
-                                PointerButton::Primary => on_primary(),
-                                PointerButton::Secondary => on_secondary(pointer.pos),
-                                _ => {}
-                            }
+                    .on_gesture(move |event: GestureEvent| match event {
+                        GestureEvent::TapDown { pointer }
+                            if pointer.button == PointerButton::Secondary =>
+                        {
+                            on_secondary(pointer.pos);
                         }
+                        GestureEvent::Tap { pointer }
+                            if pointer.button == PointerButton::Primary =>
+                        {
+                            on_primary();
+                        }
+                        _ => {}
                     })
                     .child(
                         Padding::new().padding(pad(0, 12, 0, 6)).child(
@@ -368,5 +372,69 @@ impl State<TabActionButton> for TabActionButtonState {
                         ),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    #[test]
+    fn right_click_on_tab_end_fires_on_press_down_and_not_again_on_release() {
+        use aimer::quiver::winit::dpi::PhysicalPosition;
+        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+        use aimer::{AimerApp, HeadlessOptions};
+
+        let right_clicks: Rc<RefCell<Vec<aimer::Vec2d>>> = Rc::default();
+        let right_clicks_in = Rc::clone(&right_clicks);
+
+        let root_widget = TabActionButton {
+            theme: CodeTheme::dark(),
+            active: true,
+            pinned: false,
+            changed: false,
+            on_primary: Rc::new(|| {}),
+            on_secondary: Rc::new(move |pos| right_clicks_in.borrow_mut().push(pos)),
+        };
+
+        let mut app = AimerApp::start_headless_with(
+            root_widget,
+            HeadlessOptions {
+                size: aimer::quiver::winit::dpi::PhysicalSize::new(200, 100),
+                scale_factor: 1.0,
+            },
+        );
+        app.pump_frames(2);
+
+        let device_id = DeviceId::dummy();
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(12.0, 7.0),
+        });
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Right,
+        });
+        app.pump_frames(1);
+        assert_eq!(
+            right_clicks.borrow().len(),
+            1,
+            "tab close-button right-click menu should open immediately on press-down"
+        );
+
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Right,
+        });
+        app.pump_frames(1);
+        assert_eq!(
+            right_clicks.borrow().len(),
+            1,
+            "releasing the right mouse button should not re-trigger the tab menu"
+        );
     }
 }

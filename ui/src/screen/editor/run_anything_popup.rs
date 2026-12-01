@@ -10,26 +10,22 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use aimer::{FocusNode, NumberExt};
 use aimer::decoration::Decoration;
 use aimer::events::element::NamedKey;
-use aimer::input::{ControllerListener, TextEditingController};
 use aimer::input::button::Button;
 use aimer::input::gesture::DragUpdateData;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::input::TextField;
+use aimer::input::{ControllerListener, TextEditingController};
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing, TextOverflow, Theme};
 use aimer::{
     AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
     ProviderHandle, RichText, Row, ScrollController, Scrollable, SizedBox, SpanStyle, Stack, State,
     StateUpdater, StateView, StatefulWidget, Text, TextSpan, Vec2d, Venus, Widget, ZeroSizedBox,
 };
+use aimer::{FocusNode, NumberExt};
 
-use refractor_search::Match;
-use refractor_workspace::actions::{Action, ActionId};
-use refractor_workspace::workspace::Workspace;
-use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
-use refractor_workspace::shell_complete::{self, Candidate, Word};
+use super::run_action;
 use crate::components::icon::icon;
 use crate::components::mode_icon::ModeIcon;
 use crate::components::pad::pad;
@@ -37,7 +33,11 @@ use crate::components::popup::Popup;
 use crate::components::rule;
 use crate::fonts;
 use crate::theme::CodeTheme;
-use super::run_action;
+use refractor_search::Match;
+use refractor_workspace::actions::{Action, ActionId};
+use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
+use refractor_workspace::shell_complete::{self, Candidate, Word};
+use refractor_workspace::workspace::Workspace;
 
 /// Floating Run Anything card anchored and draggable like `SearchPopup`.
 #[derive(Clone, StatefulWidget)]
@@ -176,13 +176,18 @@ impl RunAnythingPopupState {
             self.selected = (!self.actions.is_empty()).then_some(0);
             return;
         }
+        
+        
         self.actions.clear();
         let caret = self.caret();
         let hints = Hints {
             recent: &self.recent,
             executables: &self.executables,
             help: &self.help,
-            shell: self.shell_cache.get(&self.query[..caret]).map(Vec::as_slice),
+            shell: self
+                .shell_cache
+                .get(&self.query[..caret])
+                .map(Vec::as_slice),
         };
         self.entries = run_anything::complete_at(&self.query, caret, &hints, &self.root);
         self.shown_for = (self.query.clone(), caret);
@@ -202,7 +207,10 @@ impl RunAnythingPopupState {
             .map(|entry| entry.command.clone());
         self.recompute_entries();
         if let Some(command) = chosen
-            && let Some(at) = self.entries.iter().position(|entry| entry.command == command)
+            && let Some(at) = self
+                .entries
+                .iter()
+                .position(|entry| entry.command == command)
         {
             self.selected = Some(at);
         }
@@ -277,7 +285,8 @@ impl RunAnythingPopupState {
             let found = blocking
                 .spawn_blocking(move || shell_complete::fish_complete(&asked, &root))
                 .await;
-            let _ = updater.try_set_state(move |state| state.shell_answered(line, found.unwrap_or_default()));
+            let _ = updater
+                .try_set_state(move |state| state.shell_answered(line, found.unwrap_or_default()));
             aimer::events::window::request_animation_frame();
         });
     }
@@ -384,13 +393,19 @@ impl RunAnythingPopupState {
         }
         let caret = self.caret();
         let start = words[0].1.start;
-        if start > caret || words.iter().any(|(_, entry)| entry.start != start) {
+        if start > caret
+            || words
+                .iter()
+                .any(|(_, entry)| entry.start != start)
+        {
             return Common::Nothing;
         }
         let typed = &self.query[start..caret];
         let shared = shell_complete::common_extension(
             typed,
-            words.iter().map(|(_, entry)| &entry.command[entry.start..entry.caret]),
+            words
+                .iter()
+                .map(|(_, entry)| &entry.command[entry.start..entry.caret]),
         );
         match shared {
             Some(shared) if shared.len() > typed.len() => {
@@ -447,13 +462,8 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
     fn create(widget: RunAnythingPopup) -> Self {
         let executables = Vec::new();
         let help = HashMap::new();
-        let entries = run_anything::complete_command(
-            "",
-            &widget.recent,
-            &executables,
-            &help,
-            &widget.root,
-        );
+        let entries =
+            run_anything::complete_command("", &widget.recent, &executables, &help, &widget.root);
         let selected = (!entries.is_empty()).then_some(0);
         let mut state = Self {
             root: widget.root,
@@ -489,7 +499,10 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
         self.updater = Some(updater.clone());
         // A shell completes at the caret, wherever it was moved to: the arrows and a click move it with no change of the text.
         {
-            let seen = std::cell::Cell::new((self.controller.value().selection().focus(), self.controller.value().len()));
+            let seen = std::cell::Cell::new((
+                self.controller.value().selection().focus(),
+                self.controller.value().len(),
+            ));
             let caret_updater = updater.clone();
             self.caret_listener = Some(self.controller.listen(move |value| {
                 let now = (value.selection().focus(), value.len());
@@ -750,7 +763,11 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                                 RunAnythingPopup::LIST_PAD,
                                 4,
                             ))
-                            .child(Column::new().gaps(LayoutSpacing::vertical(1)).children(rows)),
+                            .child(
+                                Column::new()
+                                    .gaps(LayoutSpacing::vertical(1))
+                                    .children(rows),
+                            ),
                     )
                     .boxed()
             }
@@ -826,7 +843,11 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                             RunAnythingPopup::LIST_PAD,
                             4,
                         ))
-                        .child(Column::new().gaps(LayoutSpacing::vertical(1)).children(rows)),
+                        .child(
+                            Column::new()
+                                .gaps(LayoutSpacing::vertical(1))
+                                .children(rows),
+                        ),
                 )
                 .boxed()
         };
@@ -886,31 +907,31 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
         let above = Popup::vertical_above(Popup::watch_fullscreen(ctx));
 
         Stack::new().children([
-                barrier.boxed(),
-                SizedBox::new()
-                    .width(Dimension::Percent(100.0))
-                    .height(Dimension::Percent(100.0))
-                    .box_child(
-                        Column::new()
-                            .horizontal_alignment(BoxAlignment::Center)
-                            .children([
-                                Expanded::new()
-                                    .flex(above)
-                                    .box_child(ZeroSizedBox),
-                                Container::new()
-                                    .padding(Popup::centering_padding(this.offset, above))
-                                    .fit_content()
-                                    .box_child(
-                                        SizedBox::new()
-                                            .height(RunAnythingPopup::anchor_height())
-                                            .child(card),
-                                    ),
-                                Expanded::new()
-                                    .flex(1.0 - above)
-                                    .box_child(ZeroSizedBox),
-                            ]),
-                    ),
-            ])
+            barrier.boxed(),
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .height(Dimension::Percent(100.0))
+                .box_child(
+                    Column::new()
+                        .horizontal_alignment(BoxAlignment::Center)
+                        .children([
+                            Expanded::new()
+                                .flex(above)
+                                .box_child(ZeroSizedBox),
+                            Container::new()
+                                .padding(Popup::centering_padding(this.offset, above))
+                                .fit_content()
+                                .box_child(
+                                    SizedBox::new()
+                                        .height(RunAnythingPopup::anchor_height())
+                                        .child(card),
+                                ),
+                            Expanded::new()
+                                .flex(1.0 - above)
+                                .box_child(ZeroSizedBox),
+                        ]),
+                ),
+        ])
     }
 }
 
@@ -1097,7 +1118,11 @@ mod tests {
     }
 
     fn titles(state: &RunAnythingPopupState) -> Vec<&'static str> {
-        state.actions.iter().map(|(action, _)| action.title).collect()
+        state
+            .actions
+            .iter()
+            .map(|(action, _)| action.title)
+            .collect()
     }
 
     #[test]
@@ -1109,7 +1134,11 @@ mod tests {
         assert_eq!(state.chosen_action(), None);
 
         state.refresh_entries(":".to_owned());
-        assert_eq!(state.actions.len(), Action::ALL.len(), "the prefix alone lists them all");
+        assert_eq!(
+            state.actions.len(),
+            Action::ALL.len(),
+            "the prefix alone lists them all"
+        );
         assert!(state.entries.is_empty(), "no command beside the actions");
         assert_eq!(state.selected, Some(0));
         assert_eq!(state.chosen_action(), Some(ActionId::OpenSettings));
@@ -1117,14 +1146,25 @@ mod tests {
         state.refresh_entries(":Close Workspace".to_owned());
         assert_eq!(titles(&state)[0], "Close Workspace");
         assert_eq!(state.chosen_action(), Some(ActionId::CloseWorkspace));
-        assert_eq!(state.chosen_command(), None, "an action is never run as a command");
+        assert_eq!(
+            state.chosen_command(),
+            None,
+            "an action is never run as a command"
+        );
 
         state.refresh_entries(":zzzz".to_owned());
         assert!(state.actions.is_empty());
-        assert_eq!(state.chosen_action(), None, "nothing fits, so Return does nothing");
+        assert_eq!(
+            state.chosen_action(),
+            None,
+            "nothing fits, so Return does nothing"
+        );
 
         state.refresh_entries("git".to_owned());
-        assert!(state.actions.is_empty(), "back to the commands once the prefix is gone");
+        assert!(
+            state.actions.is_empty(),
+            "back to the commands once the prefix is gone"
+        );
         assert!(!state.entries.is_empty());
     }
 
@@ -1135,7 +1175,11 @@ mod tests {
         assert_eq!(state.selected, Some(1));
         assert_eq!(state.chosen_action(), Some(Action::ALL[1].id));
         state.step_selection(-2);
-        assert_eq!(state.selected, Some(Action::ALL.len() - 1), "going up from the first goes round");
+        assert_eq!(
+            state.selected,
+            Some(Action::ALL.len() - 1),
+            "going up from the first goes round"
+        );
 
         state.refresh_entries(":problems".to_owned());
         state.complete_selected();
@@ -1157,13 +1201,21 @@ mod tests {
     }
 
     /// A popup that has been told what the shell offered for `line`, with `text` typed and the caret at `caret`.
-    fn typed_with_shell(text: &str, caret: usize, line: &str, offered: &[(&str, &str)]) -> RunAnythingPopupState {
+    fn typed_with_shell(
+        text: &str,
+        caret: usize,
+        line: &str,
+        offered: &[(&str, &str)],
+    ) -> RunAnythingPopupState {
         let mut state = opened("");
         state.shell_cache.insert(
             line.to_owned(),
             offered
                 .iter()
-                .map(|(value, description)| Candidate { value: (*value).into(), description: (*description).into() })
+                .map(|(value, description)| Candidate {
+                    value: (*value).into(),
+                    description: (*description).into(),
+                })
                 .collect(),
         );
         state.controller.set_text(text);
@@ -1186,23 +1238,49 @@ mod tests {
         );
         assert_eq!(state.entries[0].command, "cargo build --release --verbose");
         state.complete_selected();
-        assert_eq!(state.controller.value().text(), "cargo build --release --verbose", "a space follows already, so none is added");
-        assert_eq!(caret_of(&state), "cargo build --release".len(), "the caret is after the word that was put in");
+        assert_eq!(
+            state.controller.value().text(),
+            "cargo build --release --verbose",
+            "a space follows already, so none is added"
+        );
+        assert_eq!(
+            caret_of(&state),
+            "cargo build --release".len(),
+            "the caret is after the word that was put in"
+        );
     }
 
     #[test]
-    fn a_word_that_is_whole_is_followed_by_a_space_and_a_folder_or_a_flag_that_takes_a_value_is_not() {
-        let mut state = typed_with_shell("cargo build --rel", 17, "cargo build --rel", &[("--release", "")]);
+    fn a_word_that_is_whole_is_followed_by_a_space_and_a_folder_or_a_flag_that_takes_a_value_is_not()
+     {
+        let mut state = typed_with_shell(
+            "cargo build --rel",
+            17,
+            "cargo build --rel",
+            &[("--release", "")],
+        );
         state.complete_selected();
         assert_eq!(state.controller.value().text(), "cargo build --release ");
         assert_eq!(caret_of(&state), 22);
         let mut state = typed_with_shell("ls my", 5, "ls my", &[("my dir/", "")]);
         state.complete_selected();
         assert_eq!(state.controller.value().text(), r"ls my\ dir/");
-        assert_eq!(caret_of(&state), r"ls my\ dir/".len(), "no space after a folder: the path goes on");
-        let mut state = typed_with_shell("cargo build --man", 17, "cargo build --man", &[("--manifest-path=", "")]);
+        assert_eq!(
+            caret_of(&state),
+            r"ls my\ dir/".len(),
+            "no space after a folder: the path goes on"
+        );
+        let mut state = typed_with_shell(
+            "cargo build --man",
+            17,
+            "cargo build --man",
+            &[("--manifest-path=", "")],
+        );
         state.complete_selected();
-        assert_eq!(state.controller.value().text(), "cargo build --manifest-path=");
+        assert_eq!(
+            state.controller.value().text(),
+            "cargo build --manifest-path="
+        );
     }
 
     #[test]
@@ -1211,23 +1289,41 @@ mod tests {
             "cargo build --rel",
             17,
             "cargo build --rel",
-            &[("--release", "a"), ("--release-x", "b"), ("--release-y", "c")],
+            &[
+                ("--release", "a"),
+                ("--release-x", "b"),
+                ("--release-y", "c"),
+            ],
         );
         assert_eq!(state.selected, None);
         state.complete_selected();
-        assert_eq!(state.controller.value().text(), "cargo build --release", "what is shared, and no space: more may follow");
+        assert_eq!(
+            state.controller.value().text(),
+            "cargo build --release",
+            "what is shared, and no space: more may follow"
+        );
         assert_eq!(caret_of(&state), 21);
         // The new line was not asked of the shell: it is told that it has the same rows.
         state.shell_cache.insert(
             "cargo build --release".to_owned(),
             vec![
-                Candidate { value: "--release".into(), description: String::new() },
-                Candidate { value: "--release-x".into(), description: String::new() },
+                Candidate {
+                    value: "--release".into(),
+                    description: String::new(),
+                },
+                Candidate {
+                    value: "--release-x".into(),
+                    description: String::new(),
+                },
             ],
         );
         state.refresh_entries("cargo build --release".to_owned());
         state.complete_selected();
-        assert_eq!(state.controller.value().text(), "cargo build --release ", "nothing more is shared: the first is put in");
+        assert_eq!(
+            state.controller.value().text(),
+            "cargo build --release ",
+            "nothing more is shared: the first is put in"
+        );
     }
 
     #[test]
@@ -1246,13 +1342,17 @@ mod tests {
 
     #[test]
     fn moving_the_caret_to_another_word_lists_what_completes_that_word() {
-        let mut state = typed_with_shell("cargo bu --verbose", 8, "cargo bu", &[("build", "Compile")]);
+        let mut state =
+            typed_with_shell("cargo bu --verbose", 8, "cargo bu", &[("build", "Compile")]);
         assert_eq!(state.entries[0].command, "cargo build --verbose");
         // The caret goes to the end of the line, where nothing was asked of the shell: the word there is a flag.
         state.controller.select_bytes(18, 18);
         state.shell_cache.insert(
             "cargo bu --verbose".to_owned(),
-            vec![Candidate { value: "--verbose".into(), description: String::new() }],
+            vec![Candidate {
+                value: "--verbose".into(),
+                description: String::new(),
+            }],
         );
         state.caret_moved();
         assert_eq!(state.shown_for.1, 18);
@@ -1276,24 +1376,56 @@ mod tests {
 
     #[test]
     fn an_answer_that_comes_while_choosing_keeps_the_row_that_is_chosen() {
-        let mut state = typed_with_shell("git checkout ", 13, "git checkout ", &[("main", ""), ("dev", "")]);
+        let mut state = typed_with_shell(
+            "git checkout ",
+            13,
+            "git checkout ",
+            &[("main", ""), ("dev", "")],
+        );
         state.step_selection(1);
         state.step_selection(1);
         assert_eq!(state.chosen_command().as_deref(), Some("git checkout dev"));
         state.shell_answered(
             "git checkout ".to_owned(),
-            vec![Candidate { value: "feature".into(), description: String::new() }, Candidate { value: "dev".into(), description: String::new() }],
+            vec![
+                Candidate {
+                    value: "feature".into(),
+                    description: String::new(),
+                },
+                Candidate {
+                    value: "dev".into(),
+                    description: String::new(),
+                },
+            ],
         );
-        assert_eq!(state.chosen_command().as_deref(), Some("git checkout dev"), "it moved to where it is now");
+        assert_eq!(
+            state.chosen_command().as_deref(),
+            Some("git checkout dev"),
+            "it moved to where it is now"
+        );
         assert_eq!(state.selected, Some(1));
     }
 
     #[test]
     fn a_long_description_is_cut_to_leave_the_command_its_room() {
         assert_eq!(shortened("Recent", 32), "Recent");
-        assert_eq!(shortened("Execute all unit and integration tests and build examples of a local package", 32), "Execute all unit and integration\u{2026}");
-        assert_eq!(shortened("abc", 3), "abc", "as long as it may be is not cut");
-        assert_eq!(shortened("日本語日本語", 3), "日本語\u{2026}", "it is cut at a letter");
+        assert_eq!(
+            shortened(
+                "Execute all unit and integration tests and build examples of a local package",
+                32
+            ),
+            "Execute all unit and integration\u{2026}"
+        );
+        assert_eq!(
+            shortened("abc", 3),
+            "abc",
+            "as long as it may be is not cut"
+        );
+        assert_eq!(
+            shortened("日本語日本語", 3),
+            "日本語\u{2026}",
+            "it is cut at a letter"
+        );
         assert_eq!(shortened("", 3), "");
     }
 

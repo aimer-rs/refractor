@@ -1,6 +1,7 @@
 mod breadcrumb;
 mod completion_caret;
 mod context_menu;
+mod crumb;
 mod definition;
 mod diff_canvas;
 mod diff_highlight;
@@ -27,9 +28,9 @@ mod pointer_track;
 mod problem_section;
 mod problems_panel;
 mod rename_card;
+mod run_action;
 mod run_anything_layer;
 mod run_anything_popup;
-mod run_action;
 mod search_go;
 mod search_layer;
 mod search_popup;
@@ -61,18 +62,18 @@ use self::side_panel::{SidePanel, edge};
 use self::status_bar::StatusBar;
 use self::terminal_close_card::TerminalCloseCard;
 use self::tree_prompt_card::TreePromptCard;
-use refractor_base::settings::{AutoSave, Settings};
 use crate::theme::CodeTheme;
-use refractor_workspace::workspace::{
-    Workspace, open_git_commit, open_git_push, refresh_status, save_document,
-    schedule_clear_file_activity, toggle_git_panel,
-};
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::Theme;
 use aimer::{
     BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext,
     ProviderHandle, Resizable, Row, Shortcuts, SizedBox, Stack, StatelessWidget, Widget,
+};
+use refractor_base::settings::{AutoSave, Settings};
+use refractor_workspace::workspace::{
+    ProblemsTab, Workspace, open_git_commit, open_git_push, refresh_status, save_document,
+    schedule_clear_file_activity, toggle_git_panel,
 };
 
 /// How wide the file tree starts, and the limits of dragging its right edge, in logical pixels.
@@ -121,7 +122,9 @@ impl StatelessWidget for EditorScreen {
                     reporting.update(|space| {
                         space.report_external(document, &found);
                         if matches!(found, refractor_text::file_sync::Synced::Reloaded) {
-                            seq = space.file_activity().map(|activity| activity.seq);
+                            seq = space
+                                .file_activity()
+                                .map(|activity| activity.seq);
                         }
                     });
                     if let Some(seq) = seq {
@@ -215,11 +218,20 @@ impl StatelessWidget for EditorScreen {
         let prev_tab_store = store.clone();
         let next_tab_store = store.clone();
         let new_term_store = store.clone();
-        // Window-wide, so saving, finding (CmdOrCtrl+F), focus (CmdOrCtrl+0), tab stepping (CmdOrCtrl+[ / CmdOrCtrl+]), new terminal tab (CmdOrCtrl+T when terminal focused), toggling the git sidebar (CmdOrCtrl+2), terminal (CmdOrCtrl+`), commit/push, and clearing tree selection work wherever focus is.
+        let file_problems_store = store.clone();
+        let project_problems_store = store.clone();
+        // Window-wide, so saving, finding (CmdOrCtrl+F), problems (CmdOrCtrl+P / CmdOrCtrl+Shift+P), focus (CmdOrCtrl+0), tab stepping (CmdOrCtrl+[ / CmdOrCtrl+]), new terminal tab (CmdOrCtrl+T when terminal focused), toggling the git sidebar (CmdOrCtrl+2), terminal (CmdOrCtrl+`), commit/push, and clearing tree selection work wherever focus is.
         Shortcuts::new()
             .window(true)
             .bind_str("CmdOrCtrl+S", move || save_active(&store))
             .bind_str("CmdOrCtrl+F", move || find_store.read().open_find())
+            .bind_str("CmdOrCtrl+P", move || {
+                file_problems_store.update(|space| space.toggle_problems_tab(ProblemsTab::File))
+            })
+            .bind_str("CmdOrCtrl+Shift+P", move || {
+                project_problems_store
+                    .update(|space| space.toggle_problems_tab(ProblemsTab::Project))
+            })
             .bind_str("CmdOrCtrl+0", move || {
                 focus_editor_store.update(|space| space.focus_editor())
             })
@@ -254,7 +266,12 @@ fn handle_escape(store: &ProviderHandle<Workspace>) {
         store.update(|space| space.cancel_close_terminal());
     } else if store.read().tree_prompt().asking().is_some() {
         store.read().tree_prompt().close();
-    } else if store.read().go_to_line_prompt().asking().is_some() {
+    } else if store
+        .read()
+        .go_to_line_prompt()
+        .asking()
+        .is_some()
+    {
         store.read().go_to_line_prompt().close();
     } else if store.read().git_prompt().is_open() {
         store.read().git_prompt().close();
@@ -336,7 +353,9 @@ mod tests {
                             .width(Dimension::Percent(100.0))
                             .height(Dimension::Percent(100.0)),
                     );
-                Stack::new().add_child(fallback).add_child(EditorScreen)
+                Stack::new()
+                    .add_child(fallback)
+                    .add_child(EditorScreen)
             }
         }
 
@@ -350,9 +369,11 @@ mod tests {
             .data(CodeTheme::dark())
             .duration(Duration::ZERO)
             .child(
-                Provider::new()
-                    .create(Settings::default)
-                    .child(Provider::new().create(move || space.clone()).child(harness)),
+                Provider::new().create(Settings::default).child(
+                    Provider::new()
+                        .create(move || space.clone())
+                        .child(harness),
+                ),
             )
             .boxed();
 
@@ -365,7 +386,10 @@ mod tests {
         );
         app.pump_frames(2);
 
-        let store = store_slot.borrow().clone().expect("workspace store");
+        let store = store_slot
+            .borrow()
+            .clone()
+            .expect("workspace store");
         let tree_focus = store.read().tree_focus();
         let device_id = DeviceId::dummy();
         let click = |app: &mut aimer::HeadlessAimerApp<_>, x: f64, y: f64| {

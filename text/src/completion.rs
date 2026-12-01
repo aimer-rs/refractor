@@ -15,4 +15,4 @@ pub use call::Call;
 pub use completer::{Completer, Source};
 pub use label::Label;
 pub use lsp_source::LspSource;
-pub use menu::{Menu, MenuCell};
+pub use menu::{CompletionDoc, Menu, MenuCell};

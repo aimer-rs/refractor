@@ -310,7 +310,17 @@ impl SyntaxHighlighter {
     /// type, trait, module or `impl` that holds it, as `impl Trait for Type`, `fn name`, and so on.
     /// `None` outside every item.
     pub fn symbol_at(&self, text: &TextSnapshot, at: usize) -> Option<String> {
-        self.engine.borrow_mut().symbol_at(text, at)
+        self.engine
+            .borrow_mut()
+            .symbols_at(text, at)
+            .pop()
+            .map(|symbol| symbol.label())
+    }
+
+    /// Every item the byte `at` is inside of, from the outermost to the innermost: the module that holds the `impl` that
+    /// holds the method. Empty outside every item, and for a text that is not parsed.
+    pub fn symbols_at(&self, text: &TextSnapshot, at: usize) -> Vec<Symbol> {
+        self.engine.borrow_mut().symbols_at(text, at)
     }
 
     /// The bytes of the name the byte `at` is in, when it is a name that something is defined as and used by: an
@@ -783,22 +793,23 @@ impl Engine {
         read(self.tree.as_ref()?)
     }
 
-    fn symbol_at(&mut self, text: &TextSnapshot, at: usize) -> Option<String> {
+    fn symbols_at(&mut self, text: &TextSnapshot, at: usize) -> Vec<Symbol> {
+        let mut chain = Vec::new();
         if text.len() > MAX_HIGHLIGHTED_BYTES {
-            return None;
+            return chain;
         }
         self.sync(text);
-        let tree = self.tree.as_ref()?;
+        let Some(tree) = self.tree.as_ref() else {
+            return chain;
+        };
         let at = at.min(text.len());
-        let mut node = tree
-            .root_node()
-            .descendant_for_byte_range(at, at)?;
-        loop {
-            if let Some(label) = symbol_label(&node, text) {
-                return Some(label);
-            }
-            node = node.parent()?;
+        let mut node = tree.root_node().descendant_for_byte_range(at, at);
+        while let Some(current) = node {
+            chain.extend(Symbol::of(&current, text));
+            node = current.parent();
         }
+        chain.reverse();
+        chain
     }
 
     fn link_at(&mut self, text: &TextSnapshot, at: usize) -> Option<Range<usize>> {
@@ -891,33 +902,56 @@ impl Engine {
     }
 }
 
-/// What to call `node` in a breadcrumb, if it is an item that has a name.
-fn symbol_label(node: &Node, text: &TextSnapshot) -> Option<String> {
-    let (keyword, field) = match node.kind() {
-        "function_item" => ("fn", "name"),
-        "struct_item" => ("struct", "name"),
-        "enum_item" => ("enum", "name"),
-        "trait_item" => ("trait", "name"),
-        "mod_item" => ("mod", "name"),
-        "type_item" => ("type", "name"),
-        "const_item" => ("const", "name"),
-        "static_item" => ("static", "name"),
-        "macro_definition" => ("macro", "name"),
-        "impl_item" => ("impl", "type"),
-        _ => return None,
-    };
-    let name = node.child_by_field_name(field)?;
-    let name = text.slice(name.start_byte()..name.end_byte());
-    if keyword != "impl" {
-        return Some(format!("{keyword} {name}"));
+/// An item of the text that has a name, as a breadcrumb shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    /// What kind of item it is, as the keyword that starts it: `fn`, `struct`, `enum`, `trait`, `mod`, `type`, `const`,
+    /// `static`, `macro` or `impl`.
+    pub kind: &'static str,
+    /// What it is called. For an `impl` it is the type, or `Trait for Type`.
+    pub name: String,
+    /// The bytes of the name to go to: the name of an item, and the type of an `impl`.
+    pub target: Range<usize>,
+    /// Whether `target` is where the item is defined. It is not for an `impl`, whose type is defined where the server says.
+    pub is_definition: bool,
+}
+
+impl Symbol {
+    /// What to call the item in one line: `fn name`, `impl Trait for Type`.
+    pub fn label(&self) -> String {
+        format!("{} {}", self.kind, self.name)
     }
-    // `impl Trait for Type` names both; `impl Type` the one.
-    match node.child_by_field_name("trait") {
-        Some(trait_node) => Some(format!(
-            "impl {} for {name}",
-            text.slice(trait_node.start_byte()..trait_node.end_byte())
-        )),
-        None => Some(format!("impl {name}")),
+
+    /// The symbol `node` is, if it is an item that has a name.
+    fn of(node: &Node, text: &TextSnapshot) -> Option<Self> {
+        let (kind, field) = match node.kind() {
+            "function_item" => ("fn", "name"),
+            "struct_item" => ("struct", "name"),
+            "enum_item" => ("enum", "name"),
+            "trait_item" => ("trait", "name"),
+            "mod_item" => ("mod", "name"),
+            "type_item" => ("type", "name"),
+            "const_item" => ("const", "name"),
+            "static_item" => ("static", "name"),
+            "macro_definition" => ("macro", "name"),
+            "impl_item" => ("impl", "type"),
+            _ => return None,
+        };
+        let name = node.child_by_field_name(field)?;
+        let target = name.byte_range();
+        let mut label = text.slice(target.clone()).to_string();
+        if kind == "impl"
+            && let Some(trait_node) = node.child_by_field_name("trait")
+        {
+            // `impl Trait for Type` names both; `impl Type` the one.
+            label = format!("{} for {label}", text.slice(trait_node.byte_range()));
+        }
+        Some(Self {
+            kind,
+            name: label,
+            target,
+            is_definition: kind != "impl",
+        })
     }
 }
 

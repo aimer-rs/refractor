@@ -93,6 +93,8 @@ fn item(candidate: Candidate, kind: ItemKind) -> Item {
             extra: Vec::new(),
         },
         resolve: None,
+        documentation: None,
+        doc_resolve: None,
         deprecated: false,
     }
 }

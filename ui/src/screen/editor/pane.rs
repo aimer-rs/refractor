@@ -21,7 +21,6 @@ use refractor_text::line_comment::LineComment;
 use refractor_text::param_hint::ParamHintCell;
 use crate::problem_lines::{LineColors, ProblemLines};
 use crate::rename::RenamePrompt;
-use crate::screen::editor::breadcrumb::Breadcrumb;
 use crate::semantic::Semantic;
 use refractor_base::settings::{Settings, ThemeMode};
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
@@ -63,7 +62,7 @@ impl EditorPane {
     /// How round the corners of the selection are, in logical pixels: the lines of a selection run into each other.
     const SELECTION_RADIUS: f32 = 4.0;
     /// How long the pointer rests on a name before the card of documentation for it is asked for.
-    const HOVER_DELAY: Duration = Duration::from_millis(400);
+    const HOVER_DELAY: Duration = Duration::from_millis(320);
 
     pub fn new(document: Rc<Document>) -> Self {
         Self {
@@ -1024,6 +1023,7 @@ impl State<EditorPane> for EditorPaneState {
                 .embedder(markdown.embedder());
         }
 
+        let docs_completer = Rc::clone(&this.completer);
         let stack = || {
             Stack::new()
                 .add_child(area)
@@ -1034,7 +1034,13 @@ impl State<EditorPane> for EditorPaneState {
                     this.document.path.clone(),
                     this.document.focus.clone(),
                 ))
-                .add_child(PointerTrack::new(Rc::clone(&this.pointer)))
+                .add_child(
+                    PointerTrack::new(Rc::clone(&this.pointer)).on_modifiers(Rc::new(
+                        move |mods| {
+                            docs_completer.set_show_docs(mods.alt);
+                        },
+                    )),
+                )
                 .boxed()
         };
 

@@ -17,7 +17,7 @@ use aimer::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::config::ServerConfig;
-use super::items::{self, Answer, Hover};
+use super::items::{self, Answer, Hover, ResolvedItem};
 use super::position::{self, Encoding};
 use super::protocol::{
     self, Capabilities, Change, Health, Legend, Place, Progress, ProgressUpdate, Published,
@@ -118,8 +118,10 @@ pub struct Session {
     initialize_id: Option<i64>,
     shutdown_id: Option<i64>,
     documents: HashMap<PathBuf, Document>,
-    /// What the server last published for each file.
+    /// What the server last published for each open file.
     published: HashMap<PathBuf, Published>,
+    /// What the server last published for any file in the workspace (open or closed), for project-wide problems.
+    workspace_published: HashMap<PathBuf, Published>,
     /// What the server last said when it was asked for the diagnostics of each file, with the version of the file it was asked about.
     pulled: HashMap<PathBuf, Published>,
     /// The files that are being asked for, with the request and the version of the file it is for.
@@ -146,9 +148,9 @@ pub struct Session {
     hovered: Vec<(i64, Option<Hover>)>,
     /// The requests for the rest of an item that are not answered, with the text each was made for.
     resolves: HashMap<i64, TextSnapshot>,
-    /// The answers to them that are not taken yet: the edits the item asks for, or none where the server could
-    /// not say.
-    resolved: Vec<(i64, Option<Vec<(Range<usize>, String)>>)>,
+    /// The answers to them that are not taken yet: what the server resolved for the item, or none
+    /// where the server could not say.
+    resolved: Vec<(i64, Option<ResolvedItem>)>,
     /// The requests that were made by the name of the method, and not for something of their own, that are not answered.
     asked: HashSet<i64>,
     /// The answers to them that are not taken yet: what the server said, or none where it said an error.
@@ -208,6 +210,7 @@ impl Session {
             shutdown_id: None,
             documents: HashMap::new(),
             published: HashMap::new(),
+            workspace_published: HashMap::new(),
             pulled: HashMap::new(),
             pulls: HashMap::new(),
             pull_again: HashSet::new(),
@@ -249,8 +252,9 @@ impl Session {
             return false;
         }
         self.target = target;
-        // Diagnostics from the previous target are stale across every open file.
+        // Diagnostics from the previous target are stale across the workspace.
         self.published.clear();
+        self.workspace_published.clear();
         self.pulled.clear();
         match self.status {
             Status::Ready => {
@@ -277,6 +281,7 @@ impl Session {
             return false;
         }
         self.published.clear();
+        self.workspace_published.clear();
         self.pulled.clear();
         self.target_reload_pending = true;
         let id = self.take_id();
@@ -317,6 +322,18 @@ impl Session {
                 sent: None,
             },
         );
+        // Carry over unversioned workspace diagnostics (such as rust-analyzer flycheck results)
+        // published before this file was opened, so both the File and Project views keep them
+        // immediately without waiting for another check cycle.
+        if let Some(published) = self
+            .workspace_published
+            .get(path)
+            .filter(|published| published.version.is_none())
+            .cloned()
+        {
+            self.published.insert(path.to_path_buf(), published);
+            self.revision += 1;
+        }
         if self.status == Status::Ready {
             self.tell_open(path);
         }
@@ -387,6 +404,17 @@ impl Session {
     /// Tells the session that files were created, modified, or deleted on disk so servers that
     /// rely on client file watching (such as `rust-analyzer`) update their VFS immediately.
     pub fn watched_files_changed(&mut self, events: &[(PathBuf, protocol::WatchEventKind)]) {
+        let mut removed = false;
+        for (path, kind) in events {
+            if matches!(kind, protocol::WatchEventKind::Deleted)
+                && self.workspace_published.remove(path).is_some()
+            {
+                removed = true;
+            }
+        }
+        if removed {
+            self.revision += 1;
+        }
         if self.status == Status::Ready && !events.is_empty() {
             self.outgoing.push(transport::notification(
                 protocol::DID_CHANGE_WATCHED_FILES,
@@ -469,11 +497,12 @@ impl Session {
             Incoming::Response { id, result } if self.resolves.contains_key(&id) => {
                 let text = self.resolves.remove(&id).expect("it was found");
                 let encoding = self.encoding();
-                let edits = result
+                let resolved = result
                     .ok()
                     .and_then(|value| protocol::resolve_result(value).ok())
-                    .map(|edits| {
-                        edits
+                    .map(|raw| ResolvedItem {
+                        edits: raw
+                            .edits
                             .into_iter()
                             .map(|((from, to), new_text)| {
                                 let start = position::byte_of(&text, from, encoding);
@@ -482,9 +511,11 @@ impl Session {
                                     new_text,
                                 )
                             })
-                            .collect()
+                            .collect(),
+                        documentation: raw.documentation,
+                        detail: raw.detail,
                     });
-                self.resolved.push((id, edits));
+                self.resolved.push((id, resolved));
             }
             Incoming::Response { id, result } if self.asked.remove(&id) => {
                 self.replies.push((id, result.ok()));
@@ -497,13 +528,27 @@ impl Session {
             Incoming::Notification { method, params }
                 if method == protocol::PUBLISH_DIAGNOSTICS =>
             {
-                // What is not about a file that is open, or is not made as it should be, is passed over.
-                if let Ok(published) = protocol::publish_diagnostics(&params)
-                    && self.documents.contains_key(&published.path)
-                {
-                    self.published
-                        .insert(published.path.clone(), published);
-                    self.revision += 1;
+                if let Ok(published) = protocol::publish_diagnostics(&params) {
+                    let mut changed = false;
+                    if published.diagnostics.is_empty() {
+                        if self.workspace_published.remove(&published.path).is_some() {
+                            changed = true;
+                        }
+                    } else if self.workspace_published.get(&published.path) != Some(&published) {
+                        self.workspace_published
+                            .insert(published.path.clone(), published.clone());
+                        changed = true;
+                    }
+                    // Open-file diagnostics are kept separately so versioned diagnostics for
+                    // unopened files never leak into a newly opened buffer.
+                    if self.documents.contains_key(&published.path) {
+                        self.published
+                            .insert(published.path.clone(), published);
+                        changed = true;
+                    }
+                    if changed {
+                        self.revision += 1;
+                    }
                 }
             }
             Incoming::Notification { method, params } if method == protocol::PROGRESS => {
@@ -728,7 +773,7 @@ impl Session {
     }
 
     /// The answers to the requests for the rest of an item that came since this was last asked.
-    pub fn take_resolved(&mut self) -> Vec<(i64, Option<Vec<(Range<usize>, String)>>)> {
+    pub fn take_resolved(&mut self) -> Vec<(i64, Option<ResolvedItem>)> {
         std::mem::take(&mut self.resolved)
     }
 
@@ -906,6 +951,82 @@ impl Session {
             Severity::Warning => (errors, warnings + 1),
             _ => (errors, warnings),
         })
+    }
+
+    /// How many errors, warnings, and weak warnings the server has for the open file `path`.
+    pub fn problem_counts_of(&self, path: &Path) -> (usize, usize, usize) {
+        let Some(said) = self
+            .documents
+            .get(path)
+            .and_then(|document| self.said(path, document.version))
+        else {
+            return (0, 0, 0);
+        };
+        said.fold((0, 0, 0), |(e, w, weak), reported| match reported.severity {
+            Severity::Error => (e + 1, w, weak),
+            Severity::Warning => (e, w + 1, weak),
+            Severity::Information | Severity::Hint => (e, w, weak + 1),
+        })
+    }
+
+    /// All problems known across the workspace, grouped by file, worst first.
+    /// Open files use their current (published + pulled) diagnostics; unopened files use the
+    /// latest `publishDiagnostics` reported by the server.
+    pub fn workspace_problems(&self) -> Vec<super::problems::FileProblems> {
+        use super::problems::{FileProblems, project_problems_of, sort_file_problems};
+        let mut files = Vec::new();
+        for (path, document) in &self.documents {
+            let Some(said) = self.said(path, document.version) else {
+                continue;
+            };
+            let problems = project_problems_of(path, said);
+            if !problems.is_empty() {
+                files.push(FileProblems {
+                    path: path.clone(),
+                    problems,
+                });
+            }
+        }
+        for (path, published) in &self.workspace_published {
+            if self.documents.contains_key(path) || published.diagnostics.is_empty() {
+                continue;
+            }
+            let problems = project_problems_of(path, published.diagnostics.iter());
+            if !problems.is_empty() {
+                files.push(FileProblems {
+                    path: path.clone(),
+                    problems,
+                });
+            }
+        }
+        sort_file_problems(&mut files);
+        files
+    }
+
+    /// Total `(errors, warnings, weak)` across all workspace files without allocating.
+    pub fn workspace_problem_counts(&self) -> (usize, usize, usize) {
+        let mut counts = (0usize, 0usize, 0usize);
+        let tally = |counts: &mut (usize, usize, usize), severity: Severity| match severity {
+            Severity::Error => counts.0 += 1,
+            Severity::Warning => counts.1 += 1,
+            Severity::Information | Severity::Hint => counts.2 += 1,
+        };
+        for (path, document) in &self.documents {
+            if let Some(said) = self.said(path, document.version) {
+                for reported in said {
+                    tally(&mut counts, reported.severity);
+                }
+            }
+        }
+        for (path, published) in &self.workspace_published {
+            if self.documents.contains_key(path) {
+                continue;
+            }
+            for item in &published.diagnostics {
+                tally(&mut counts, item.severity);
+            }
+        }
+        counts
     }
 
     /// The version the server has of `path`, if it was told of it.
@@ -1757,10 +1878,14 @@ mod tests {
             session.take_resolved(),
             vec![(
                 id,
-                Some(vec![
-                    (0..0, "use a::Circle;\n".to_owned()),
-                    (9..11, "x".to_owned())
-                ])
+                Some(ResolvedItem {
+                    edits: vec![
+                        (0..0, "use a::Circle;\n".to_owned()),
+                        (9..11, "x".to_owned())
+                    ],
+                    documentation: None,
+                    detail: None,
+                })
             )]
         );
         assert!(session.take_resolved().is_empty(), "taken once");
@@ -3220,5 +3345,100 @@ mod tests {
         let refreshed = sent(&mut session);
         assert_eq!(methods(&refreshed), [protocol::DIAGNOSTIC]);
         assert!(session.take_semantic_refreshes() >= 1);
+    }
+
+    #[test]
+    fn workspace_problems_collect_unopened_and_open_files_and_clear_on_empty_or_delete() {
+        let mut session = ready(pulling_utf8());
+        let open_file = Path::new("/project/src/a.rs");
+        let closed_file = Path::new("/project/src/b.rs");
+        let text = snapshot("fn main() {}\n");
+        session.open(open_file, &text);
+        let opened = sent(&mut session);
+        let pull_id = opened[1].2.expect("pull request");
+        session.receive(Incoming::Response {
+            id: pull_id,
+            result: full_report(json!([diagnostic((0, 0), (0, 2), 2, "open warning")])),
+        });
+
+        // Server publishes diagnostics for a file that is NOT open in the editor.
+        let before_rev = session.revision();
+        session.receive(Incoming::Notification {
+            method: protocol::PUBLISH_DIAGNOSTICS.into(),
+            params: json!({
+                "uri": "file:///project/src/b.rs",
+                "diagnostics": [
+                    diagnostic((3, 4), (3, 9), 1, "closed error"),
+                    diagnostic((1, 0), (1, 3), 3, "closed info")
+                ]
+            }),
+        });
+        assert!(session.revision() > before_rev);
+        assert_eq!(session.workspace_problem_counts(), (1, 1, 1));
+
+        let files = session.workspace_problems();
+        assert_eq!(files.len(), 2);
+        // File with an error sorts before file with only a warning.
+        assert_eq!(files[0].path, closed_file);
+        assert_eq!(files[0].problems.len(), 2);
+        assert_eq!(files[0].problems[0].message, "closed error");
+        assert_eq!((files[0].problems[0].line, files[0].problems[0].column), (4, 5));
+        assert_eq!(files[1].path, open_file);
+        assert_eq!(files[1].problems[0].message, "open warning");
+
+        // Deleting the unopened file clears its workspace diagnostics.
+        session.watched_files_changed(&[(
+            closed_file.to_path_buf(),
+            protocol::WatchEventKind::Deleted,
+        )]);
+        assert_eq!(session.workspace_problem_counts(), (0, 1, 0));
+        assert_eq!(session.workspace_problems().len(), 1);
+
+        // Publishing diagnostics again and then clearing with an empty list removes them.
+        session.receive(Incoming::Notification {
+            method: protocol::PUBLISH_DIAGNOSTICS.into(),
+            params: json!({
+                "uri": "file:///project/src/b.rs",
+                "diagnostics": [diagnostic((0, 0), (0, 1), 1, "again")]
+            }),
+        });
+        assert_eq!(session.workspace_problem_counts(), (1, 1, 0));
+        session.receive(Incoming::Notification {
+            method: protocol::PUBLISH_DIAGNOSTICS.into(),
+            params: json!({
+                "uri": "file:///project/src/b.rs",
+                "diagnostics": []
+            }),
+        });
+        assert_eq!(session.workspace_problem_counts(), (0, 1, 0));
+    }
+
+    #[test]
+    fn opening_a_file_preserves_unversioned_workspace_diagnostics_in_file_and_project_views() {
+        let mut session = ready(pulling_utf8());
+        let file = Path::new("/project/src/multipart.rs");
+        let text = snapshot("use mime_guess::Mime;\n");
+
+        // Flycheck publishes unversioned diagnostics before the file is opened.
+        session.receive(Incoming::Notification {
+            method: protocol::PUBLISH_DIAGNOSTICS.into(),
+            params: json!({
+                "uri": "file:///project/src/multipart.rs",
+                "diagnostics": [diagnostic((0, 4), (0, 14), 1, "unresolved import")]
+            }),
+        });
+        assert_eq!(session.workspace_problem_counts(), (1, 0, 0));
+
+        // Opening the file keeps those diagnostics in both per-file and workspace views.
+        session.open(file, &text);
+        assert_eq!(session.diagnostics(file, &text).len(), 1);
+        assert_eq!(session.problem_counts_of(file), (1, 0, 0));
+        assert_eq!(session.workspace_problem_counts(), (1, 0, 0));
+        assert_eq!(session.workspace_problems().len(), 1);
+
+        // Closing the file clears per-file diagnostics while keeping workspace diagnostics.
+        session.close(file);
+        assert_eq!(session.problem_counts_of(file), (0, 0, 0));
+        assert_eq!(session.workspace_problem_counts(), (1, 0, 0));
     }
 }

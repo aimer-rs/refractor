@@ -3,8 +3,20 @@
 
 use refractor_base::redraw::Redraw;
 use refractor_lsp::Item;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// Documentation state for the currently selected completion item when Alt/Option is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompletionDoc {
+    /// Waiting for `completionItem/resolve` to return documentation.
+    Loading,
+    /// Documentation (and optional resolved detail/signature) is ready for display.
+    Ready {
+        detail: Option<String>,
+        markdown: Option<String>,
+    },
+}
 
 /// A row of the window.
 pub struct Row<'a> {
@@ -156,10 +168,16 @@ impl Menu {
 pub struct MenuCell {
     menu: RefCell<Option<Menu>>,
     redraw: Redraw,
+    /// Whether the user is holding Shift to view documentation for the selected item.
+    show_docs: Cell<bool>,
+    /// Documentation state for the currently selected item.
+    doc: RefCell<Option<CompletionDoc>>,
     /// What is called with the number of the row that was clicked.
     picker: RefCell<Option<Rc<dyn Fn(usize)>>>,
     /// What is called when the menu is to go because of where it is: the editor lost focus or changed size.
     dismisser: RefCell<Option<Rc<dyn Fn()>>>,
+    /// What is called when pointer hover changes the selected row.
+    selector: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 impl MenuCell {
@@ -204,13 +222,51 @@ impl MenuCell {
     /// Selects the row `number` because the pointer is on it: the selection is one, and the pointer and the keys both move it.
     /// A row that is not there is not selected.
     pub fn hover(&self, number: usize) {
+        let mut changed = false;
         self.update(|menu| {
             if number == menu.selected() || number >= menu.len() {
                 return false;
             }
             menu.select(number);
+            changed = true;
             true
         });
+        if changed && let Some(selector) = self.selector.borrow().clone() {
+            selector();
+        }
+    }
+
+    /// Whether the documentation popup is requested (Shift held).
+    pub fn show_docs(&self) -> bool {
+        self.show_docs.get()
+    }
+
+    /// Sets whether the documentation popup is requested, redrawing when the menu is open.
+    pub fn set_show_docs(&self, show: bool) {
+        if self.show_docs.replace(show) != show && self.is_open() {
+            self.notify();
+        }
+    }
+
+    /// The documentation state for the currently selected item, if any.
+    pub fn doc(&self) -> Option<CompletionDoc> {
+        self.doc.borrow().clone()
+    }
+
+    /// Updates the documentation state for the currently selected item and redraws if it changed.
+    pub fn set_doc(&self, doc: Option<CompletionDoc>) {
+        if *self.doc.borrow() == doc {
+            return;
+        }
+        *self.doc.borrow_mut() = doc;
+        if self.is_open() {
+            self.notify();
+        }
+    }
+
+    /// Sets what is called when hovering changes the selected row.
+    pub fn on_select(&self, selector: Rc<dyn Fn()>) {
+        *self.selector.borrow_mut() = Some(selector);
     }
 
     /// Scrolls the window of the menu that is showing `rows` rows, up where negative.
@@ -299,6 +355,8 @@ mod tests {
                 extra: vec![],
             },
             resolve: None,
+            documentation: None,
+            doc_resolve: None,
             deprecated: false,
         }
     }

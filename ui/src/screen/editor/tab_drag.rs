@@ -465,13 +465,14 @@ impl EventElement for RawTabDragArea {
                 if !self.bounds.is_inside(info.x(), info.y()) {
                     return EventResult::ignored();
                 }
-                if !matches!(
-                    info.button,
-                    PointerButton::Primary | PointerButton::Secondary
-                ) {
+                if DragSession::is_active() || self.press.borrow().is_some() {
                     return EventResult::ignored();
                 }
-                if DragSession::is_active() || self.press.borrow().is_some() {
+                if info.button == PointerButton::Secondary {
+                    (self.on_right_tap)(info.pos);
+                    return EventResult::consumed().with_redraw();
+                }
+                if info.button != PointerButton::Primary {
                     return EventResult::ignored();
                 }
                 let pointer = PointerKey::new(info.source, info.id);
@@ -522,12 +523,10 @@ impl EventElement for RawTabDragArea {
                         .with_pointer_release(pointer)
                         .with_follow_up(FollowUp::DragDrop);
                 }
-                if Self::within_tap_tolerance(&press, info.pos) {
-                    match press.button {
-                        PointerButton::Primary => (self.on_tap)(),
-                        PointerButton::Secondary => (self.on_right_tap)(info.pos),
-                        _ => {}
-                    }
+                if Self::within_tap_tolerance(&press, info.pos)
+                    && press.button == PointerButton::Primary
+                {
+                    (self.on_tap)();
                 }
                 EventResult::consumed()
                     .with_redraw()
@@ -732,5 +731,65 @@ mod tests {
         );
         assert!(left.edges.contains(AutoScrollEdges::LEFT));
         assert!(target.offset_x.get() < before_left);
+    }
+
+    #[test]
+    fn right_click_on_tab_fires_on_press_down_and_not_again_on_release() {
+        use aimer::quiver::winit::dpi::PhysicalPosition;
+        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+        use aimer::{AimerApp, HeadlessOptions, SizedBox};
+
+        DragSession::cancel_any();
+        DragOverlay::hide();
+
+        let right_clicks: Rc<RefCell<Vec<Vec2d>>> = Rc::default();
+        let right_clicks_in = Rc::clone(&right_clicks);
+
+        let root_widget = TabDragArea::new(
+            None,
+            None,
+            CodeTheme::dark(),
+            || {},
+            move |pos| right_clicks_in.borrow_mut().push(pos),
+            SizedBox::new().width(120).height(34),
+        );
+
+        let mut app = AimerApp::start_headless_with(
+            root_widget,
+            HeadlessOptions {
+                size: aimer::quiver::winit::dpi::PhysicalSize::new(400, 200),
+                scale_factor: 1.0,
+            },
+        );
+        app.pump_frames(2);
+
+        let device_id = DeviceId::dummy();
+        app.send_window_event(WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(40.0, 16.0),
+        });
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Pressed,
+            button: MouseButton::Right,
+        });
+        app.pump_frames(1);
+        assert_eq!(
+            right_clicks.borrow().len(),
+            1,
+            "tab right-click menu should open immediately on press-down"
+        );
+
+        app.send_window_event(WindowEvent::MouseInput {
+            device_id,
+            state: ElementState::Released,
+            button: MouseButton::Right,
+        });
+        app.pump_frames(1);
+        assert_eq!(
+            right_clicks.borrow().len(),
+            1,
+            "releasing the right mouse button should not re-trigger the tab menu"
+        );
     }
 }

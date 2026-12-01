@@ -270,7 +270,7 @@ pub fn rust_analyzer_options(target: Option<&str>) -> Value {
             "check".to_owned(),
             json!({
                 "command": "check",
-                "workspace": false,
+                "workspace": true,
                 "allTargets": false,
             }),
         );
@@ -434,10 +434,18 @@ pub fn initialize_params_for(
                         insert_replace_support: Some(false),
                         // The path that an item is imported from is not part of its name: it is said beside it.
                         label_details_support: Some(true),
-                        // The edits of an item, such as the line that imports it, are asked for when the item is
-                        // chosen: rust-analyzer offers the items that are not in scope only to a client that says so.
+                        documentation_format: Some(vec![
+                            lsp_types::MarkupKind::Markdown,
+                            lsp_types::MarkupKind::PlainText,
+                        ]),
+                        // The edits and documentation of an item are asked for when needed: rust-analyzer
+                        // offers auto-imports and lazy docs to a client that declares resolveSupport.
                         resolve_support: Some(lsp_types::CompletionItemCapabilityResolveSupport {
-                            properties: vec!["additionalTextEdits".to_owned()],
+                            properties: vec![
+                                "documentation".to_owned(),
+                                "detail".to_owned(),
+                                "additionalTextEdits".to_owned(),
+                            ],
                         }),
                         ..Default::default()
                     }),
@@ -805,7 +813,20 @@ pub struct RawItem {
     /// What is sent to the server to ask for the other edits of an item that has them still to give: the item as
     /// far as the server needs it to know which it is. None for an item that has nothing to resolve.
     pub resolve: Option<Value>,
+    /// Markdown or plain-text documentation included directly on the completion item, if any.
+    pub documentation: Option<String>,
+    /// Payload for `completionItem/resolve` when the item carries server `data` (used lazily for
+    /// documentation when Shift is held).
+    pub doc_resolve: Option<Value>,
     pub deprecated: bool,
+}
+
+/// What the server returned for `completionItem/resolve`: additional edits, documentation, and detail.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawResolved {
+    pub edits: Vec<((Position, Position), String)>,
+    pub documentation: Option<String>,
+    pub detail: Option<String>,
 }
 
 /// What the server answered to a request for completion.
@@ -964,14 +985,25 @@ pub fn completion_result(result: Value) -> Result<Completions, String> {
     })
 }
 
-/// What the server answered when asked for the rest of an item: the edits it asks for.
-pub fn resolve_result(result: Value) -> Result<Vec<((Position, Position), String)>, String> {
+/// Extracts non-empty trimmed markdown/plain-text documentation from an LSP `Documentation` field.
+fn documentation_text(doc: Option<lsp_types::Documentation>) -> Option<String> {
+    let text = match doc? {
+        lsp_types::Documentation::String(text) => text,
+        lsp_types::Documentation::MarkupContent(content) => content.value,
+    };
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// What the server answered when asked for the rest of an item: its additional edits,
+/// documentation, and optional detail.
+pub fn resolve_result(result: Value) -> Result<RawResolved, String> {
     if result.is_null() {
-        return Ok(Vec::new());
+        return Ok(RawResolved::default());
     }
     let item: lsp_types::CompletionItem =
         serde_json::from_value(result).map_err(|error| error.to_string())?;
-    Ok(item
+    let edits = item
         .additional_text_edits
         .unwrap_or_default()
         .into_iter()
@@ -984,7 +1016,17 @@ pub fn resolve_result(result: Value) -> Result<Vec<((Position, Position), String
                 edit.new_text,
             )
         })
-        .collect())
+        .collect();
+    let documentation = documentation_text(item.documentation);
+    let detail = item
+        .detail
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    Ok(RawResolved {
+        edits,
+        documentation,
+        detail,
+    })
 }
 
 fn raw_item(item: lsp_types::CompletionItem) -> RawItem {
@@ -1058,15 +1100,22 @@ fn raw_item(item: lsp_types::CompletionItem) -> RawItem {
             .tags
             .is_some_and(|tags| tags.contains(&CompletionItemTag::DEPRECATED));
     // rust-analyzer says that an item is to be imported by listing the imports in its data. What it does not say needs
-    // nothing, and is not asked about when it is chosen.
-    let resolve = item
+    // nothing for insertion, and is not asked about unless the user asks for its documentation.
+    let documentation = documentation_text(item.documentation);
+    let has_imports = item.data.as_ref().is_some_and(|data| {
+        data.get("imports")
+            .and_then(Value::as_array)
+            .is_some_and(|imports| !imports.is_empty())
+    });
+    let payload = item
         .data
-        .filter(|data| {
-            data.get("imports")
-                .and_then(Value::as_array)
-                .is_some_and(|imports| !imports.is_empty())
-        })
         .map(|data| serde_json::json!({"label": item.label, "data": data}));
+    let resolve = has_imports.then(|| payload.clone()).flatten();
+    let doc_resolve = if documentation.is_none() {
+        payload
+    } else {
+        None
+    };
     let (label_detail, description) = item
         .label_details
         .map_or((None, None), |details| {
@@ -1080,6 +1129,8 @@ fn raw_item(item: lsp_types::CompletionItem) -> RawItem {
         label: item.label,
         kind,
         resolve,
+        documentation,
+        doc_resolve,
         label_detail: said(label_detail),
         detail: said(item.detail).or_else(|| said(description)),
         sort: item.sort_text,
@@ -1298,7 +1349,7 @@ mod tests {
         assert_eq!(item["insertReplaceSupport"], false);
         assert_eq!(
             item["resolveSupport"]["properties"],
-            json!(["additionalTextEdits"])
+            json!(["documentation", "detail", "additionalTextEdits"])
         );
         serde_json::from_value::<lsp_types::InitializeParams>(params).expect("the protocol's own");
     }
@@ -1557,13 +1608,20 @@ mod tests {
 
     #[test]
     fn the_edits_of_a_resolved_item_are_the_ones_it_asks_for() {
-        let edits = resolve_result(json!({"label": "Circle", "additionalTextEdits": [
-            {"range": range(0, 0, 0), "newText": "use shapes::Circle;\n"},
-            {"range": range(2, 1, 4), "newText": "x"}
-        ]}))
+        let resolved = resolve_result(json!({
+            "label": "Circle",
+            "detail": "pub struct Circle",
+            "documentation": {"kind": "markdown", "value": "A circle shape."},
+            "additionalTextEdits": [
+                {"range": range(0, 0, 0), "newText": "use shapes::Circle;\n"},
+                {"range": range(2, 1, 4), "newText": "x"}
+            ]
+        }))
         .unwrap();
+        assert_eq!(resolved.detail.as_deref(), Some("pub struct Circle"));
+        assert_eq!(resolved.documentation.as_deref(), Some("A circle shape."));
         assert_eq!(
-            edits,
+            resolved.edits,
             vec![
                 (
                     (
@@ -1596,10 +1654,11 @@ mod tests {
         assert!(
             resolve_result(json!({"label": "x"}))
                 .unwrap()
+                .edits
                 .is_empty(),
             "an item that asks for none"
         );
-        assert!(resolve_result(Value::Null).unwrap().is_empty());
+        assert!(resolve_result(Value::Null).unwrap().edits.is_empty());
         assert!(resolve_result(json!("nope")).is_err());
         assert_eq!(COMPLETION_RESOLVE, "completionItem/resolve");
     }

@@ -46,7 +46,20 @@ pub struct Item {
     /// What is sent to the server to have it give the other edits of the item, which it has still to say; none for
     /// an item that has nothing to resolve.
     pub resolve: Option<Value>,
+    /// Markdown or plain-text documentation included directly on the completion item, if any.
+    pub documentation: Option<String>,
+    /// Payload for `completionItem/resolve` to lazily fetch documentation when Shift is held.
+    pub doc_resolve: Option<Value>,
     pub deprecated: bool,
+}
+
+/// What the server returned when resolving a completion item: additional edits as byte ranges,
+/// plus optional documentation markdown and detail.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResolvedItem {
+    pub edits: Vec<(Range<usize>, String)>,
+    pub documentation: Option<String>,
+    pub detail: Option<String>,
 }
 
 /// The items of an answer, and whether more of the word would give others.
@@ -84,6 +97,8 @@ pub fn answer_of(found: Completions, text: &TextSnapshot, encoding: Encoding) ->
                     .collect(),
             },
             resolve: item.resolve,
+            documentation: item.documentation,
+            doc_resolve: item.doc_resolve,
             deprecated: item.deprecated,
         })
         .collect();
@@ -111,6 +126,8 @@ mod tests {
             range: None,
             extra: Vec::new(),
             resolve: None,
+            documentation: None,
+            doc_resolve: None,
             deprecated: false,
         }
     }

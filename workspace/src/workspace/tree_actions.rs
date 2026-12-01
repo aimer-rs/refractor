@@ -389,6 +389,25 @@ impl Workspace {
         }
     }
 
+    /// Shows `path` in the file tree and selects it: the folders above it are opened, and so is the folder if `path` is one, so
+    /// what is in it is shown. The tree is brought to the front of the side panel. It is not scrolled to: the tree does that for
+    /// what it moves itself. Returns `false`, and changes nothing, for a path that is not in the folder or is not there, and for
+    /// the folder itself, which is the whole tree.
+    pub fn reveal_in_tree(&mut self, path: &Path) -> bool {
+        if path == self.root || !path.starts_with(&self.root) {
+            return false;
+        }
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return false;
+        };
+        let is_dir = metadata.is_dir();
+        self.expand(if is_dir { path } else { path.parent().unwrap_or(path) });
+        self.side_panel_tab = SidePanelTab::Files;
+        self.refresh();
+        self.select_entry(path.to_path_buf(), is_dir);
+        true
+    }
+
     /// Stages `paths` on the file tree clipboard for Cut (`cut == true`) or Copy (`cut == false`).
     pub fn copy_to_clipboard(&mut self, paths: Vec<PathBuf>, cut: bool) {
         let pruned = tree_ops::prune_descendants(&paths);
@@ -935,6 +954,46 @@ mod tests {
             active.is_dirty(),
             "unsaved state is preserved across rename"
         );
+    }
+
+    #[test]
+    fn revealing_a_file_opens_the_folders_above_it_and_selects_it() {
+        let scratch = Scratch::new("ws-reveal-file");
+        let file = scratch.file("pkg/sub/mod.rs", "pub fn hi() {}");
+        let mut space = Workspace::new(scratch.0.clone());
+        space.side_panel_tab = SidePanelTab::Git;
+        assert!(space.reveal_in_tree(&file));
+        assert_eq!(space.side_panel_tab, SidePanelTab::Files);
+        assert!(space.rows().iter().any(|row| row.path == file));
+        assert!(space.is_selected(&file));
+    }
+
+    #[test]
+    fn revealing_a_folder_opens_it_as_well() {
+        let scratch = Scratch::new("ws-reveal-folder");
+        let file = scratch.file("pkg/sub/mod.rs", "pub fn hi() {}");
+        let pkg = scratch.0.join("pkg");
+        let mut space = Workspace::new(scratch.0.clone());
+        assert!(space.reveal_in_tree(&pkg));
+        assert!(
+            space.rows().iter().any(|row| row.path == pkg.join("sub")),
+            "what is in the folder is shown"
+        );
+        assert!(space.is_selected(&pkg));
+        assert!(!space.rows().iter().any(|row| row.path == file));
+    }
+
+    #[test]
+    fn what_is_outside_the_folder_or_is_not_there_is_not_revealed() {
+        let scratch = Scratch::new("ws-reveal-outside");
+        scratch.file("a.rs", "");
+        let other = Scratch::new("ws-reveal-other");
+        let elsewhere = other.file("b.rs", "");
+        let mut space = Workspace::new(scratch.0.clone());
+        assert!(!space.reveal_in_tree(&elsewhere));
+        assert!(!space.reveal_in_tree(&scratch.0.join("missing.rs")));
+        assert!(!space.reveal_in_tree(&scratch.0), "the folder itself is the whole tree");
+        assert!(!space.is_selected(&elsewhere));
     }
 
     #[test]

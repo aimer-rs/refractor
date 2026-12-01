@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use aimer::time::{Duration, Instant};
@@ -14,9 +13,9 @@ use aimer::input::TextEditingController;
 use serde_json::Value;
 
 use super::config::ServerConfig;
-use super::items::{Answer, Hover};
+use super::items::{Answer, Hover, ResolvedItem};
 use super::position::{self, Position};
-use super::problems::{Problem, problems_of};
+use super::problems::{FileProblems, Problem, problems_of};
 use super::process::{Event, Mailbox, Server};
 use super::protocol::Place;
 use super::session::{Session, Status};
@@ -433,6 +432,54 @@ impl Core {
         problems_of(&diagnostics, &value)
     }
 
+    /// `(errors, warnings, weak)` for the open file `path` without allocating.
+    pub fn problem_counts(&self, path: &Path) -> (usize, usize, usize) {
+        self.session
+            .as_ref()
+            .map_or((0, 0, 0), |session| session.problem_counts_of(path))
+    }
+
+    /// All problems the server knows across the workspace, grouped by file, worst first.
+    pub fn project_problems(&self) -> Vec<FileProblems> {
+        self.session
+            .as_ref()
+            .map_or_else(Vec::new, Session::workspace_problems)
+    }
+
+    /// `(errors, warnings, weak)` across all workspace files known to this server without allocating.
+    pub fn project_problem_counts(&self) -> (usize, usize, usize) {
+        self.session
+            .as_ref()
+            .map_or((0, 0, 0), Session::workspace_problem_counts)
+    }
+
+    /// Workspace-wide status summary for this server if it has started or failed to start.
+    pub fn workspace_summary(&self) -> Option<Summary> {
+        if let Some(why) = &self.start_error {
+            return Some(Summary {
+                server: self.config.id.clone(),
+                status: Some(Status::Failed(why.clone())),
+                progress: None,
+                progress_percentage: None,
+                fill_pending: false,
+                errors: 0,
+                warnings: 0,
+            });
+        }
+        let session = self.session.as_ref()?;
+        let (errors, warnings, _) = session.workspace_problem_counts();
+        let shown = session.shown_progress(Instant::now());
+        Some(Summary {
+            server: self.config.id.clone(),
+            status: Some(session.status().clone()),
+            progress: shown.as_ref().map(|shown| shown.label.clone()),
+            progress_percentage: shown.as_ref().and_then(|shown| shown.percentage),
+            fill_pending: shown.as_ref().is_some_and(|shown| shown.fill_pending),
+            errors,
+            warnings,
+        })
+    }
+
     /// Asks the server what could be put at the caret of the file `path`. The server is told of the edits first, so
     /// that it is asked about the text as it is. None where it cannot be asked.
     pub fn complete(&mut self, path: &Path) -> Option<i64> {
@@ -583,7 +630,7 @@ impl Core {
     }
 
     /// The answers to the requests for the rest of an item that came, which are not given again.
-    pub fn take_resolved(&mut self) -> Vec<(i64, Option<Vec<(Range<usize>, String)>>)> {
+    pub fn take_resolved(&mut self) -> Vec<(i64, Option<ResolvedItem>)> {
         self.session
             .as_mut()
             .map_or_else(Vec::new, Session::take_resolved)
@@ -1500,12 +1547,12 @@ mod tests {
         let waited = aimer::time::Instant::now() + Duration::from_secs(30);
         let edits = loop {
             core.receive();
-            if let Some((_, edits)) = core
+            if let Some((_, resolved)) = core
                 .take_resolved()
                 .into_iter()
                 .find(|(wanted, _)| *wanted == id)
             {
-                break edits.expect("the server answers");
+                break resolved.expect("the server answers").edits;
             }
             assert!(
                 aimer::time::Instant::now() < waited,

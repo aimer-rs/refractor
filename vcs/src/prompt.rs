@@ -473,6 +473,7 @@ mod tests {
             remote: "origin".to_string(),
             remote_branch: "origin/feature".to_string(),
             commits: vec![],
+            behind: 0,
         };
 
         prompt.open_push(info.clone());

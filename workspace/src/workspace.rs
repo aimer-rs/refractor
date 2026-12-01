@@ -17,7 +17,7 @@ use refractor_text::find::FindState;
 use refractor_text::file_sync::FileSync;
 use refractor_git::{self as git, Change};
 use refractor_text::go_to_line::GoToLinePrompt;
-use refractor_lsp::{Lsp, Place, Problem, Summary};
+use refractor_lsp::{FileProblems, Lsp, Place, Problem, Summary};
 use crate::lsp_notice::LspNotice;
 use crate::notifications::{Level, NotificationId, Notifications};
 use crate::recent_workspaces::RecentWorkspaces;
@@ -62,6 +62,14 @@ pub enum SidePanelTab {
     #[default]
     Files,
     Git,
+}
+
+/// Which scope the Problems panel displays (`CmdOrCtrl+P` for File, `CmdOrCtrl+Shift+P` for Project).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProblemsTab {
+    #[default]
+    File,
+    Project,
 }
 
 /// The state of the editor, shared by the file tree, the tabs and the editor. It is cloned cheaply:
@@ -109,6 +117,8 @@ pub struct Workspace {
     lsp: Lsp,
     /// Whether the panel of problems is open under the editor.
     pub problems_open: bool,
+    /// Which scope the Problems panel is showing (`File` or `Project`).
+    pub problems_tab: ProblemsTab,
     /// Whether the embedded terminal panel is open under the editor.
     pub terminal_open: bool,
     /// Whether the Git Log panel is open under the editor.
@@ -129,6 +139,8 @@ pub struct Workspace {
     file_sync: Rc<FileSync>,
     /// Watches the workspace folder on a background thread for externally created, modified, or deleted files.
     workspace_watch: Rc<WorkspaceWatch>,
+    /// Ensures only one `Session::keep` background loop is spawned for this workspace store.
+    session_keeper_started: Rc<std::cell::Cell<bool>>,
     /// The entry last clicked or right-clicked in the file tree, `(path, is_dir)`: used as the Shift-click anchor and by File menu commands.
     pub selected_entry: Option<(PathBuf, bool)>,
     /// The active cursor row in the file tree for keyboard navigation and Shift-range extension.
@@ -191,6 +203,7 @@ impl Workspace {
             next_id: 1,
             lsp,
             problems_open: false,
+            problems_tab: ProblemsTab::File,
             terminal_open: false,
             git_log_open: false,
             terminals: TerminalStore::new(),
@@ -201,6 +214,7 @@ impl Workspace {
             auto_save: AutoSave::new(),
             file_sync: FileSync::new(),
             workspace_watch: WorkspaceWatch::new(),
+            session_keeper_started: Rc::new(std::cell::Cell::new(false)),
             selected_entry: None,
             tree_cursor: None,
             selected_entries: HashSet::new(),
@@ -247,6 +261,7 @@ impl Workspace {
             next_id: 1,
             lsp,
             problems_open: false,
+            problems_tab: ProblemsTab::File,
             terminal_open: false,
             git_log_open: false,
             terminals: TerminalStore::new(),
@@ -257,6 +272,7 @@ impl Workspace {
             auto_save: AutoSave::new(),
             file_sync: FileSync::new(),
             workspace_watch: WorkspaceWatch::new(),
+            session_keeper_started: Rc::new(std::cell::Cell::new(false)),
             selected_entry: None,
             tree_cursor: None,
             selected_entries: HashSet::new(),
@@ -291,6 +307,7 @@ impl Workspace {
     /// Returns to the `Workspaces` welcome screen, closing open documents and panels.
     pub fn close_workspace(&mut self) {
         self.has_workspace = false;
+        self.root = PathBuf::new();
         self.documents.clear();
         self.active = None;
         self.pinned.clear();
@@ -299,6 +316,7 @@ impl Workspace {
         self.diff_open = false;
         self.diff_session = None;
         self.problems_open = false;
+        self.problems_tab = ProblemsTab::File;
         self.terminal_open = false;
         self.git_log_open = false;
         self.pending_terminal_close = None;
@@ -439,11 +457,21 @@ impl Workspace {
         folders
     }
 
+    /// Claims the single background session-keeper slot for this workspace store.
+    pub(crate) fn claim_session_keeper(&self) -> bool {
+        !self.session_keeper_started.replace(true)
+    }
+
     /// Opens `folders` in the tree, keeping the ones that are open already. A path that is not a folder inside the root any more is
     /// left out: what was remembered may have been moved or deleted since.
     pub fn restore_expanded(&mut self, folders: impl IntoIterator<Item = PathBuf>) {
         let before = self.expanded.len();
         for folder in folders {
+            let folder = if folder.starts_with(&self.root) {
+                folder
+            } else {
+                std::fs::canonicalize(&folder).unwrap_or(folder)
+            };
             if folder != self.root && folder.starts_with(&self.root) && folder.is_dir() {
                 self.expanded.insert(folder);
             }
@@ -791,9 +819,30 @@ impl Workspace {
         self.lsp.target()
     }
 
+    /// Workspace-wide language server summary, independent of whether the active tab is supported.
+    pub fn lsp_workspace_summary(&self) -> Option<Summary> {
+        self.lsp.workspace_summary()
+    }
+
     /// Opens the panel of problems if it is shut, and shuts it if it is open.
     pub fn toggle_problems(&mut self) {
         self.problems_open = !self.problems_open;
+    }
+
+    /// Opens the Problems panel on `tab`, or closes it if already open on `tab`.
+    pub fn toggle_problems_tab(&mut self, tab: ProblemsTab) {
+        if self.problems_open && self.problems_tab == tab {
+            self.problems_open = false;
+        } else {
+            self.problems_open = true;
+            self.problems_tab = tab;
+        }
+    }
+
+    /// Selects `tab` in the Problems panel and ensures the panel is open.
+    pub fn select_problems_tab(&mut self, tab: ProblemsTab) {
+        self.problems_tab = tab;
+        self.problems_open = true;
     }
 
     /// Shuts the panel of problems.
@@ -995,7 +1044,7 @@ impl Workspace {
     /// The problems of the document being edited, worst first, while the panel that shows them is open. Finding
     /// them copies the text a time, so while the panel is shut there are none to find.
     pub fn problems(&self) -> Vec<Problem> {
-        if !self.problems_open {
+        if !self.problems_open || self.problems_tab != ProblemsTab::File {
             return Vec::new();
         }
         match self
@@ -1005,6 +1054,36 @@ impl Workspace {
             Some(document) => self.lsp.problems(&document.path),
             None => Vec::new(),
         }
+    }
+
+    /// All problems across the workspace, grouped by file, while the panel is open on the Project tab.
+    pub fn project_problems(&self) -> Vec<FileProblems> {
+        if !self.problems_open || self.problems_tab != ProblemsTab::Project {
+            return Vec::new();
+        }
+        self.lsp.project_problems()
+    }
+
+    /// `(errors, warnings, weak)` for the active file, when the Problems panel is open.
+    pub fn file_problem_counts(&self) -> (usize, usize, usize) {
+        if !self.problems_open {
+            return (0, 0, 0);
+        }
+        match self
+            .active_document()
+            .filter(|document| self.lsp.supports(&document.path))
+        {
+            Some(document) => self.lsp.problem_counts(&document.path),
+            None => (0, 0, 0),
+        }
+    }
+
+    /// `(errors, warnings, weak)` across all workspace files, when the Problems panel is open.
+    pub fn project_problem_counts(&self) -> (usize, usize, usize) {
+        if !self.problems_open {
+            return (0, 0, 0);
+        }
+        self.lsp.project_problem_counts()
     }
 
     /// Whether the file `path` is open and has changes that are not saved.
@@ -1048,6 +1127,13 @@ impl Workspace {
     /// a while: the workspace has to be touched again then, whether or not the server says anything (see [`notifier`]).
     pub fn lsp_notice_is_settling(&self) -> bool {
         self.lsp_notice.is_settling()
+    }
+
+    /// How long until the rest of the language server that is going on has lasted long enough to end the notification of its start, if
+    /// there is one: see [`LspNotice::settles_in`].
+    pub fn lsp_notice_settles_in(&self) -> Option<Duration> {
+        self.lsp_notice
+            .settles_in(aimer::time::Instant::now())
     }
 
     /// Whether a job of the language server that says how far it is has begun and is not shown as a fill yet, which it is once it has
@@ -1193,10 +1279,24 @@ pub fn notifier(handle: &ProviderHandle<Workspace>) -> Rc<dyn Fn()> {
             fill_pending = space.lsp_fill_pending();
         });
         if settling && !looking_again.replace(true) {
-            look_again_later(&handle, LspNotice::SETTLE + Duration::from_millis(100), Rc::clone(&looking_again));
+            look_again_later(
+                &handle,
+                LspNotice::SETTLE + Duration::from_millis(100),
+                Rc::clone(&looking_again),
+                |space| space.lsp_notice_settles_in().map(|wait| wait + Duration::from_millis(100)),
+            );
         }
         if fill_pending && !waiting_for_fill.replace(true) {
-            look_again_later(&handle, refractor_lsp::FILL_AFTER + Duration::from_millis(50), Rc::clone(&waiting_for_fill));
+            look_again_later(
+                &handle,
+                refractor_lsp::FILL_AFTER + Duration::from_millis(50),
+                Rc::clone(&waiting_for_fill),
+                |space| {
+                    space
+                        .lsp_fill_pending()
+                        .then_some(refractor_lsp::FILL_AFTER + Duration::from_millis(50))
+                },
+            );
         }
     })
 }
@@ -1204,7 +1304,17 @@ pub fn notifier(handle: &ProviderHandle<Workspace>) -> Rc<dyn Fn()> {
 /// A server at rest says nothing, and a job that has not gone on long enough to be shown as a fill says nothing more of that, so what
 /// ends the notification of its start and what turns its bar into a fill is time: the workspace is touched once it has passed
 /// (for the first, see [`LspNotice::SETTLE`]).
-fn look_again_later(handle: &ProviderHandle<Workspace>, after: Duration, waiting: Rc<std::cell::Cell<bool>>) {
+///
+/// What was waited for may have been broken and begun again meanwhile (a check that starts while the server was at rest), so the look
+/// that finds it not over asks `next` how long to wait for the next one, and goes on until `next` says there is nothing to wait for.
+/// `waiting` is set until then, which is what keeps a second wait from being begun beside this one; nothing else touches the workspace
+/// once the server has nothing more to say, so a wait that ended with the notification still going on would leave it so.
+fn look_again_later(
+    handle: &ProviderHandle<Workspace>,
+    mut after: Duration,
+    waiting: Rc<std::cell::Cell<bool>>,
+    next: impl Fn(&Workspace) -> Option<Duration> + 'static,
+) {
     let Some(venus) = Venus::current() else {
         waiting.set(false);
         return;
@@ -1212,9 +1322,19 @@ fn look_again_later(handle: &ProviderHandle<Workspace>, after: Duration, waiting
     let handle = handle.clone();
     let sleeper = venus.clone();
     venus.spawn(async move {
-        let _ = sleeper.sleep(after).await;
+        loop {
+            let _ = sleeper.sleep(after).await;
+            let mut again = None;
+            handle.update(|space| {
+                space.touch();
+                again = next(space);
+            });
+            match again {
+                Some(wait) => after = wait,
+                None => break,
+            }
+        }
         waiting.set(false);
-        handle.update(|space| space.touch());
     });
 }
 
@@ -1468,6 +1588,7 @@ pub fn explicit_root(argument: Option<PathBuf>, variable: Option<PathBuf>) -> Op
         .into_iter()
         .flatten()
         .find(|path| path.is_dir())
+        .map(|path| std::fs::canonicalize(&path).unwrap_or(path))
 }
 
 /// Opens `root` in the current window: records it in recent workspaces, sets `root`, restores its
@@ -1476,6 +1597,7 @@ pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
     if !root.is_dir() {
         return;
     }
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
     RecentWorkspaces::record_and_save(&root);
     store.update(|space| {
         space.documents.clear();
@@ -1745,6 +1867,37 @@ mod tests {
         space.close(id);
         assert!(space.problems_open);
         assert!(space.problems().is_empty(), "no document, no problems");
+    }
+
+    #[test]
+    fn problems_tabs_switch_when_open_on_other_tab_and_toggle_closed_when_pressed_again() {
+        let scratch = Scratch::new("problems-tabs");
+        let mut space = workspace(&scratch);
+        assert!(!space.problems_open);
+        assert_eq!(space.problems_tab, ProblemsTab::File);
+
+        // Cmd+Shift+P opens directly to Project tab.
+        space.toggle_problems_tab(ProblemsTab::Project);
+        assert!(space.problems_open);
+        assert_eq!(space.problems_tab, ProblemsTab::Project);
+
+        // Cmd+P switches to File tab without closing.
+        space.toggle_problems_tab(ProblemsTab::File);
+        assert!(space.problems_open);
+        assert_eq!(space.problems_tab, ProblemsTab::File);
+
+        // Cmd+P again closes the panel.
+        space.toggle_problems_tab(ProblemsTab::File);
+        assert!(!space.problems_open);
+
+        // select_problems_tab opens and picks the tab.
+        space.select_problems_tab(ProblemsTab::Project);
+        assert!(space.problems_open);
+        assert_eq!(space.problems_tab, ProblemsTab::Project);
+
+        // Cmd+Shift+P again closes the panel.
+        space.toggle_problems_tab(ProblemsTab::Project);
+        assert!(!space.problems_open);
     }
 
     #[cfg(not(windows))]
@@ -2353,5 +2506,25 @@ mod tests {
             space.settings_active(),
             "the tab being shown is still shown"
         );
+    }
+
+    #[test]
+    fn explicit_root_canonicalizes_equivalent_directory_paths() {
+        let scratch = Scratch::new("explicit-norm");
+        let canonical = std::fs::canonicalize(&scratch.0).expect("canonicalizes");
+        assert_eq!(
+            explicit_root(Some(scratch.0.join(".")), None),
+            Some(canonical)
+        );
+    }
+
+    #[test]
+    fn restore_expanded_accepts_non_canonical_folder_paths() {
+        let scratch = Scratch::new("restore-norm");
+        scratch.file("src/main.rs", "fn main() {}\n");
+        let canonical_root = std::fs::canonicalize(&scratch.0).expect("canonicalizes");
+        let mut space = Workspace::new(canonical_root.clone());
+        space.restore_expanded([scratch.0.join(".").join("src")]);
+        assert_eq!(space.expanded_folders(), vec![canonical_root.join("src")]);
     }
 }

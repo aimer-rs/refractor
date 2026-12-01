@@ -29,6 +29,8 @@ pub fn rust_keywords() -> Vec<Item> {
                 extra: Vec::new(),
             },
             resolve: None,
+            documentation: None,
+            doc_resolve: None,
             deprecated: false,
         })
         .collect()

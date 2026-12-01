@@ -35,10 +35,10 @@ pub use self::core::Summary;
 pub use self::fix::CodeFix;
 pub use self::format::format_external;
 pub use self::inlay::Hint;
-pub use self::items::{Answer, Edit, Hover, Item};
+pub use self::items::{Answer, Edit, Hover, Item, ResolvedItem};
 pub use self::lens::{Lens, LensLoad};
 pub use self::position::Position;
-pub use self::problems::{Problem, Weight};
+pub use self::problems::{FileProblems, Problem, ProjectProblem, Weight};
 pub use self::protocol::WorkspaceEdit;
 pub use self::protocol::{
     HintKind, ItemKind, Legend, Place, Severity, SignatureHelp, Symbol, SymbolKind, WatchEventKind,

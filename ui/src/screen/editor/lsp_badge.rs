@@ -2,13 +2,9 @@
 //! a check when it has nothing to say against it, the count of its errors and the count of its warnings, and a
 //! spinner while the server is still starting or working.
 
-use crate::components::spinner::Spinner;
-use refractor_workspace::workspace::{
-    FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
-};
-use refractor_lsp::{Status, Summary};
 use crate::components::icon::icon_stroked;
 use crate::components::pad::pad;
+use crate::components::spinner::Spinner;
 use crate::fonts;
 use crate::theme::CodeTheme;
 use aimer::animation::{
@@ -19,12 +15,16 @@ use aimer::console::cursor::{CursorIcon, set_cursor};
 use aimer::decoration::BoxDecoration;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
-use aimer::style::{BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, Theme};
+use aimer::style::{BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, TextAlign, Theme};
 use aimer::time::{Duration, Instant};
 use aimer::{
     AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Positioned,
     ProviderContext, ProviderHandle, Row, SizedBox, Stack, State as WidgetState, StateUpdater,
     StateView, StatefulWidget, StatelessWidget, StaticSvg, Text, Venus, Widget, ZeroSizedBox,
+};
+use refractor_lsp::{Status, Summary};
+use refractor_workspace::workspace::{
+    FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
 };
 use std::cell::Cell;
 use std::f32::consts::TAU;
@@ -223,9 +223,9 @@ const INSET: u32 = (SIZE - ICON) / 2;
 /// Generous width per bold digit so counts never clip against the card border.
 const DIGIT: u32 = 11;
 /// The space between an icon and its count.
-const COUNT_GAP: u32 = 5;
+const COUNT_GAP: u32 = 2;
 /// Horizontal padding inside a counted card.
-const CARD_PAD_H: u32 = 8;
+const CARD_PAD_H: u32 = 2;
 /// Extra horizontal allowance for the 1px border on both sides and bold font side-bearings.
 const CARD_BORDER_EXTRA: u32 = 8;
 /// Horizontal gap (logical px) between cards in the row.
@@ -237,7 +237,7 @@ const CARD_TINT_HOVERED: f32 = 0.48;
 const CARD_BORDER: f32 = 0.55;
 const CARD_BORDER_HOVERED: f32 = 0.75;
 /// Where the card row floats over the pane: from its top and from its right.
-pub const TOP: u32 = 16;
+pub const TOP: u32 = 10;
 pub const RIGHT: u32 = 10;
 
 /// Total logical width of the horizontal row of `cards` separated by [`CARD_GAP`].
@@ -276,9 +276,9 @@ pub fn covered(pane_width: f32) -> Vec<(f32, f32, f32, f32)> {
 /// Duration of item move, enter, and exit animations (at least 400ms).
 const ITEM_ANIM_DURATION: Duration = Duration::from_millis(320);
 /// Delay before showing the spinner card on transient Ready -> Busy checks (e.g. instant check on save).
-const BUSY_DEBOUNCE: Duration = Duration::from_millis(320);
+const BUSY_DEBOUNCE: Duration = Duration::from_millis(220);
 /// Delay before dropping error/warning counts on the same document so short edits or checks do not flicker.
-const COUNT_DEBOUNCE: Duration = Duration::from_millis(450);
+const COUNT_DEBOUNCE: Duration = Duration::from_millis(350);
 /// Horizontal move distance (logical px) for entering and exiting cards.
 const MOVE_OFFSET: f32 = 0.0;
 
@@ -393,15 +393,17 @@ pub struct LspBadge;
 
 impl StatelessWidget for LspBadge {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
-        let (doc_id, look, activity, needs_reload) = ctx
-            .select::<Workspace, (Option<u64>, Option<Look>, Option<FileActivity>, bool)>(|space| {
-                (
-                    space.active_document().map(|doc| doc.id),
-                    space.lsp_summary().as_ref().and_then(look_of),
-                    space.file_activity(),
-                    space.needs_manifest_reload(),
-                )
-            });
+        let (doc_id, look, activity, needs_reload) =
+            ctx.select::<Workspace, (Option<u64>, Option<Look>, Option<FileActivity>, bool)>(
+                |space| {
+                    (
+                        space.active_document().map(|doc| doc.id),
+                        space.lsp_summary().as_ref().and_then(look_of),
+                        space.file_activity(),
+                        space.needs_manifest_reload(),
+                    )
+                },
+            );
         AnimatedMark::new(doc_id, look, activity).needs_reload(needs_reload)
     }
 }
@@ -642,11 +644,8 @@ impl AnimatedMarkState {
 
 impl WidgetState<AnimatedMark> for AnimatedMarkState {
     fn create(widget: AnimatedMark) -> Self {
-        let segments = segments_of_with_reload(
-            widget.look.as_ref(),
-            widget.activity,
-            widget.needs_reload,
-        );
+        let segments =
+            segments_of_with_reload(widget.look.as_ref(), widget.activity, widget.needs_reload);
         let slots = target_offsets(&segments)
             .into_iter()
             .map(|(segment, right)| AnimatedSlot::settled(segment, right))
@@ -831,7 +830,10 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
             Some(seg) => Column::new()
                 .horizontal_alignment(BoxAlignment::End)
                 .gaps(LayoutSpacing::all(6))
-                .children([badge_row.boxed(), badge_tooltip(tooltip_of(seg), &theme).boxed()])
+                .children([
+                    badge_row.boxed(),
+                    badge_tooltip(tooltip_of(seg), &theme).boxed(),
+                ])
                 .notype(),
             None => badge_row,
         }
@@ -905,10 +907,12 @@ fn part(segment: Segment, theme: &CodeTheme) -> AnyWidget {
     let counted = |glyph, color: aimer::Color, count: usize| {
         Row::new()
             .vertical_alignment(BoxAlignment::Center)
+            .horizontal_alignment(BoxAlignment::Center)
             .gaps(LayoutSpacing::all(COUNT_GAP))
             .children([
                 icon_stroked(glyph, ICON, color, 2.0).boxed(),
                 Text::new(count.to_string())
+                    .text_align(TextAlign::MidLeft )
                     .text_style(
                         fonts::ui()
                             .font_size(13)
@@ -933,17 +937,17 @@ fn part(segment: Segment, theme: &CodeTheme) -> AnyWidget {
 /// Static hard-drive body shared by Lucide's `hard-drive-upload` and `hard-drive-download` icons.
 static HARD_DRIVE_BODY: StaticSvg = StaticSvg::new(
     "hard-drive-body",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z"/><path d="M6 18h.01"/><path d="M10 18h.01"/></svg>"#,
+    include_str!("../../../../assets/hard_drive_body.svg"),
 );
 /// Arrow part of Lucide's `hard-drive-upload` icon (animated upward on external file sync).
 static HARD_DRIVE_UPLOAD_ARROW: StaticSvg = StaticSvg::new(
     "hard-drive-upload-arrow",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 6-4-4-4 4"/><path d="M12 2v8"/></svg>"#,
+    include_str!("../../../../assets/hard_drive_upload.svg"),
 );
 /// Arrow part of Lucide's `hard-drive-download` icon (animated downward on file save).
 static HARD_DRIVE_DOWNLOAD_ARROW: StaticSvg = StaticSvg::new(
     "hard-drive-download-arrow",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v8"/><path d="m16 6-4 4-4-4"/></svg>"#,
+    include_str!("../../../../assets/hard_drive_download.svg"),
 );
 
 /// Maximum vertical travel (logical px) for the moving arrow above the static hard-drive body.

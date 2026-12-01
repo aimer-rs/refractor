@@ -2,9 +2,11 @@
 //! shows. The language server says where each is as bytes of the text; here each is given the line and the
 //! column a person counts, and the list is put in order.
 
+use std::path::{Path, PathBuf};
+
 use aimer::input::TextEditingValue;
 
-use super::protocol::Severity;
+use super::protocol::{Place, Reported, Severity};
 use super::session::Diagnostic;
 
 /// How much a problem weighs, which is what the list is sorted by: the worst first.
@@ -48,16 +50,91 @@ pub struct Problem {
     pub at: usize,
 }
 
+/// The first non-empty trimmed line of a diagnostic message, for single-line list rows.
+fn first_non_empty_line(message: &str) -> &str {
+    message
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+}
+
 impl Problem {
     /// The first line of the message that has anything in it: a message can be many lines, and a row of a list
     /// has room for one.
     pub fn headline(&self) -> &str {
-        self.message
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("")
+        first_non_empty_line(&self.message)
     }
+}
+
+/// One problem in a project file, with its LSP location so clicking it can open the file and jump
+/// to it without reading unopened files from disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectProblem {
+    pub weight: Weight,
+    pub message: String,
+    /// The server's name for the kind of problem, such as an error number.
+    pub code: Option<String>,
+    /// 1-based line and column for display.
+    pub line: usize,
+    pub column: usize,
+    /// Exact LSP location for navigation via `Workspace::go_to_place`.
+    pub place: Place,
+}
+
+impl ProjectProblem {
+    /// The first non-empty line of the message, for a single-line row.
+    pub fn headline(&self) -> &str {
+        first_non_empty_line(&self.message)
+    }
+}
+
+/// All problems of one file in the project, sorted worst first and then in the order of the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileProblems {
+    pub path: PathBuf,
+    pub problems: Vec<ProjectProblem>,
+}
+
+impl FileProblems {
+    /// The worst weight among this file's problems, if any.
+    pub fn worst_weight(&self) -> Option<Weight> {
+        self.problems.iter().map(|problem| problem.weight).min()
+    }
+}
+
+/// Builds the sorted list of [`ProjectProblem`]s for `path` from raw LSP [`Reported`] diagnostics.
+pub fn project_problems_of<'a>(
+    path: &Path,
+    reported: impl IntoIterator<Item = &'a Reported>,
+) -> Vec<ProjectProblem> {
+    let mut problems: Vec<ProjectProblem> = reported
+        .into_iter()
+        .map(|item| ProjectProblem {
+            weight: item.severity.into(),
+            message: item.message.clone(),
+            code: item.code.clone(),
+            line: item.range.0.line as usize + 1,
+            column: item.range.0.character as usize + 1,
+            place: Place {
+                path: path.to_path_buf(),
+                at: item.range.0,
+                end: item.range.1,
+            },
+        })
+        .collect();
+    problems.sort_by(|a, b| {
+        (a.weight, a.line, a.column, &a.message).cmp(&(b.weight, b.line, b.column, &b.message))
+    });
+    problems
+}
+
+/// Sorts file groups worst-problem first, then alphabetically by path for deterministic order.
+pub fn sort_file_problems(files: &mut [FileProblems]) {
+    files.sort_by(|a, b| {
+        (a.worst_weight().unwrap_or(Weight::Weak), &a.path)
+            .cmp(&(b.worst_weight().unwrap_or(Weight::Weak), &b.path))
+    });
 }
 
 /// The problems that `diagnostics` are of the text `value`, worst first, and in the order of the text among
@@ -245,5 +322,76 @@ mod tests {
         );
         assert_eq!(make("").headline(), "");
         assert_eq!(make("\n\n").headline(), "");
+    }
+
+    #[test]
+    fn project_problems_sort_worst_first_then_position_and_file_groups_sort_worst_first_then_path() {
+        use crate::position::Position;
+
+        let make_reported = |line: u32, character: u32, severity: Severity, message: &str| Reported {
+            range: (
+                Position { line, character },
+                Position {
+                    line,
+                    character: character + 1,
+                },
+            ),
+            severity,
+            message: message.to_owned(),
+            code: None,
+            unused: false,
+        };
+
+        let a_path = Path::new("/project/src/a.rs");
+        let b_path = Path::new("/project/src/b.rs");
+        let a_problems = project_problems_of(
+            a_path,
+            &[
+                make_reported(4, 2, Severity::Warning, "warn"),
+                make_reported(1, 0, Severity::Hint, "hint"),
+            ],
+        );
+        assert_eq!(
+            a_problems
+                .iter()
+                .map(|p| (p.weight, p.line, p.column, p.headline()))
+                .collect::<Vec<_>>(),
+            vec![
+                (Weight::Warning, 5, 3, "warn"),
+                (Weight::Weak, 2, 1, "hint"),
+            ]
+        );
+
+        let b_problems = project_problems_of(
+            b_path,
+            &[
+                make_reported(9, 4, Severity::Error, "second err"),
+                make_reported(2, 1, Severity::Error, "first err"),
+            ],
+        );
+        assert_eq!(
+            b_problems
+                .iter()
+                .map(|p| (p.line, p.column, p.headline()))
+                .collect::<Vec<_>>(),
+            vec![(3, 2, "first err"), (10, 5, "second err")]
+        );
+
+        let mut files = vec![
+            FileProblems {
+                path: a_path.to_path_buf(),
+                problems: a_problems,
+            },
+            FileProblems {
+                path: b_path.to_path_buf(),
+                problems: b_problems,
+            },
+        ];
+        sort_file_problems(&mut files);
+        assert_eq!(
+            files.iter().map(|f| f.path.as_path()).collect::<Vec<_>>(),
+            vec![b_path, a_path],
+            "file with errors sorts before file with only warnings"
+        );
     }
 }

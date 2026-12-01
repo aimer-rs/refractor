@@ -113,16 +113,25 @@ impl State<FileTree> for FileTreeState {
         let blank_store = store.clone();
         let blank_focus = focus.clone();
         let blank = GestureDetector::new()
-            .on_gesture(move |event: GestureEvent| {
-                if let GestureEvent::Tap { pointer } = event {
+            .on_gesture(move |event: GestureEvent| match event {
+                GestureEvent::TapDown { pointer }
+                    if pointer.button == PointerButton::Secondary =>
+                {
                     request_tree_focus(&blank_focus);
                     if !blank_store.read().selected_entries.is_empty() {
                         blank_store.update(|space| space.clear_selection());
                     }
-                    if pointer.button == PointerButton::Secondary {
-                        show_tree_menu(theme, pointer.pos, None, blank_store.clone());
+                    show_tree_menu(theme, pointer.pos, None, blank_store.clone());
+                }
+                GestureEvent::Tap { pointer }
+                    if pointer.button != PointerButton::Secondary =>
+                {
+                    request_tree_focus(&blank_focus);
+                    if !blank_store.read().selected_entries.is_empty() {
+                        blank_store.update(|space| space.clear_selection());
                     }
                 }
+                _ => {}
             })
             .child(
                 SizedBox::new()

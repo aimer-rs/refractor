@@ -8,7 +8,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,10 +20,10 @@ use refractor_base::settings::Settings;
 
 use super::config::ServerConfig;
 use super::core::{Core, Link, Starter, Summary};
-use super::items::{Answer, Hover};
+use super::items::{Answer, Hover, ResolvedItem};
 use super::locate;
 use super::position::{self, Position};
-use super::problems::Problem;
+use super::problems::{FileProblems, Problem, sort_file_problems};
 use super::process::{Event, Mailbox, Server};
 use super::protocol::{Place, WatchEventKind};
 use super::session::Status;
@@ -60,7 +59,7 @@ struct ServerSlot {
     /// The request for hover info that is waiting for its answer (one at a time).
     hovering: Option<(i64, Box<dyn FnOnce(Option<Hover>)>)>,
     /// The request for completion resolve that is waiting for its answer (one at a time).
-    resolving: Option<(i64, Box<dyn FnOnce(Option<Vec<(Range<usize>, String)>>)>)>,
+    resolving: Option<(i64, Box<dyn FnOnce(Option<ResolvedItem>)>)>,
     /// Generic requests made by method name, keyed by this server's local JSON-RPC request id.
     asking: HashMap<i64, Box<dyn FnOnce(Option<serde_json::Value>)>>,
 }
@@ -585,7 +584,7 @@ impl Lsp {
         &self,
         path: &Path,
         item: &serde_json::Value,
-        done: impl FnOnce(Option<Vec<(Range<usize>, String)>>) + 'static,
+        done: impl FnOnce(Option<ResolvedItem>) + 'static,
     ) {
         let Some(idx) = self.shared.server_index(path) else {
             done(None);
@@ -807,6 +806,88 @@ impl Lsp {
             return Vec::new();
         };
         self.shared.servers.borrow()[idx].core.problems(path)
+    }
+
+    /// `(errors, warnings, weak)` for the open file `path` without allocating.
+    pub fn problem_counts(&self, path: &Path) -> (usize, usize, usize) {
+        let Some(idx) = self.shared.server_index(path) else {
+            return (0, 0, 0);
+        };
+        self.shared.servers.borrow()[idx].core.problem_counts(path)
+    }
+
+    /// All problems found across the workspace by every configured language server, grouped by file,
+    /// worst first.
+    pub fn project_problems(&self) -> Vec<FileProblems> {
+        if self.shared.off {
+            return Vec::new();
+        }
+        let servers = self.shared.servers.borrow();
+        let mut by_path: HashMap<PathBuf, Vec<super::problems::ProjectProblem>> = HashMap::new();
+        for slot in servers.iter() {
+            for group in slot.core.project_problems() {
+                by_path
+                    .entry(group.path)
+                    .or_default()
+                    .extend(group.problems);
+            }
+        }
+        let mut files: Vec<FileProblems> = by_path
+            .into_iter()
+            .map(|(path, mut problems)| {
+                problems.sort_by(|a, b| {
+                    (a.weight, a.line, a.column, &a.message)
+                        .cmp(&(b.weight, b.line, b.column, &b.message))
+                });
+                FileProblems { path, problems }
+            })
+            .collect();
+        sort_file_problems(&mut files);
+        files
+    }
+
+    /// `(errors, warnings, weak)` across all workspace files across all language servers.
+    pub fn project_problem_counts(&self) -> (usize, usize, usize) {
+        if self.shared.off {
+            return (0, 0, 0);
+        }
+        self.shared
+            .servers
+            .borrow()
+            .iter()
+            .fold((0, 0, 0), |(e, w, weak), slot| {
+                let (se, sw, sweak) = slot.core.project_problem_counts();
+                (e + se, w + sw, weak + sweak)
+            })
+    }
+
+    /// Workspace-wide summary across running language servers, preferring any server that is still
+    /// starting, working, or failed over an idle ready server.
+    pub fn workspace_summary(&self) -> Option<Summary> {
+        if self.shared.off {
+            return None;
+        }
+        let servers = self.shared.servers.borrow();
+        let mut chosen: Option<Summary> = None;
+        for slot in servers.iter() {
+            let Some(summary) = slot.core.workspace_summary() else {
+                continue;
+            };
+            let priority = |s: &Summary| match (&s.status, &s.progress) {
+                (Some(Status::Starting), _) => 3,
+                (Some(Status::Ready), Some(_)) => 2,
+                (Some(Status::Failed(_)), _) => 1,
+                _ => 0,
+            };
+            let replace = match &chosen {
+                None => true,
+                Some(current) => priority(&summary) > priority(current),
+            };
+            if replace {
+                chosen = Some(summary);
+            }
+        }
+        chosen
     }
 
     /// What there is to say of the server and of the file `path`.
@@ -1810,7 +1891,7 @@ mod tests {
         settle(&venus);
         assert_eq!(
             *got.borrow(),
-            vec!["second Some([(0..0, \"use a::Square;\\n\")])".to_owned()]
+            vec!["second Some(ResolvedItem { edits: [(0..0, \"use a::Square;\\n\")], documentation: None, detail: None })".to_owned()]
         );
         // Asked where it cannot be: at once, with none.
         let lone = lsp_with(&Fake::new());
