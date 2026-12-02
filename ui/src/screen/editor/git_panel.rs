@@ -294,7 +294,7 @@ impl State<GitPanel> for GitPanelState {
 
         commit_box.push(
             Padding::new()
-                .padding(LayoutSpacing::horizontal(8.into()))
+                .padding(LayoutSpacing::horizontal(8))
                 .box_child(
                     Text::new(error.unwrap_or(String::new())).text_style(
                         fonts::ui()

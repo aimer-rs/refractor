@@ -51,12 +51,12 @@ impl StatelessWidget for SidePanel {
                     .box_child(
                         Row::new()
                             .vertical_alignment(BoxAlignment::Center)
-                            .gaps(LayoutSpacing::horizontal(4.into()))
+                            .gaps(LayoutSpacing::horizontal(4))
                             .children(tabs(tab, theme, store)),
                     ),
                 Expanded::new().box_child(
                     Padding::new()
-                        .padding(LayoutSpacing::horizontal(6.into()))
+                        .padding(LayoutSpacing::horizontal(6))
                         .child(match tab {
                             SidePanelTab::Files => FileTree.boxed(),
                             SidePanelTab::Git => GitPanel::new(git_prompt).boxed(),

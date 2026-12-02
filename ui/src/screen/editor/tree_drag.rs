@@ -6,13 +6,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use aimer::time::Duration;
 
-use aimer::animation::{AnimInstant, Curve, curves};
-use aimer::dnd::{DragAxis, DragOverlay, DragPayload, DragSession};
+use aimer::animation::{AnimInstant, curves};
+use aimer::dnd::{DragAxis, DragOverlay, DragPayload, DragReturnAnimation, DragSession};
 use aimer::events::element::ElementEvent;
 use aimer::events::pointer::{PointerButton, PointerSource};
-use aimer::events::window::request_animation_frame;
 use aimer::input::gesture::{LONG_PRESS_DURATION, MOUSE_TAP_TOLERANCE, TAP_SLOP};
-use aimer::modal::{ModalScope, OverlayLayer, OverlayLayerHandle};
+use aimer::modal::ModalScope;
 use aimer::style::{LayoutSpacing, TextOverflow};
 use aimer::{
     AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement,
@@ -92,7 +91,7 @@ impl Drop for AutoExpandTimer {
 
 /// Moves `dragged` entries into `dest_dir` inside `store`, clearing drag state, updating the status bar on error, and refreshing
 /// git status on success.
-pub fn accept_drop(dragged: DraggedEntries, dest_dir: PathBuf, store: &ProviderHandle<Workspace>) {
+pub fn accept_drop(dragged: DraggedEntries, dest_dir: &PathBuf, store: &ProviderHandle<Workspace>) {
     let notify = notifier(store);
     let mut ok = false;
     store.update(|space| {
@@ -113,9 +112,9 @@ pub fn accept_drop(dragged: DraggedEntries, dest_dir: PathBuf, store: &ProviderH
 
 /// Copies `paths`, which were dragged in from another application, into the folder `dest_dir` of the workspace. The workspace tells the
 /// user what was copied and what could not be.
-pub fn accept_files(paths: Vec<PathBuf>, dest_dir: PathBuf, store: &ProviderHandle<Workspace>) {
+pub fn accept_files(paths: Vec<PathBuf>, dest_dir: &PathBuf, store: &ProviderHandle<Workspace>) {
     let mut copied = false;
-    store.update(|space| copied = !space.import_dropped(&paths, &dest_dir).copied.is_empty());
+    store.update(|space| copied = !space.import_dropped(&paths, dest_dir).copied.is_empty());
     if copied {
         refresh_status(store);
     }
@@ -207,227 +206,12 @@ impl<W: Widget + 'static> Widget for TreeRowInteraction<W> {
             bounds: InteractionBounds::new(),
             press: RefCell::new(None),
             dragging: Cell::new(false),
-            active_feedback: RefCell::new(None),
         }
         .boxed()
     }
 
     fn name(&self) -> &'static str {
         "TreeRowInteraction"
-    }
-}
-
-/// Animates a dragged file-tree pill back to its starting row when a drop is refused or cancelled.
-struct TreeFlyBack;
-
-enum FlyBackPhase {
-    /// Waiting one frame for routed `FollowUp::DragDrop` handlers to claim or refuse the session.
-    Resolving,
-    /// Travelling from `from` back to `to` over [`TreeFlyBack::DURATION`].
-    Flying { started: Cell<Option<AnimInstant>> },
-}
-
-struct FlyBackState {
-    phase: FlyBackPhase,
-    scope: ModalScope,
-    build: Rc<dyn Fn() -> AnyWidget>,
-    from: Vec2d,
-    to: Vec2d,
-    scale: Rc<Cell<f32>>,
-    last_position: Rc<Cell<Vec2d>>,
-    remove_hosted: Option<Box<dyn FnOnce()>>,
-    on_done: Option<Rc<dyn Fn()>>,
-}
-
-impl Drop for FlyBackState {
-    fn drop(&mut self) {
-        if let Some(remove) = self.remove_hosted.take() {
-            remove();
-        }
-    }
-}
-
-thread_local! {
-    static FLY_BACK: RefCell<Option<FlyBackState>> = const { RefCell::new(None) };
-    static FLY_BACK_LAYER: RefCell<Option<OverlayLayerHandle>> = const { RefCell::new(None) };
-}
-
-impl TreeFlyBack {
-    /// Duration of the ease-out return flight to the source row.
-    const DURATION: Duration = Duration::from_millis(200);
-    /// Drops released within this distance (logical px) of the origin skip the flight.
-    const MIN_DISTANCE: f32 = 1.0;
-
-    fn interpolate(from: Vec2d, to: Vec2d, elapsed: Duration) -> Option<Vec2d> {
-        let t = (elapsed.as_secs_f32() / Self::DURATION.as_secs_f32()).clamp(0.0, 1.0);
-        if t >= 1.0 {
-            return None;
-        }
-        let eased = curves::EASE_OUT.transform(t);
-        Some(Vec2d {
-            x: from.x + (to.x - from.x) * eased,
-            y: from.y + (to.y - from.y) * eased,
-        })
-    }
-
-    fn ensure_layer() {
-        FLY_BACK_LAYER.with_borrow_mut(|handle| {
-            if handle.is_none() {
-                *handle = Some(OverlayLayer::install(Rc::new(|ctx, _canvas| Self::tick(ctx))));
-            }
-        });
-    }
-
-    fn cancel() {
-        let done = FLY_BACK.with_borrow_mut(|slot| slot.take().and_then(|mut s| s.on_done.take()));
-        if let Some(done) = done {
-            done();
-        }
-    }
-
-    fn resolve_on_next_frame(
-        scope: ModalScope,
-        build: Rc<dyn Fn() -> AnyWidget>,
-        from: Vec2d,
-        to: Vec2d,
-        on_done: Rc<dyn Fn()>,
-    ) {
-        Self::cancel();
-        FLY_BACK.with_borrow_mut(|slot| {
-            *slot = Some(FlyBackState {
-                phase: FlyBackPhase::Resolving,
-                scope,
-                build,
-                from,
-                to,
-                scale: Rc::new(Cell::new(1.0)),
-                last_position: Rc::new(Cell::new(from)),
-                remove_hosted: None,
-                on_done: Some(on_done),
-            });
-        });
-        Self::ensure_layer();
-        request_animation_frame();
-    }
-
-    fn start(
-        scope: ModalScope,
-        build: Rc<dyn Fn() -> AnyWidget>,
-        from: Vec2d,
-        to: Vec2d,
-        on_done: Rc<dyn Fn()>,
-    ) {
-        Self::cancel();
-        if RawTreeRowInteraction::distance(from, to) < Self::MIN_DISTANCE {
-            on_done();
-            return;
-        }
-        FLY_BACK.with_borrow_mut(|slot| {
-            *slot = Some(FlyBackState {
-                phase: FlyBackPhase::Flying {
-                    started: Cell::new(None),
-                },
-                scope,
-                build,
-                from,
-                to,
-                scale: Rc::new(Cell::new(1.0)),
-                last_position: Rc::new(Cell::new(from)),
-                remove_hosted: None,
-                on_done: Some(on_done),
-            });
-        });
-        Self::ensure_layer();
-        request_animation_frame();
-    }
-
-    fn host_element(state: &mut FlyBackState, ctx: &BuildContext) {
-        if state.remove_hosted.is_some() {
-            return;
-        }
-        let scale = Rc::clone(&state.scale);
-        let last_position = Rc::clone(&state.last_position);
-        let position: Rc<dyn Fn() -> Vec2d> = Rc::new(move || {
-            let logical = FLY_BACK
-                .with_borrow(|slot| {
-                    let state = slot.as_ref()?;
-                    match &state.phase {
-                        FlyBackPhase::Resolving => Some(state.from),
-                        FlyBackPhase::Flying { started } => {
-                            let now = AnimInstant::now();
-                            let origin = started.get().unwrap_or_else(|| {
-                                started.set(Some(now));
-                                now
-                            });
-                            Self::interpolate(state.from, state.to, now.duration_since(origin))
-                        }
-                    }
-                })
-                .unwrap_or_else(|| last_position.get());
-            last_position.set(logical);
-            let s = scale.get();
-            Vec2d {
-                x: logical.x * s,
-                y: logical.y * s,
-            }
-        });
-        let element = state.scope.with(ctx, |ctx| (state.build)().to_element(ctx));
-        let handle = OverlayLayer::host_element_in(element, position, state.scope.clone());
-        state.remove_hosted = Some(Box::new(move || handle.remove()));
-    }
-
-    fn tick(ctx: &BuildContext) -> bool {
-        let finished_done = FLY_BACK.with_borrow_mut(|slot| {
-            let Some(state) = slot.as_mut() else {
-                return None;
-            };
-            state.scale.set(ctx.scale);
-
-            if matches!(state.phase, FlyBackPhase::Resolving) {
-                let accepted = !DragSession::is_active();
-                DragOverlay::hide();
-                DragSession::cancel_any();
-                if accepted || RawTreeRowInteraction::distance(state.from, state.to) < Self::MIN_DISTANCE {
-                    let done = state.on_done.take();
-                    *slot = None;
-                    request_animation_frame();
-                    return done;
-                }
-                state.phase = FlyBackPhase::Flying {
-                    started: Cell::new(Some(AnimInstant::now())),
-                };
-                Self::host_element(state, ctx);
-                request_animation_frame();
-                return None;
-            }
-
-            if let FlyBackPhase::Flying { started } = &state.phase {
-                let now = AnimInstant::now();
-                let origin = started.get().unwrap_or_else(|| {
-                    started.set(Some(now));
-                    now
-                });
-                if Self::interpolate(state.from, state.to, now.duration_since(origin)).is_some() {
-                    Self::host_element(state, ctx);
-                    request_animation_frame();
-                } else {
-                    let done = state.on_done.take();
-                    *slot = None;
-                    request_animation_frame();
-                    return done;
-                }
-            }
-            None
-        });
-        if let Some(done) = finished_done {
-            done();
-        }
-        true
-    }
-
-    #[cfg(test)]
-    fn is_active() -> bool {
-        FLY_BACK.with_borrow(|slot| slot.is_some())
     }
 }
 
@@ -450,19 +234,17 @@ struct RawTreeRowInteraction {
     bounds: InteractionBounds,
     press: RefCell<Option<Press>>,
     dragging: Cell<bool>,
-    active_feedback: RefCell<Option<Rc<dyn Fn() -> AnyWidget>>>,
 }
 
 impl RawTreeRowInteraction {
     /// Offset from the feedback pill's top-left corner to the cursor.
     const GRAB_OFFSET: Vec2d = Vec2d { x: 16.0, y: 12.0 };
-
-    fn feedback_corner(pointer: Vec2d) -> Vec2d {
-        Vec2d {
-            x: pointer.x - Self::GRAB_OFFSET.x,
-            y: pointer.y - Self::GRAB_OFFSET.y,
-        }
-    }
+    /// Shortest return flight duration for drops right next to the source row.
+    const RETURN_MIN_DURATION: Duration = Duration::from_millis(180);
+    /// Longest return flight duration for drops far across the window.
+    const RETURN_MAX_DURATION: Duration = Duration::from_millis(300);
+    /// Target scale at the end of the return flight so the pill settles back into the tree.
+    const RETURN_SCALE_TO: f32 = 0.92;
 
     fn distance(a: Vec2d, b: Vec2d) -> f32 {
         let dx = b.x - a.x;
@@ -497,7 +279,6 @@ impl RawTreeRowInteraction {
         if entries.paths.is_empty() {
             return false;
         }
-        TreeFlyBack::cancel();
         let dragging_paths = entries.paths.clone();
         if !DragSession::begin(press.pointer, DragPayload::new(entries.clone()), press.at) {
             return false;
@@ -505,16 +286,22 @@ impl RawTreeRowInteraction {
         claim_pointer(press.pointer);
         let feedback_fn = Rc::clone(&self.feedback);
         let feedback_entries = entries;
-        let build_feedback: Rc<dyn Fn() -> AnyWidget> =
-            Rc::new(move || feedback_fn(&feedback_entries));
-        *self.active_feedback.borrow_mut() = Some(Rc::clone(&build_feedback));
-        DragOverlay::show_in(
-            self.scope.clone(),
-            Some(build_feedback),
-            Self::GRAB_OFFSET,
-            press.at,
-            DragAxis::Free,
-        );
+        let end = Rc::clone(&self.on_drag_state);
+        DragOverlay::builder()
+            .scope(self.scope.clone())
+            .feedback(move || feedback_fn(&feedback_entries))
+            .grab_offset(Self::GRAB_OFFSET)
+            .start(press.at)
+            .axis(DragAxis::Free)
+            .return_animation(
+                DragReturnAnimation::new()
+                    .duration_range(Self::RETURN_MIN_DURATION, Self::RETURN_MAX_DURATION)
+                    .curve(curves::EASE_OUT)
+                    .fade_out(true)
+                    .scale_to(Self::RETURN_SCALE_TO),
+            )
+            .on_finished(move || end(None))
+            .show();
         self.dragging.set(true);
         (self.on_drag_state)(Some(dragging_paths));
         true
@@ -532,22 +319,9 @@ impl RawTreeRowInteraction {
         if let Some(press) = self.press.borrow_mut().take()
             && self.dragging.replace(false)
         {
-            let from = Self::feedback_corner(DragSession::position().unwrap_or(press.at));
-            let to = Self::feedback_corner(press.at);
-            DragOverlay::hide();
+            DragOverlay::spring_back();
             DragSession::cancel(press.pointer);
-            let end = Rc::clone(&self.on_drag_state);
-            if let Some(build) = self.active_feedback.borrow_mut().take() {
-                TreeFlyBack::start(
-                    self.scope.clone(),
-                    build,
-                    from,
-                    to,
-                    Rc::new(move || end(None)),
-                );
-            } else {
-                end(None);
-            }
+            (self.on_drag_state)(None);
         }
     }
 }
@@ -637,19 +411,7 @@ impl EventElement for RawTreeRowInteraction {
                 if self.dragging.replace(false) {
                     DragSession::update(pointer, info.pos);
                     let end = Rc::clone(&self.on_drag_state);
-                    let from = Self::feedback_corner(info.pos);
-                    let to = Self::feedback_corner(press.at);
-                    if let Some(build) = self.active_feedback.borrow_mut().take() {
-                        TreeFlyBack::resolve_on_next_frame(
-                            self.scope.clone(),
-                            build,
-                            from,
-                            to,
-                            Rc::new(move || end(None)),
-                        );
-                    } else {
-                        DragOverlay::resolve_on_next_frame(Some(Rc::new(move |_| end(None))));
-                    }
+                    DragOverlay::resolve_on_next_frame(Some(Rc::new(move |_| end(None))));
                     return EventResult::consumed()
                         .with_redraw()
                         .with_pointer_release(pointer)
@@ -776,7 +538,6 @@ impl Rebuildable for RawTreeRowInteraction {
         };
         *self.press.borrow_mut() = old.press.borrow_mut().take();
         self.dragging.set(old.dragging.replace(false));
-        *self.active_feedback.borrow_mut() = old.active_feedback.borrow_mut().take();
     }
 }
 
@@ -952,46 +713,20 @@ mod tests {
             "dragged row opacity state clears on drop"
         );
         assert!(
-            !TreeFlyBack::is_active(),
-            "accepted drop should not trigger fly-back animation"
+            !DragOverlay::is_showing(),
+            "accepted drop should hide the overlay immediately"
         );
 
-        TreeFlyBack::cancel();
         DragSession::cancel_any();
         DragOverlay::hide();
     }
 
     #[test]
-    fn fly_back_interpolates_from_release_to_origin_with_ease_out_and_finishes() {
-        let from = Vec2d { x: 280.0, y: 240.0 };
-        let to = Vec2d { x: 40.0, y: 20.0 };
-
-        let start_pos = TreeFlyBack::interpolate(from, to, Duration::ZERO)
-            .expect("t = 0 should be at release position");
-        assert!((start_pos.x - from.x).abs() < 0.01);
-        assert!((start_pos.y - from.y).abs() < 0.01);
-
-        let mid = TreeFlyBack::interpolate(from, to, TreeFlyBack::DURATION / 2)
-            .expect("mid-flight should produce an intermediate position");
-        assert!(mid.x < from.x && mid.x > to.x, "mid.x = {}", mid.x);
-        assert!(mid.y < from.y && mid.y > to.y, "mid.y = {}", mid.y);
-        // Ease-out covers more than half the distance by halfway through the duration.
-        assert!(mid.x < (from.x + to.x) * 0.5);
-        assert!(mid.y < (from.y + to.y) * 0.5);
-
-        assert!(
-            TreeFlyBack::interpolate(from, to, TreeFlyBack::DURATION).is_none(),
-            "flight should finish at DURATION"
-        );
-    }
-
-    #[test]
-    fn dropping_tree_row_without_a_valid_target_flies_back_to_origin() {
+    fn dropping_tree_row_without_a_valid_target_flies_back_via_drag_overlay() {
         use aimer::quiver::winit::dpi::PhysicalPosition;
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::{AimerApp, HeadlessOptions, SizedBox};
 
-        TreeFlyBack::cancel();
         DragSession::cancel_any();
         DragOverlay::hide();
 
@@ -1046,23 +781,18 @@ mod tests {
         app.pump_frames(2);
 
         assert!(
-            TreeFlyBack::is_active(),
-            "refused drop should start fly-back animation"
+            DragOverlay::is_showing(),
+            "refused drop should keep overlay up while flying back"
         );
-        let (from, to) = FLY_BACK.with_borrow(|slot| {
-            let state = slot.as_ref().expect("fly-back state present");
-            (state.from, state.to)
-        });
-        assert_eq!(from, RawTreeRowInteraction::feedback_corner(Vec2d { x: 350.0, y: 220.0 }));
-        assert_eq!(to, RawTreeRowInteraction::feedback_corner(Vec2d { x: 50.0, y: 12.0 }));
+        assert!(
+            !dragging_active.get(),
+            "source row begins restoring smoothly as the return flight starts"
+        );
 
-        // Cancelling or completing the fly-back clears the dimmed source row state.
-        TreeFlyBack::cancel();
-        assert!(!TreeFlyBack::is_active());
-        assert!(!dragging_active.get());
+        DragOverlay::hide();
+        assert!(!DragOverlay::is_showing());
 
         DragSession::cancel_any();
-        DragOverlay::hide();
     }
 
     #[test]

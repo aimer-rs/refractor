@@ -20,9 +20,7 @@ pub use self::code_action::{
     CODE_ACTION, action_params_with_diagnostics, actions as parse_actions,
 };
 pub use self::formatting::{FORMATTING, formatting_edits, formatting_params};
-pub use self::inlay::{
-    HintKind, INLAY_HINT, hint_params, hints as parse_hints,
-};
+pub use self::inlay::{HintKind, INLAY_HINT, hint_params, hints as parse_hints};
 pub use self::lens::{
     CODE_LENS, CODE_LENS_RESOLVE, LensKind, Unresolved, lens_params, resolved as resolved_lens,
     unresolved as unresolved_lenses,
@@ -255,33 +253,7 @@ fn from_position(position: lsp_types::Position) -> Position {
 /// The settings `rust-analyzer` is started with and given when asked: those of the lenses, those of
 /// the symbols, check-on-save, and the cargo target triple when overridden.
 pub fn rust_analyzer_options(target: Option<&str>) -> Value {
-    let mut options = lens::server_options();
-    if let (Some(options), Value::Object(symbols)) =
-        (options.as_object_mut(), symbols::server_options())
-    {
-        options.extend(symbols);
-    }
-    // What is on disk is checked when a file is saved, with `cargo check`: scope it to the active
-    // package and default targets and isolate rust-analyzer's target directory so saves stay fast
-    // on large workspaces and never contend with manual Cargo builds.
-    if let Some(options) = options.as_object_mut() {
-        options.insert("checkOnSave".to_owned(), json!(true));
-        options.insert(
-            "check".to_owned(),
-            json!({
-                "command": "check",
-                "workspace": true,
-                "allTargets": false,
-            }),
-        );
-        let mut cargo = serde_json::Map::new();
-        cargo.insert("targetDir".to_owned(), json!(true));
-        if let Some(target) = target {
-            cargo.insert("target".to_owned(), json!(target));
-        }
-        options.insert("cargo".to_owned(), Value::Object(cargo));
-    }
-    options
+    lens::server_options()
 }
 
 /// Experimental client capabilities advertised only to `rust-analyzer`: server status notifications
@@ -521,8 +493,14 @@ pub fn initialize_result(result: &Value) -> Result<Capabilities, String> {
             None | Some(lsp_types::OneOf::Left(false)) => false,
             Some(_) => true,
         },
-        signature_help: result.capabilities.signature_help_provider.is_some(),
-        pull_diagnostics: result.capabilities.diagnostic_provider.is_some(),
+        signature_help: result
+            .capabilities
+            .signature_help_provider
+            .is_some(),
+        pull_diagnostics: result
+            .capabilities
+            .diagnostic_provider
+            .is_some(),
         save_include_text,
         encoding,
     })
@@ -1658,7 +1636,12 @@ mod tests {
                 .is_empty(),
             "an item that asks for none"
         );
-        assert!(resolve_result(Value::Null).unwrap().edits.is_empty());
+        assert!(
+            resolve_result(Value::Null)
+                .unwrap()
+                .edits
+                .is_empty()
+        );
         assert!(resolve_result(json!("nope")).is_err());
         assert_eq!(COMPLETION_RESOLVE, "completionItem/resolve");
     }

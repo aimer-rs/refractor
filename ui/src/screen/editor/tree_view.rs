@@ -9,6 +9,7 @@ use aimer::decoration::Decoration;
 use aimer::events::element::ElementEvent;
 use aimer::events::window::request_animation_frame;
 use aimer::style::BorderRadius;
+use aimer::time::Duration;
 use aimer::{
     AnyElement, AnyWidget, BoxAlignment, BuildContext, Color, Container, Dimension, Drawable,
     Element, EventElement, EventResult, EventTreeRole, Expanded, Icons, InteractionBounds,
@@ -16,7 +17,6 @@ use aimer::{
     ResolvedSize, Row as Line, SizedBox, Vec2d, VisitorElement, Widget, mark_paint_damage_full,
 };
 use std::cell::Cell;
-use aimer::time::Duration;
 
 /// How far each level of a sidebar tree is indented, in logical pixels.
 pub(super) const INDENT: u32 = 12;
@@ -69,35 +69,21 @@ impl FolderAnimation {
 /// Colors for the vertical indent guide bars of a row at `depth`.
 pub(super) fn guide_colors_for_depth(depth: usize, theme: &CodeTheme) -> Vec<Color> {
     (0..depth)
-        .map(|level| theme.indent_guide(level).with_alpha(GUIDE_ALPHA))
+        .map(|level| {
+            theme
+                .indent_guide(level)
+                .with_alpha(GUIDE_ALPHA)
+        })
         .collect()
 }
 
-/// One 12px indent column with a 1px vertical colored guide bar centered under the parent folder's chevron.
-pub(super) fn indent_guide(color: Color) -> AnyWidget {
-    Container::new()
-        .width(INDENT)
-        .height(ROW_HEIGHT)
-        .padding(pad(0, 5, 0, 6))
-        .child(
-            Container::new()
-                .width(1)
-                .height(ROW_HEIGHT)
-                .color(color)
-                .child(SizedBox::new()),
-        )
-        .notype()
-}
 
 /// The rotating disclosure chevron for a tree folder row.
 pub(super) fn chevron(controller: AnimationController, theme: &CodeTheme) -> AnyWidget {
-    Container::new()
-        .width(14)
-        .height(14)
-        .box_child(
-            RotationTransition::new(controller, icon(Icons::CHEVRON_DOWN, 14, theme.muted))
-                .turn_range(0.0, -0.25),
-        )
+    Container::new().width(14).height(14).box_child(
+        RotationTransition::new(controller, icon(Icons::CHEVRON_DOWN, 14, theme.muted))
+            .turn_range(0.0, -0.25),
+    )
 }
 
 /// Horizontal spacer matching [`chevron`]'s width for file rows.
@@ -112,26 +98,12 @@ pub(super) fn row_shell<T: Widget + 'static>(
     theme: &CodeTheme,
     content: T,
 ) -> impl Widget + 'static {
-    let row_line: AnyWidget = if depth == 0 {
-        content.notype()
-    } else {
-        let guide_colors = guide_colors_for_depth(depth, theme);
-        let mut parts: Vec<AnyWidget> = Vec::with_capacity(guide_colors.len() + 1);
-        for color in guide_colors {
-            parts.push(indent_guide(color));
-        }
-        parts.push(Expanded::new().child(content).notype());
-        Line::new()
-            .vertical_alignment(BoxAlignment::Center)
-            .children(parts)
-            .notype()
-    };
     Container::new()
         .height(ROW_HEIGHT)
         .width(Dimension::Percent(100.0))
-        .padding(pad(0, 14, 0, 8))
+        .padding(pad(0, 14, 0, 8 + (ROW_HEIGHT * depth as u32) ))
         .decoration([BorderRadius::all(4.px()).notype(), background.notype()])
-        .child(row_line)
+        .child(content)
 }
 
 #[inline]
@@ -144,7 +116,10 @@ fn animation_progress(value: f32) -> f32 {
 
 #[inline]
 fn nonnegative_extent(value: f32) -> f32 {
-    value.is_finite().then_some(value.max(0.0)).unwrap_or(0.0)
+    value
+        .is_finite()
+        .then_some(value.max(0.0))
+        .unwrap_or(0.0)
 }
 
 #[inline]
@@ -255,7 +230,8 @@ impl AnimatedCollapseElement {
             return;
         }
         let (start_x, start_y) = ctx.canvas.get_transform_translation();
-        self.bounds.save(scale, start_x, start_y, width, height);
+        self.bounds
+            .save(scale, start_x, start_y, width, height);
     }
 }
 
@@ -293,7 +269,8 @@ impl Drawable for AnimatedCollapseElement {
         }
 
         if size.width > 0.0 && size.height > 0.0 {
-            self.child.update(&self.child_context(ctx, natural));
+            self.child
+                .update(&self.child_context(ctx, natural));
         }
     }
 
@@ -328,7 +305,8 @@ impl Drawable for AnimatedCollapseElement {
         self.update_bounds(ctx, size);
         self.advance_layout(progress);
         if size.width > 0.0 && size.height > 0.0 {
-            self.child.update(&self.child_context(ctx, natural));
+            self.child
+                .update(&self.child_context(ctx, natural));
         }
     }
 

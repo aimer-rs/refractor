@@ -428,8 +428,8 @@ impl RawTabDragArea {
         if let Some(press) = self.press.borrow_mut().take()
             && self.dragging.replace(false)
         {
-            DragSession::cancel(press.pointer);
             DragOverlay::spring_back();
+            DragSession::cancel(press.pointer);
         }
     }
 }

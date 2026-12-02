@@ -147,14 +147,14 @@ impl State<FileTree> for FileTreeState {
                 tree_ops::can_drop_all(&dragged.paths, &check_root)
             })
             .on_accept(move |dragged: DraggedEntries| {
-                accept_drop(dragged, root.clone(), &drop_store);
+                accept_drop(dragged, &root, &drop_store);
             })
             .child(move |drop_state: DragTargetState| {
                 let (child, zone_store, zone_root) = (child.clone(), import_store.clone(), import_root.clone());
                 // Files dragged in from another application are copied into the workspace folder when they land here, outside any row.
                 DropZone::new()
                     .on_drop(move |paths: Vec<PathBuf>| {
-                        accept_files(paths, zone_root.clone(), &zone_store)
+                        accept_files(paths, &zone_root, &zone_store)
                     })
                     .child(move |zone: DragTargetState| {
                         let indicator = if (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered {
@@ -185,7 +185,7 @@ impl State<FileTree> for FileTreeState {
         // into the workspace folder too: the whole tree takes them, as it takes a row of itself.
         let blank = ChildBuilder::from_widget(blank);
         let blank = DropZone::new()
-            .on_drop(move |paths: Vec<PathBuf>| accept_files(paths, outer_root.clone(), &outer_store))
+            .on_drop(move |paths: Vec<PathBuf>| accept_files(paths, &outer_root, &outer_store))
             .child(move |_zone: DragTargetState| blank.clone());
         let focus_anchor = Focusable::new().node(focus).child(blank);
         let below_header = Column::new().children(list![

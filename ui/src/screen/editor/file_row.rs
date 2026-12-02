@@ -5,46 +5,85 @@ use super::tree_drag::{
 use super::tree_view::{
     AnimatedCollapse, FolderAnimation, ROW_HEIGHT, chevron, chevron_spacer, row_shell,
 };
-use refractor_base::tree::Row;
-use refractor_workspace::workspace::{Workspace, notifier};
-use refractor_git::Change;
-use refractor_workspace::tree_ops;
 use crate::components::icon::material;
 use crate::components::popup::Popup;
 use crate::file_icons::{file_icon, folder_icon};
 use crate::fonts;
 use crate::theme::CodeTheme;
+use aimer::animation::{Animated, AnimationController, AnimationEffect, curves};
 use aimer::dnd::{DragSession, DragTarget, DragTargetState, DropZone};
 use aimer::events::element::Modifiers;
 use aimer::input::mouse_region::MouseRegion;
-use aimer::share::{RcProjectExt, ShareRef};
+use aimer::share::{RcProjectExt, ShareRef, Shared};
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
+use aimer::time::Duration;
 use aimer::{
     AnyWidget, BoxAlignment, BuildContext, ChildBuilder, Color, Column, Expanded, FocusNode, Key,
-    Opacity, ProviderContext, ProviderHandle, Row as Line, State, StateView,
-    StatefulWidget, StatelessWidget, Text, Widget, list,
+    ProviderContext, ProviderHandle, Row as Line, State, StateUpdater, StateView, StatefulWidget,
+    Text, Widget, list,
 };
-use std::path::PathBuf;
+use refractor_base::tree::Row;
+use refractor_git::Change;
+use refractor_workspace::tree_ops;
+use refractor_workspace::workspace::{Workspace, notifier};
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::ptr::read;
 use std::rc::Rc;
 
 /// Opacity applied to a file-tree row while it is being dragged.
 const DRAGGING_OPACITY: f32 = 0.4;
+/// Duration of the source row's dim-in and restore fade when dragging.
+const DRAG_DIM_DURATION: Duration = Duration::from_millis(180);
 
-/// Lowers a row's opacity while its path is being dragged, isolated inside `TreeRowInteraction` so starting a drag never rebuilds
-/// the element holding pointer capture.
-#[derive(Clone, StatelessWidget)]
+/// Smoothly dims a row while its path is being dragged and fades it back in on release, isolated inside `TreeRowInteraction` so
+/// starting a drag never rebuilds the element holding pointer capture.
+#[derive(Clone, StatefulWidget)]
 struct DragDim {
     path: PathBuf,
     child: ChildBuilder,
 }
 
-impl StatelessWidget for DragDim {
-    fn build(&self, ctx: &BuildContext) -> impl Widget {
-        let path = self.path.clone();
+struct DragDimState {
+    path: PathBuf,
+    child: ChildBuilder,
+    controller: AnimationController,
+    was_dragging: Cell<bool>,
+}
+
+impl State<DragDim> for DragDimState {
+    fn create(widget: DragDim) -> Self {
+        Self {
+            path: widget.path,
+            child: widget.child,
+            controller: AnimationController::new(DRAG_DIM_DURATION, curves::EASE_OUT),
+            was_dragging: Cell::new(false),
+        }
+    }
+
+    fn adopt_config_from(&mut self, new: Self) {
+        self.path = new.path;
+        self.child = new.child;
+    }
+
+    fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
+        let path = this.path.clone();
         let dragging = ctx.select::<Workspace, bool>(move |space| space.is_dragging(&path));
-        Opacity::new()
-            .opacity(if dragging { DRAGGING_OPACITY } else { 1.0 })
-            .child(self.child.clone())
+        if dragging != this.was_dragging.replace(dragging) {
+            if dragging {
+                this.controller.forward();
+            } else {
+                this.controller.reverse();
+            }
+        }
+        Animated::new(
+            this.controller.clone(),
+            AnimationEffect::Opacity {
+                from: 1.0,
+                to: DRAGGING_OPACITY,
+            },
+            this.child.clone(),
+        )
     }
 }
 
@@ -220,203 +259,33 @@ impl State<FileRow> for FileRowState {
             }
         });
         let store = ProviderHandle::<Workspace>::of(ctx);
+        let target_store = store.clone();
         let root = store.read().root.clone();
         let dest_dir = tree_ops::target_dir(&root, Some((&this.row.path, this.row.is_dir)));
-        let check_dir = dest_dir.clone();
-        let drop_dir = dest_dir.clone();
-        let import_dir = dest_dir;
-        let drop_store = store.clone();
-        let drop_timer = Rc::clone(&this.auto_expand);
-        let hover_timer = Rc::clone(&this.auto_expand);
+        let drop_timer = this.auto_expand.as_share_ref();
         let row = this.row.clone();
-        let hovered = this.hovered;
+        let target_row = row.clone();
         let chevron_controller = this.animation.chevron.clone();
-        let press_row = this.row.clone();
-        let press_store = store.clone();
-        let menu_row = this.row.clone();
-        let menu_store = store.clone();
-        let drag_row = this.row.clone();
-        let drag_data_store = store.clone();
-        let drag_state_store = store.clone();
         let tap_focus = this.tree_focus.clone();
-        let menu_focus = this.tree_focus.clone();
 
-        let target = DragTarget::<DraggedEntries>::new()
-            .will_accept(move |dragged: &DraggedEntries| {
-                tree_ops::can_drop_all(&dragged.paths, &check_dir)
-            })
-            .on_accept(move |dragged: DraggedEntries| {
-                drop_timer.cancel();
-                accept_drop(dragged, drop_dir.clone(), &drop_store);
-            })
-            .child(move |drop_state: DragTargetState| {
-                let (row, store, hover_timer, chevron_controller) = (
-                    row.clone(),
-                    store.clone(),
-                    Rc::clone(&hover_timer),
-                    chevron_controller.clone(),
-                );
-                let (zone_dir, zone_store) = (import_dir.clone(), store.clone());
-                // Files dragged in from another application are copied into the folder of this row, or the one of the file's: the row
-                // is lit as it is for a row of the tree dragged onto it.
-                DropZone::new()
-                    .on_drop(move |paths: Vec<PathBuf>| {
-                        accept_files(paths, zone_dir.clone(), &zone_store)
-                    })
-                    .child(move |zone: DragTargetState| {
-                let drop_highlight =
-                    (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered;
-                if row.is_dir && !row.expanded && drop_highlight {
-                    hover_timer.arm(row.path.clone(), store.clone());
-                } else {
-                    hover_timer.cancel();
-                }
-
-                let background = if drop_highlight {
-                    theme.marker.with_alpha(Popup::ROW_HIGHLIGHT)
-                } else if shown {
-                    theme.selected
-                } else if selected || (hovered && !DragSession::is_active()) {
-                    theme.hover.with_alpha(0.01)
-                } else {
-                    Color::Transparent
-                };
-                // A folder with changes inside is named in the color of a change, though it has none itself.
-                // A staged Cut entry is dimmed until pasted or cleared.
-                let name_color = if cut {
-                    theme.muted
-                } else {
-                    match (change, row.is_dir && inside) {
-                        (None, true) => theme.accent,
-                        (change, _) => change_color(change, &theme),
-                    }
-                };
-                let lead: AnyWidget = if row.is_dir {
-                    chevron(chevron_controller.clone(), &theme)
-                } else {
-                    chevron_spacer()
-                };
-                let kind = material(
-                    if row.is_dir {
-                        folder_icon(&row.name)
-                    } else {
-                        file_icon(&row.name)
-                    },
-                    16,
-                );
-                // The letter of a change, or a dot on a folder with changes inside it.
-                // let mark: AnyWidget = match (change.and_then(Change::letter), row.is_dir && inside)
-                // {
-                //     (Some(letter), _) => Text::new(letter)
-                //         .text_style(fonts::ui().font_size(12).color(name_color))
-                //         .notype(),
-                //     (None, true) => crate::components::dot::dot(6, theme.accent).notype(),
-                //     (None, false) => SizedBox::new().width(1).notype(),
-                // };
-                let content = Line::new()
-                    .vertical_alignment(BoxAlignment::Center)
-                    .gaps(LayoutSpacing::all(6))
-                    .children(list![
-                        lead,
-                        kind,
-                        Expanded::new().child(
-                            Text::new(row.name.clone()).text_style(
-                                fonts::ui()
-                                    .font_size(13)
-                                    .color(name_color)
-                                    .text_overflow(TextOverflow::Clip)
-                                    .font_weight(aimer::FontWeight::Normal),
-                            ),
-                        ),
-                        // mark,
-                    ]);
-
-                MouseRegion::new()
-                    .on_hover_enter(move || {
-                        if !DragSession::is_active() {
-                            this.set_state(|state| state.hovered = true);
-                        }
-                    })
-                    .on_hover_exit(move || {
-                        this.set_state(|state| state.hovered = false);
-                    })
-                    .child(DragDim {
-                        path: row.path.clone(),
-                        child: ChildBuilder::from_widget(row_shell(
-                            row.depth, background, &theme, content,
-                        )),
-                    })
-                    })
-            });
+        let target = FileRow::target(
+            ctx,
+            Shared::new(dest_dir),
+            drop_timer,
+            row,
+            store,
+            chevron_controller,
+            theme,
+            this.updater(),
+        );
 
         // `TreeRowInteraction` sits outside `DragTarget` and `DragDim` so hover/opacity rebuilds never replace the captured drag element.
-        let header = TreeRowInteraction::new(
-            move || {
-                let space = drag_data_store.read();
-                let paths = if space.is_selected(&drag_row.path) && space.selected_entries.len() > 1
-                {
-                    let selected: Vec<PathBuf> = space
-                        .selected_entries_list()
-                        .into_iter()
-                        .map(|(p, _)| p)
-                        .collect();
-                    tree_ops::prune_descendants(&selected)
-                } else {
-                    vec![drag_row.path.clone()]
-                };
-                DraggedEntries {
-                    paths,
-                    name: drag_row.name.clone(),
-                    is_dir: drag_row.is_dir,
-                }
-            },
-            move |entries| drag_feedback(entries, theme),
-            move |active| {
-                drag_state_store.update(|space| match active {
-                    Some(paths) => space.set_dragging(paths),
-                    None => space.clear_dragging(),
-                });
-            },
-            move || {
-                super::file_tree::request_tree_focus(&tap_focus);
-                let modifiers = Modifiers::current();
-                if modifiers.shift {
-                    press_store.update(|space| {
-                        space.select_range_to(press_row.path.clone(), press_row.is_dir)
-                    });
-                } else if modifiers.command() {
-                    press_store.update(|space| {
-                        space.toggle_select_entry(press_row.path.clone(), press_row.is_dir)
-                    });
-                } else if press_row.is_dir {
-                    press_store.update(|space| {
-                        space.select_entry(press_row.path.clone(), true);
-                        space.toggle(&press_row.path);
-                    });
-                } else {
-                    let notify = notifier(&press_store);
-                    // The reason a file could not be opened is in the workspace's message.
-                    press_store.update(|space| {
-                        space.select_entry(press_row.path.clone(), false);
-                        let _ = space.open(&press_row.path, notify);
-                    });
-                }
-            },
-            move |pos| {
-                super::file_tree::request_tree_focus(&menu_focus);
-                let target = (menu_row.path.clone(), menu_row.is_dir);
-                menu_store.update(|space| {
-                    space.ensure_selected_for_context_menu(target.0.clone(), target.1)
-                });
-                show_tree_menu(theme, pos, Some(target), menu_store.clone());
-            },
-            target,
-        );
+        let header = || FileRow::header(target_store, target_row, theme, tap_focus, target);
 
         if this.row.is_dir {
             let mut items: Vec<AnyWidget> =
                 Vec::with_capacity(if this.children.is_empty() { 1 } else { 2 });
-            items.push(header.boxed());
+            items.push(header());
             if !this.children.is_empty() {
                 items.push(
                     AnimatedCollapse::new(
@@ -428,8 +297,234 @@ impl State<FileRow> for FileRowState {
             }
             Column::new().children(items).boxed()
         } else {
-            header.boxed()
+            header()
         }
+    }
+}
+
+impl FileRow {
+    fn target(
+        ctx: &BuildContext,
+        path: Shared<PathBuf>,
+        drop_timer: ShareRef<AutoExpandTimer>,
+        row: ShareRef<Row>,
+        store: ProviderHandle<Workspace>,
+        chevron_controller: AnimationController,
+        theme: CodeTheme,
+        updater: StateUpdater<FileRowState>,
+    ) -> AnyWidget {
+        let value = path.clone();
+        let (shown, selected) = ctx.select::<Workspace, (bool, bool)>({
+            move |space| {
+                let shown = space
+                    .active_document()
+                    .is_some_and(|document| document.path == value.as_path());
+                (shown, space.is_selected(&value))
+            }
+        });
+        let value = path.clone();
+        let (change, inside, cut) = ctx.select::<Workspace, (Option<Change>, bool, bool)>({
+            move |space| {
+                (
+                    space.change_of(&value),
+                    space.has_changes_inside(&value),
+                    space.is_cut(&value),
+                )
+            }
+        });
+        let drop_store = store.clone();
+        let hover_timer = drop_timer.clone();
+        let hovered = updater.read_state().hovered;
+        let drop_path = path.clone();
+        DragTarget::<DraggedEntries>::new()
+            .will_accept({
+                move |dragged: &DraggedEntries| tree_ops::can_drop_all(&dragged.paths, &drop_path)
+            })
+            .on_accept({
+                let value = path.clone();
+                move |dragged: DraggedEntries| {
+                    drop_timer.cancel();
+                    accept_drop(dragged, &value, &drop_store);
+                }
+            })
+            .child(move |drop_state: DragTargetState| {
+                let (row, store, hover_timer, chevron_controller) = (
+                    row.clone(),
+                    store.clone(),
+                    hover_timer.clone(),
+                    chevron_controller.clone(),
+                );
+                let (zone_dir, zone_store) = (path.clone(), store.clone());
+                // Files dragged in from another application are copied into the folder of this row, or the one of the file's: the row
+                // is lit as it is for a row of the tree dragged onto it.
+                DropZone::new()
+                    .on_drop(move |paths: Vec<PathBuf>| {
+                        accept_files(paths, zone_dir.as_ref(), &zone_store)
+                    })
+                    .child(move |zone: DragTargetState| {
+                        let drop_highlight =
+                            (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered;
+                        if row.is_dir && !row.expanded && drop_highlight {
+                            hover_timer.arm(row.path.clone(), store.clone());
+                        } else {
+                            hover_timer.cancel();
+                        }
+
+                        let background = if drop_highlight {
+                            theme.marker.with_alpha(Popup::ROW_HIGHLIGHT)
+                        } else if shown {
+                            theme.selected
+                        } else if selected || (hovered && !DragSession::is_active()) {
+                            theme.hover.with_alpha(0.01)
+                        } else {
+                            Color::Transparent
+                        };
+                        // A folder with changes inside is named in the color of a change, though it has none itself.
+                        // A staged Cut entry is dimmed until pasted or cleared.
+                        let name_color = if cut {
+                            theme.muted
+                        } else {
+                            match (change, row.is_dir && inside) {
+                                (None, true) => theme.accent,
+                                (change, _) => change_color(change, &theme),
+                            }
+                        };
+                        let lead: AnyWidget = if row.is_dir {
+                            chevron(chevron_controller.clone(), &theme)
+                        } else {
+                            chevron_spacer()
+                        };
+                        let kind = material(
+                            if row.is_dir {
+                                folder_icon(&row.name)
+                            } else {
+                                file_icon(&row.name)
+                            },
+                            16,
+                        );
+                        let content = Line::new()
+                            .vertical_alignment(BoxAlignment::Center)
+                            .gaps(LayoutSpacing::all(6))
+                            .children(list![
+                                lead,
+                                kind,
+                                Expanded::new().child(
+                                    Text::new(row.name.clone()).text_style(
+                                        fonts::ui()
+                                            .font_size(13)
+                                            .color(name_color)
+                                            .text_overflow(TextOverflow::Clip)
+                                            .font_weight(aimer::FontWeight::Normal),
+                                    ),
+                                ),
+                                // mark,
+                            ]);
+
+                        MouseRegion::new()
+                            .on_hover_enter(move || {
+                                if !DragSession::is_active() {
+                                    updater.set_state(|state| state.hovered = true);
+                                }
+                            })
+                            .on_hover_exit(move || {
+                                updater.set_state(|state| state.hovered = false);
+                            })
+                            .child(DragDim {
+                                path: row.path.clone(),
+                                child: ChildBuilder::from_widget(row_shell(
+                                    row.depth, background, &theme, content,
+                                )),
+                            })
+                    })
+            })
+            .notype()
+    }
+
+    fn header<W>(
+        store: ProviderHandle<Workspace>,
+        row: ShareRef<Row>,
+        theme: CodeTheme,
+        focus_node: FocusNode,
+        dragged_child: W,
+    ) -> AnyWidget
+    where
+        W: Widget + 'static,
+    {
+        let drag_store = store.clone();
+        TreeRowInteraction::new(
+            {
+                let store = store.clone();
+                let row = row.clone();
+                move || {
+                    let space = store.read();
+                    let paths = if space.is_selected(&row.path) && space.selected_entries.len() > 1
+                    {
+                        let selected: Vec<PathBuf> = space
+                            .selected_entries_list()
+                            .into_iter()
+                            .map(|(p, _)| p)
+                            .collect();
+                        tree_ops::prune_descendants(&selected)
+                    } else {
+                        vec![row.path.clone()]
+                    };
+                    DraggedEntries {
+                        paths,
+                        name: row.name.clone(),
+                        is_dir: row.is_dir,
+                    }
+                }
+            },
+            move |entries| drag_feedback(entries, theme),
+            move |active| {
+                drag_store.update(|space| match active {
+                    Some(paths) => space.set_dragging(paths),
+                    None => space.clear_dragging(),
+                });
+            },
+            {
+                let store = store.clone();
+                let value = focus_node.clone();
+                let row = row.clone();
+                move || {
+                    super::file_tree::request_tree_focus(&value);
+                    let modifiers = Modifiers::current();
+                    if modifiers.shift {
+                        store.update(|space| space.select_range_to(row.path.clone(), row.is_dir));
+                    } else if modifiers.command() {
+                        store.update(|space| {
+                            space.toggle_select_entry(row.path.clone(), row.is_dir)
+                        });
+                    } else if row.is_dir {
+                        store.update(|space| {
+                            space.select_entry(row.path.clone(), true);
+                            space.toggle(&row.path);
+                        });
+                    } else {
+                        let notify = notifier(&store);
+                        // The reason a file could not be opened is in the workspace's message.
+                        store.update(|space| {
+                            space.select_entry(row.path.clone(), false);
+                            let _ = space.open(&row.path, notify);
+                        });
+                    }
+                }
+            },
+            {
+                let store = store.clone();
+
+                move |pos| {
+                    super::file_tree::request_tree_focus(&focus_node);
+                    let target = (row.path.clone(), row.is_dir);
+                    store.update(|space| {
+                        space.ensure_selected_for_context_menu(target.0.clone(), target.1)
+                    });
+                    show_tree_menu(theme, pos, Some(target), store.clone());
+                }
+            },
+            dragged_child,
+        )
+        .notype()
     }
 }
 
@@ -440,12 +535,12 @@ mod tests {
     use crate::screen::editor::tree_view::{GUIDE_ALPHA, guide_colors_for_depth};
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
+    use aimer::time::Duration;
     use aimer::{
         AimerApp, Column, Container, Dimension, HeadlessOptions, ScrollController, Scrollable,
         SizedBox,
     };
     use std::cell::RefCell;
-    use aimer::time::Duration;
 
     #[derive(Clone, StatefulWidget)]
     struct HoverProbeRow {
@@ -731,11 +826,11 @@ mod tests {
 
     #[test]
     fn clicking_folder_in_file_tree_animates_expand_and_collapse_heights() {
-        use refractor_base::scratch::Scratch;
         use crate::screen::editor::file_tree::FileTree;
         use aimer::Provider;
         use aimer::quiver::winit::event::{ElementState, MouseButton};
         use aimer::style::AnimatedTheme;
+        use refractor_base::scratch::Scratch;
 
         fn collapse_height<W: Widget + 'static>(app: &aimer::HeadlessAimerApp<W>) -> Option<f32> {
             app.interaction_rects()
