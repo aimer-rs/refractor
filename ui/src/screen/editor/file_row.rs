@@ -27,8 +27,7 @@ use refractor_git::Change;
 use refractor_workspace::tree_ops;
 use refractor_workspace::workspace::{Workspace, notifier};
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
-use std::ptr::read;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// Opacity applied to a file-tree row while it is being dragged.
@@ -111,7 +110,8 @@ pub struct FileRow {
     key: Option<Key>,
     row: ShareRef<Row>,
     tree_focus: FocusNode,
-    children: Vec<FileRow>,
+    /// Preorder slice of all descendants under this folder, projected from the shared `Rc<Vec<Row>>`.
+    children: ShareRef<[Row]>,
     snap_closed: bool,
 }
 
@@ -119,7 +119,7 @@ impl FileRow {
     pub fn with_children(
         row: ShareRef<Row>,
         tree_focus: FocusNode,
-        children: Vec<FileRow>,
+        children: ShareRef<[Row]>,
     ) -> Self {
         let key = Some(Key::from(row.path.to_string_lossy().into_owned()));
         Self {
@@ -131,42 +131,52 @@ impl FileRow {
         }
     }
 
-    /// Groups the preorder `rows` into a tree of `FileRow` widgets so each open folder owns its
-    /// direct children and can animate their vertical reveal on expand and collapse.
+    /// Groups the top-level entries of preorder `rows` into `FileRow` widgets, projecting each
+    /// expanded folder's contiguous descendant slice out of the same shared `Rc<Vec<Row>>`.
     pub fn from_rows(rows: &Rc<Vec<Row>>, tree_focus: &FocusNode) -> Vec<Self> {
-        let mut index = 0;
-        Self::build_level(rows, &mut index, 0, tree_focus)
+        let slice = rows.project(|r| r.as_slice());
+        Self::direct_children(slice, 0, tree_focus.clone(), false).collect()
     }
 
-    fn build_level(
-        rows: &Rc<Vec<Row>>,
-        index: &mut usize,
+    /// Yields the direct `FileRow` children at `depth` from a preorder `rows` slice without
+    /// allocating child buffers, projecting each expanded folder's descendant range from `rows`.
+    fn direct_children(
+        rows: ShareRef<[Row]>,
         depth: usize,
-        tree_focus: &FocusNode,
-    ) -> Vec<Self> {
-        let mut nodes = Vec::new();
-        while let Some(current) = rows.get(*index) {
+        tree_focus: FocusNode,
+        snap_closed: bool,
+    ) -> impl Iterator<Item = Self> {
+        let mut index = 0;
+        std::iter::from_fn(move || {
+            let slice = rows.get();
+            let current = slice.get(index)?;
             if current.depth < depth {
-                break;
+                return None;
             }
-            let i = *index;
+            let i = index;
             let row_depth = current.depth;
             let is_expanded_dir = current.is_dir && current.expanded;
-            *index += 1;
-            let row = rows.project(move |r| &r[i]);
-            let children = if is_expanded_dir {
-                Self::build_level(rows, index, row_depth + 1, tree_focus)
+            index += 1;
+            let start = index;
+            while let Some(next) = slice.get(index) {
+                if next.depth <= row_depth {
+                    break;
+                }
+                index += 1;
+            }
+            let end = index;
+            let row = rows.clone().project(move |r| &r[i]);
+            let children = if is_expanded_dir && start < end {
+                rows.clone().project(move |r| &r[start..end])
             } else {
-                Vec::new()
+                rows.clone().project(|r| &r[0..0])
             };
-            nodes.push(Self::with_children(row, tree_focus.clone(), children));
-        }
-        nodes
-    }
-
-    fn with_snap_closed(mut self) -> Self {
-        self.snap_closed = true;
-        self
+            let mut node = Self::with_children(row, tree_focus.clone(), children);
+            if snap_closed {
+                node.snap_closed = true;
+            }
+            Some(node)
+        })
     }
 }
 
@@ -177,8 +187,9 @@ struct FileRowState {
     auto_expand: Rc<AutoExpandTimer>,
     expanded: bool,
     animation: FolderAnimation,
-    children: Vec<FileRow>,
+    children: ShareRef<[Row]>,
     snap_closed: bool,
+    snap_children: bool,
 }
 
 impl State<FileRow> for FileRowState {
@@ -193,6 +204,7 @@ impl State<FileRow> for FileRowState {
             animation: FolderAnimation::new(expanded),
             children: widget.children,
             snap_closed: widget.snap_closed,
+            snap_children: false,
         }
     }
 
@@ -203,32 +215,28 @@ impl State<FileRow> for FileRowState {
             self.animation = new.animation;
             self.children = new.children;
             self.snap_closed = false;
+            self.snap_children = false;
         } else if new.row.is_dir {
             let now_expanded = new.row.expanded;
             if now_expanded {
-                let snap_children = !self.expanded && self.animation.body.value() <= 0.01;
-                self.children = if snap_children {
-                    new.children
-                        .into_iter()
-                        .map(FileRow::with_snap_closed)
-                        .collect()
-                } else {
-                    new.children
-                };
+                self.snap_children = !self.expanded && self.animation.body.value() <= 0.01;
+                self.children = new.children;
                 if !self.expanded {
                     self.expanded = true;
                     self.animation.expand();
                 }
             } else if self.expanded {
                 self.expanded = false;
+                self.snap_children = false;
                 if new.snap_closed {
-                    self.children.clear();
+                    self.children = new.children;
                     self.animation.snap_closed();
                 } else {
                     self.animation.collapse();
                 }
             } else if new.snap_closed && !self.children.is_empty() {
-                self.children.clear();
+                self.snap_children = false;
+                self.children = new.children;
                 self.animation.snap_closed();
             }
         }
@@ -238,26 +246,6 @@ impl State<FileRow> for FileRowState {
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
-        let path = this.row.path.clone();
-        let (shown, selected) = ctx.select::<Workspace, (bool, bool)>({
-            let path = path.clone();
-            move |space| {
-                let shown = space
-                    .active_document()
-                    .is_some_and(|document| document.path == path);
-                (shown, space.is_selected(&path))
-            }
-        });
-        let (change, inside, cut) = ctx.select::<Workspace, (Option<Change>, bool, bool)>({
-            let path = path.clone();
-            move |space| {
-                (
-                    space.change_of(&path),
-                    space.has_changes_inside(&path),
-                    space.is_cut(&path),
-                )
-            }
-        });
         let store = ProviderHandle::<Workspace>::of(ctx);
         let target_store = store.clone();
         let root = store.read().root.clone();
@@ -283,19 +271,21 @@ impl State<FileRow> for FileRowState {
         let header = || FileRow::header(target_store, target_row, theme, tap_focus, target);
 
         if this.row.is_dir {
-            let mut items: Vec<AnyWidget> =
-                Vec::with_capacity(if this.children.is_empty() { 1 } else { 2 });
-            items.push(header());
-            if !this.children.is_empty() {
-                items.push(
+            Column::new()
+                .children([
+                    header(),
                     AnimatedCollapse::new(
                         this.animation.body.clone(),
-                        Column::new().children(this.children.clone()),
+                        Column::new().children(FileRow::direct_children(
+                            this.children.clone(),
+                            this.row.depth + 1,
+                            this.tree_focus.clone(),
+                            this.snap_children,
+                        )),
                     )
-                    .boxed(),
-                );
-            }
-            Column::new().children(items).boxed()
+                    .notype(),
+                ])
+                .notype()
         } else {
             header()
         }
@@ -751,15 +741,36 @@ mod tests {
                 expanded: false,
             },
         ]);
-        let tree = FileRow::from_rows(&rows, &FocusNode::new());
+        let focus = FocusNode::new();
+        let tree = FileRow::from_rows(&rows, &focus);
         assert_eq!(tree.len(), 2);
         assert_eq!(tree[0].row.name, "src");
-        assert_eq!(tree[0].children.len(), 2);
-        assert_eq!(tree[0].children[0].row.name, "screen");
-        assert_eq!(tree[0].children[0].children.len(), 1);
-        assert_eq!(tree[0].children[0].children[0].row.name, "file_row.rs");
-        assert_eq!(tree[0].children[1].row.name, "main.rs");
+        assert_eq!(tree[0].children.len(), 3);
+        assert!(std::ptr::eq(tree[0].children.as_ptr(), &rows[1]));
+        let src_children: Vec<FileRow> = FileRow::direct_children(
+            tree[0].children.clone(),
+            tree[0].row.depth + 1,
+            focus.clone(),
+            false,
+        )
+        .collect();
+        assert_eq!(src_children.len(), 2);
+        assert_eq!(src_children[0].row.name, "screen");
+        assert_eq!(src_children[0].children.len(), 1);
+        assert!(std::ptr::eq(src_children[0].children.as_ptr(), &rows[2]));
+        let screen_children: Vec<FileRow> = FileRow::direct_children(
+            src_children[0].children.clone(),
+            src_children[0].row.depth + 1,
+            focus,
+            false,
+        )
+        .collect();
+        assert_eq!(screen_children.len(), 1);
+        assert_eq!(screen_children[0].row.name, "file_row.rs");
+        assert_eq!(src_children[1].row.name, "main.rs");
+        assert!(src_children[1].children.is_empty());
         assert_eq!(tree[1].row.name, "Cargo.toml");
+        assert!(tree[1].children.is_empty());
     }
 
     #[test]

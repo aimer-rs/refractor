@@ -6,7 +6,6 @@ use refractor_workspace::workspace::{Workspace, notifier, run_tree_action};
 use refractor_workspace::tree_ops;
 use crate::components::pad::pad;
 use crate::fonts;
-use crate::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::theme::CodeTheme;
 use refractor_workspace::tree_menu::Action as TreeAction;
 use aimer::decoration::Decoration;
