@@ -145,9 +145,10 @@ impl StatelessWidget for ProblemsPanel {
         let file_counts = Tally::from_tuple(
             ctx.select::<Workspace, (usize, usize, usize)>(|space| space.file_problem_counts()),
         );
-        let project_counts = Tally::from_tuple(
-            ctx.select::<Workspace, (usize, usize, usize)>(|space| space.project_problem_counts()),
-        );
+        let project_counts =
+            Tally::from_tuple(ctx.select::<Workspace, (usize, usize, usize)>(|space| {
+                space.project_problem_counts()
+            }));
 
         let active_counts = match active_tab {
             ProblemsTab::File => file_counts,
@@ -221,8 +222,8 @@ impl StatelessWidget for ProblemsPanel {
 
         let list: AnyWidget = match active_tab {
             ProblemsTab::File => {
-                let problems = ctx.select::<Workspace, Vec<Problem>>(|space| space.problems());
-                let summary = ctx.select::<Workspace, Option<Summary>>(|space| space.lsp_summary());
+                let problems = ctx.select::<Workspace, Vec<Problem>>(Workspace::problems);
+                let summary = ctx.select::<Workspace, Option<Summary>>(Workspace::lsp_summary);
                 if problems.is_empty() {
                     empty_view(empty_text(summary.as_ref()), theme)
                 } else {
@@ -230,22 +231,22 @@ impl StatelessWidget for ProblemsPanel {
                         .into_iter()
                         .map(|problem| ProblemRow { problem }.notype())
                         .collect();
+
+                    // let list  = Column::new().list(problems).builder(|problem | ProblemRow {problem});
                     Scrollable::new()
                         .vertical_scroll_bar(None)
-                        .child(
+                        .box_child(
                             Container::new()
                                 .padding(pad(2, 0, 8, 0))
                                 .child(Column::new().children(rows)),
                         )
-                        .notype()
                 }
             }
             ProblemsTab::Project => {
                 let files =
                     ctx.select::<Workspace, Vec<FileProblems>>(|space| space.project_problems());
-                let summary = ctx.select::<Workspace, Option<Summary>>(|space| {
-                    space.lsp_workspace_summary()
-                });
+                let summary =
+                    ctx.select::<Workspace, Option<Summary>>(|space| space.lsp_workspace_summary());
                 let root = ctx.select::<Workspace, PathBuf>(|space| space.root.clone());
                 if files.is_empty() {
                     empty_view(empty_project_text(summary.as_ref()), theme)
@@ -267,12 +268,11 @@ impl StatelessWidget for ProblemsPanel {
                     }
                     Scrollable::new()
                         .vertical_scroll_bar(None)
-                        .child(
+                        .box_child(
                             Container::new()
                                 .padding(pad(2, 0, 8, 0))
                                 .child(Column::new().children(rows)),
                         )
-                        .notype()
                 }
             }
         };
@@ -302,9 +302,7 @@ impl StatelessWidget for ProblemsPanel {
 fn empty_view(message: String, theme: CodeTheme) -> AnyWidget {
     Container::new()
         .padding(pad(12, 14, 0, 14))
-        .child(
-            Text::new(message).text_style(fonts::ui().font_size(13).color(theme.muted)),
-        )
+        .child(Text::new(message).text_style(fonts::ui().font_size(13).color(theme.muted)))
         .notype()
 }
 
@@ -365,12 +363,14 @@ fn scope_tab(
                         .notype(),
                 );
             }
-            Container::new().padding(pad(0, 12, 0, 12)).child(
-                Row::new()
-                    .vertical_alignment(BoxAlignment::Center)
-                    .gaps(LayoutSpacing::all(6))
-                    .children(cells),
-            )
+            Container::new()
+                .padding(pad(0, 12, 0, 12))
+                .child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .gaps(LayoutSpacing::all(6))
+                        .children(cells),
+                )
         });
 
     SizedBox::new().height(HEADER_HEIGHT).box_child(
@@ -462,7 +462,9 @@ impl StatelessWidget for FileGroupHeader {
                         Expanded::new()
                             .child(
                                 Text::new(dir.clone()).text_style(
-                                    small.clone().text_overflow(TextOverflow::Ellipsis),
+                                    small
+                                        .clone()
+                                        .text_overflow(TextOverflow::Ellipsis),
                                 ),
                             )
                             .notype(),
@@ -618,7 +620,11 @@ fn problem_row_content(
             .notype(),
     ];
     if let Some(code) = code {
-        cells.push(Text::new(code.to_owned()).text_style(small.clone()).notype());
+        cells.push(
+            Text::new(code.to_owned())
+                .text_style(small.clone())
+                .notype(),
+        );
     }
     cells.push(
         Text::new(format!("{line}:{column}"))
@@ -737,10 +743,7 @@ mod tests {
             empty_project_text(Some(&summary(Some(Status::Starting), None))),
             "Language server starting\u{2026}"
         );
-        assert_eq!(
-            empty_project_text(None),
-            "No language server is running"
-        );
+        assert_eq!(empty_project_text(None), "No language server is running");
     }
 
     #[test]

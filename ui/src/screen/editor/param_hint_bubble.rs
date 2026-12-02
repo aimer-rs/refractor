@@ -15,6 +15,7 @@ use aimer::{
     AnyWidget, Color, Container, Dimension, Positioned, RichText, SizedBox, SpanStyle, Stack,
     StaticSvg, Svg, SvgStyle, TextSpan, Widget,
 };
+use std::ops::Range;
 
 /// UI font size for parameter labels.
 const FONT_SIZE: u32 = 13;
@@ -37,6 +38,10 @@ const MIN_WIDTH: f32 = 44.0;
 const MAX_WIDTH: f32 = 520.0;
 /// Opacity of inactive parameters and comma separators so they read clearly as grayed out.
 const INACTIVE_ALPHA: f32 = 0.40;
+/// Separator between parameters when the signature fits on a single line.
+const INLINE_SEP: &str = ", ";
+/// Maximum number of parameter rows shown at once when stacked vertically.
+const MAX_VISIBLE_PARAMS: usize = 8;
 
 static ARROW_DOWN: StaticSvg = StaticSvg::new(
     "param_hint_arrow_down",
@@ -59,27 +64,97 @@ pub struct Placement {
     pub arrow_x: f32,
 }
 
-/// Estimates the `(width, height)` of the bubble box (excluding the pointer arrow) for `help`.
-pub fn measure_bubble(help: &SignatureHelp) -> (f32, f32) {
-    let total_chars: usize = help
-        .parameters
+/// Resolved layout for a parameter-hint bubble, shared between measurement and rendering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BubbleLayout {
+    /// All parameters fit on a single line.
+    Inline,
+    /// Parameters overflow a single line: render one parameter per line, left-aligned,
+    /// windowed to `range` when there are more than [`MAX_VISIBLE_PARAMS`].
+    Stacked {
+        range: Range<usize>,
+        hidden_before: usize,
+        hidden_after: usize,
+    },
+}
+
+fn ellipsis_label(hidden: usize) -> String {
+    format!("… (+{hidden} more)")
+}
+
+fn inline_char_count(help: &SignatureHelp) -> usize {
+    help.parameters
         .iter()
         .map(|param| param.chars().count())
         .sum::<usize>()
-        + help.parameters.len().saturating_sub(1) * 2;
+        + help.parameters.len().saturating_sub(1) * INLINE_SEP.len()
+}
+
+fn plan_layout(help: &SignatureHelp) -> BubbleLayout {
+    let chrome_x = 2.0 * PAD_X as f32 + 2.0;
+    let max_content_w = (MAX_WIDTH - chrome_x).max(CHAR_WIDTH);
+    if inline_char_count(help) as f32 * CHAR_WIDTH <= max_content_w {
+        return BubbleLayout::Inline;
+    }
+    let total = help.parameters.len();
+    if total <= MAX_VISIBLE_PARAMS {
+        BubbleLayout::Stacked {
+            range: 0..total,
+            hidden_before: 0,
+            hidden_after: 0,
+        }
+    } else {
+        let active = help.active_parameter.unwrap_or(0).min(total - 1);
+        // Keep up to 2 parameters of context above the active one when possible.
+        let start = active.saturating_sub(2).min(total - MAX_VISIBLE_PARAMS);
+        let end = start + MAX_VISIBLE_PARAMS;
+        BubbleLayout::Stacked {
+            range: start..end,
+            hidden_before: start,
+            hidden_after: total - end,
+        }
+    }
+}
+
+/// Estimates the `(width, height)` of the bubble box (excluding the pointer arrow) for `help`.
+pub fn measure_bubble(help: &SignatureHelp) -> (f32, f32) {
     let chrome_x = 2.0 * PAD_X as f32 + 2.0;
     let chrome_y = 2.0 * PAD_Y as f32 + 2.0;
     let max_content_w = (MAX_WIDTH - chrome_x).max(CHAR_WIDTH);
-    let raw_content_w = total_chars as f32 * CHAR_WIDTH;
-    let (width, lines) = if raw_content_w <= max_content_w {
-        (
-            (raw_content_w + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH),
-            1usize,
-        )
-    } else {
-        let chars_per_line = (max_content_w / CHAR_WIDTH).floor().max(1.0) as usize;
-        let lines = total_chars.div_ceil(chars_per_line).max(1);
-        (MAX_WIDTH, lines)
+
+    let (width, lines) = match plan_layout(help) {
+        BubbleLayout::Inline => {
+            let raw_content_w = inline_char_count(help) as f32 * CHAR_WIDTH;
+            (
+                (raw_content_w + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH),
+                1usize,
+            )
+        }
+        BubbleLayout::Stacked {
+            range,
+            hidden_before,
+            hidden_after,
+        } => {
+            let chars_per_line = (max_content_w / CHAR_WIDTH).floor().max(1.0) as usize;
+            let mut max_line_chars = 0usize;
+            let mut total_lines = 0usize;
+            let mut add_line = |chars: usize| {
+                max_line_chars = max_line_chars.max(chars);
+                total_lines += chars.div_ceil(chars_per_line).max(1);
+            };
+            if hidden_before > 0 {
+                add_line(ellipsis_label(hidden_before).chars().count());
+            }
+            for index in range {
+                let trailing_comma = usize::from(index + 1 < help.parameters.len());
+                add_line(help.parameters[index].chars().count() + trailing_comma);
+            }
+            if hidden_after > 0 {
+                add_line(ellipsis_label(hidden_after).chars().count());
+            }
+            let width = (max_line_chars as f32 * CHAR_WIDTH + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH);
+            (width, total_lines.max(1))
+        }
     };
     let height = lines as f32 * LINE_HEIGHT + chrome_y;
     (width.ceil(), height.ceil())
@@ -132,6 +207,7 @@ pub fn param_hint_layer(
     theme: CodeTheme,
     mode: ThemeMode,
 ) -> AnyWidget {
+    let layout = plan_layout(help);
     let (width, height) = measure_bubble(help);
     let placement = place_bubble(anchor, (width, height), extent);
     let rel_left = placement.left - anchor.x;
@@ -142,16 +218,57 @@ pub fn param_hint_layer(
         .color(theme.code.with_alpha(INACTIVE_ALPHA));
 
     let mut spans = Vec::with_capacity(help.parameters.len() * 4);
-    for (index, param) in help.parameters.iter().enumerate() {
-        if index > 0 {
-            spans.push(TextSpan::new(",   ").style(muted_style));
+    let text_align = match layout {
+        BubbleLayout::Inline => {
+            for (index, param) in help.parameters.iter().enumerate() {
+                if index > 0 {
+                    spans.push(TextSpan::new(INLINE_SEP).style(muted_style));
+                }
+                if help.active_parameter == Some(index) {
+                    push_colored_param(&mut spans, param, theme, mode);
+                } else {
+                    spans.push(TextSpan::new(param.as_str()).style(muted_style));
+                }
+            }
+            TextAlign::MidCenter
         }
-        if help.active_parameter == Some(index) {
-            push_colored_param(&mut spans, param, theme, mode);
-        } else {
-            spans.push(TextSpan::new(param.as_str()).style(muted_style));
+        BubbleLayout::Stacked {
+            range,
+            hidden_before,
+            hidden_after,
+        } => {
+            let ellipsis_style = SpanStyle::new()
+                .font_weight(FontWeight::Normal)
+                .color(theme.code.with_alpha(INACTIVE_ALPHA * 0.8));
+            let mut first_line = true;
+            if hidden_before > 0 {
+                spans.push(TextSpan::new(ellipsis_label(hidden_before)).style(ellipsis_style));
+                first_line = false;
+            }
+            for index in range {
+                if !first_line {
+                    spans.push(TextSpan::new("\n").style(muted_style));
+                }
+                first_line = false;
+                let param = &help.parameters[index];
+                if help.active_parameter == Some(index) {
+                    push_colored_param(&mut spans, param, theme, mode);
+                } else {
+                    spans.push(TextSpan::new(param.as_str()).style(muted_style));
+                }
+                if index + 1 < help.parameters.len() {
+                    spans.push(TextSpan::new(",").style(muted_style));
+                }
+            }
+            if hidden_after > 0 {
+                if !first_line {
+                    spans.push(TextSpan::new("\n").style(muted_style));
+                }
+                spans.push(TextSpan::new(ellipsis_label(hidden_after)).style(ellipsis_style));
+            }
+            TextAlign::MidLeft
         }
-    }
+    };
 
     let bubble = Container::new()
         .width(width)
@@ -166,7 +283,7 @@ pub fn param_hint_layer(
         .decoration(Popup::frame(theme))
         .child(
             RichText::new(TextSpan::root(spans))
-                .text_align(TextAlign::MidCenter)
+                .text_align(text_align)
                 .text_style(
                     TextStyle::new()
                         .font_family(fonts::ui_family())
@@ -394,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn long_parameter_list_caps_at_max_width_and_grows_in_height() {
+    fn long_parameter_list_stacks_vertically_within_max_width() {
         let one = measure_bubble(&sig(&["x: i32"], Some(0)));
         let many = measure_bubble(&sig(
             &[
@@ -406,7 +523,81 @@ mod tests {
             ],
             Some(2),
         ));
-        assert_eq!(many.0, MAX_WIDTH);
+        assert!(many.0 < MAX_WIDTH, "stacked bubble should fit longest param, not force MAX_WIDTH");
         assert!(many.1 > one.1);
+    }
+
+    #[test]
+    fn single_very_long_parameter_caps_at_max_width_and_wraps() {
+        let one = measure_bubble(&sig(&["x: i32"], Some(0)));
+        let huge = measure_bubble(&sig(
+            &["very_long_parameter_name: HashMap<String, Vec<Option<Arc<Mutex<PathBuf>>>>>"],
+            Some(0),
+        ));
+        assert_eq!(huge.0, MAX_WIDTH);
+        assert!(huge.1 > one.1);
+    }
+
+    #[test]
+    fn many_parameters_window_height_stays_bounded() {
+        let six = measure_bubble(&sig(
+            &["a: i32", "b: i32", "c: i32", "d: i32", "e: i32", "f: i32", "g: String", "h: String"],
+            Some(0),
+        ));
+        let twenty_params: Vec<String> = (0..20)
+            .map(|i| format!("param_{i}: SomeLongTypeName"))
+            .collect();
+        let twenty_refs: Vec<&str> = twenty_params.iter().map(String::as_str).collect();
+        let twenty_at_start = measure_bubble(&sig(&twenty_refs, Some(0)));
+        let twenty_in_middle = measure_bubble(&sig(&twenty_refs, Some(10)));
+        // At start: 6 params + 1 bottom ellipsis = 7 lines; in middle: 6 params + 2 ellipses = 8 lines.
+        assert!(twenty_at_start.1 <= six.1 + LINE_HEIGHT);
+        assert_eq!(twenty_in_middle.1, twenty_at_start.1 + LINE_HEIGHT);
+    }
+
+    #[test]
+    fn plan_layout_keeps_short_lists_inline_and_windows_long_lists_around_active() {
+        assert_eq!(
+            plan_layout(&sig(&["a: i32", "b: &str"], Some(0))),
+            BubbleLayout::Inline
+        );
+
+        let params: Vec<String> = (0..8)
+            .map(|i| format!("arg_{i}: ProviderHandle<Workspace>"))
+            .collect();
+        let refs: Vec<&str> = params.iter().map(String::as_str).collect();
+
+        assert_eq!(
+            plan_layout(&sig(&refs, Some(0))),
+            BubbleLayout::Stacked {
+                range: 0..6,
+                hidden_before: 0,
+                hidden_after: 2,
+            }
+        );
+        assert_eq!(
+            plan_layout(&sig(&refs, Some(3))),
+            BubbleLayout::Stacked {
+                range: 1..7,
+                hidden_before: 1,
+                hidden_after: 1,
+            }
+        );
+        assert_eq!(
+            plan_layout(&sig(&refs, Some(7))),
+            BubbleLayout::Stacked {
+                range: 2..8,
+                hidden_before: 2,
+                hidden_after: 0,
+            }
+        );
+        assert_eq!(
+            plan_layout(&sig(&refs, None)),
+            BubbleLayout::Stacked {
+                range: 0..6,
+                hidden_before: 0,
+                hidden_after: 2,
+            }
+        );
     }
 }
