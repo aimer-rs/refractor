@@ -2,6 +2,7 @@
 
 use crate::notifications::Level;
 use crate::workspace::{ProblemsTab, Workspace};
+use aimer::memory::{self, Usage};
 use refractor_search::{Match, Pattern};
 
 /// What an action does. What it does to the window is not known here: the screen that has the workspace carries it out.
@@ -20,6 +21,8 @@ pub enum ActionId {
     ReloadFolder,
     GitCommit,
     GitPush,
+    /// Say what the framework's tracked allocators hold (see [`memory_report`]).
+    MemoryUsage,
 }
 
 /// An action as it is listed.
@@ -33,7 +36,7 @@ pub struct Action {
 
 impl Action {
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 14] = [
         Action {
             id: ActionId::OpenSettings,
             title: "Open Settings",
@@ -98,6 +101,11 @@ impl Action {
             id: ActionId::GitPush,
             title: "Git: Push\u{2026}",
             group: "Git",
+        },
+        Action {
+            id: ActionId::MemoryUsage,
+            title: "Memory Usage",
+            group: "Editor",
         },
     ];
 
@@ -167,6 +175,8 @@ impl ActionId {
             ActionId::OpenSettings => space.open_settings(),
             ActionId::CloseWorkspace => space.close_workspace(),
             ActionId::ToggleProblems => space.toggle_problems(),
+            // Reading the counts is a few atomics, so it is done here and not left for later.
+            ActionId::MemoryUsage => space.notify_info(memory_report(&memory::report())),
             ActionId::ProjectProblems => space.toggle_problems_tab(ProblemsTab::Project),
             ActionId::ToggleTerminal => space.toggle_terminal(),
             ActionId::NewTerminal => space.new_terminal(),
@@ -182,6 +192,30 @@ impl ActionId {
             ActionId::ReloadLanguageServer => return Later::ReloadLanguageServer,
         }
         Later::Nothing
+    }
+}
+
+/// What each of `tags` holds now and has held at most, as one short sentence for a notification: `now/peak` in the unit of
+/// the peak. A tag that was never used is left out. Only what the framework moved to a tracked allocator is counted, which the
+/// sentence says by calling it tracked: it is not all the memory of the app.
+fn memory_report(tags: &[(&str, Usage)]) -> String {
+    let used: Vec<String> = tags
+        .iter()
+        .filter(|(_, usage)| usage.peak_bytes > 0)
+        .map(|(name, usage)| {
+            let (unit, size, decimals) = match usage.peak_bytes {
+                0..1024 => ("B", 1.0, 0),
+                1024..1_048_576 => ("KB", 1024.0, 1),
+                _ => ("MB", 1_048_576.0, 1),
+            };
+            let (now, peak) = (usage.bytes as f64 / size, usage.peak_bytes as f64 / size);
+            format!("{name} {now:.decimals$}/{peak:.decimals$} {unit}")
+        })
+        .collect();
+    if used.is_empty() {
+        "Tracked memory: nothing yet".to_owned()
+    } else {
+        format!("Tracked now/peak: {}", used.join(", "))
     }
 }
 
@@ -324,6 +358,49 @@ mod tests {
             Later::ReloadLanguageServer,
             "it stops and runs a process: not inside the update"
         );
+    }
+
+    #[test]
+    fn memory_usage_is_an_action_that_says_what_is_tracked() {
+        let found = Action::list(Action::query(":memory").expect("a prefix"));
+        assert_eq!(found[0].0.id, ActionId::MemoryUsage);
+        assert_eq!((found[0].0.title, found[0].0.group), ("Memory Usage", "Editor"));
+
+        let dir = Scratch::new("run-memory-usage");
+        let mut space = Workspace::new(dir.0.clone());
+        assert_eq!(ActionId::MemoryUsage.run(&mut space), Later::Nothing);
+        let said = space.notifications.items().last().expect("a notification");
+        assert_eq!(said.level, Level::Info);
+        assert!(said.message.starts_with("Tracked "), "{}", said.message);
+    }
+
+    #[test]
+    fn the_memory_report_gives_each_used_tag_as_now_over_peak_in_the_unit_of_the_peak() {
+        let usage = |bytes, peak_bytes| Usage { bytes, blocks: 1, peak_bytes };
+        assert_eq!(
+            memory_report(&[
+                ("text layout", usage(45_298_483, 52_533_658)),
+                ("text shaping", usage(2048, 1_048_576)),
+                ("arena", Usage::default()),
+            ]),
+            "Tracked now/peak: text layout 43.2/50.1 MB, text shaping 0.0/1.0 MB",
+            "a tag that was never used is left out"
+        );
+        // The edges of the units, and a tag that holds nothing now but did.
+        assert_eq!(
+            memory_report(&[("a", usage(0, 1023)), ("b", usage(512, 1024)), ("c", usage(1_048_575, 1_048_575))]),
+            "Tracked now/peak: a 0/1023 B, b 0.5/1.0 KB, c 1024.0/1024.0 KB"
+        );
+        assert_eq!(memory_report(&[("arena", Usage::default())]), "Tracked memory: nothing yet");
+        assert_eq!(memory_report(&[]), "Tracked memory: nothing yet");
+    }
+
+    /// A toast shows two lines of about forty letters: more is cut off.
+    #[test]
+    fn the_memory_report_of_the_two_text_tags_fits_a_toast() {
+        let large = Usage { bytes: 150_000_000, blocks: 1, peak_bytes: 900_000_000 };
+        let said = memory_report(&[("text layout", large), ("text shaping", large)]);
+        assert!(said.chars().count() <= 80, "{} letters: {said}", said.chars().count());
     }
 
     #[test]

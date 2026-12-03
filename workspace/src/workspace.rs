@@ -331,6 +331,8 @@ impl Workspace {
         self.go_to_line.close();
         self.find.close(None);
         self.git_prompt.close();
+        // The layouts of the text that was shown are of no more use.
+        aimer::trigger_gc();
     }
 
     /// Reads the folders that are open again, for what changed on disk.
@@ -769,6 +771,9 @@ impl Workspace {
         self.pinned.remove(&id);
         self.svg_previews.remove(&id);
         self.lsp.close(&closed.path);
+        // The framework keeps the layouts of text it has drawn, and this document's will not be drawn
+        // again. What is shown next is laid out afresh. It costs nothing when there is nothing to free.
+        aimer::trigger_gc();
         if self.active == Some(id) {
             self.active = self
                 .documents

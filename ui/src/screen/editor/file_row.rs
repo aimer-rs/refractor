@@ -293,9 +293,11 @@ impl State<FileRow> for FileRowState {
 }
 
 impl FileRow {
+    /// The row itself, which takes what is dropped on it into `dest_dir`: the folder of a folder's
+    /// row, and the folder that holds a file's. What the row shows is asked of its own path.
     fn target(
         ctx: &BuildContext,
-        path: Shared<PathBuf>,
+        dest_dir: Shared<PathBuf>,
         drop_timer: ShareRef<AutoExpandTimer>,
         row: ShareRef<Row>,
         store: ProviderHandle<Workspace>,
@@ -303,35 +305,35 @@ impl FileRow {
         theme: CodeTheme,
         updater: StateUpdater<FileRowState>,
     ) -> AnyWidget {
-        let value = path.clone();
+        let own = row.clone();
         let (shown, selected) = ctx.select::<Workspace, (bool, bool)>({
             move |space| {
                 let shown = space
                     .active_document()
-                    .is_some_and(|document| document.path == value.as_path());
-                (shown, space.is_selected(&value))
+                    .is_some_and(|document| document.path == own.path);
+                (shown, space.is_selected(&own.path))
             }
         });
-        let value = path.clone();
+        let own = row.clone();
         let (change, inside, cut) = ctx.select::<Workspace, (Option<Change>, bool, bool)>({
             move |space| {
                 (
-                    space.change_of(&value),
-                    space.has_changes_inside(&value),
-                    space.is_cut(&value),
+                    space.change_of(&own.path),
+                    space.has_changes_inside(&own.path),
+                    space.is_cut(&own.path),
                 )
             }
         });
         let drop_store = store.clone();
         let hover_timer = drop_timer.clone();
         let hovered = updater.read_state().hovered;
-        let drop_path = path.clone();
+        let drop_path = dest_dir.clone();
         DragTarget::<DraggedEntries>::new()
             .will_accept({
                 move |dragged: &DraggedEntries| tree_ops::can_drop_all(&dragged.paths, &drop_path)
             })
             .on_accept({
-                let value = path.clone();
+                let value = dest_dir.clone();
                 move |dragged: DraggedEntries| {
                     drop_timer.cancel();
                     accept_drop(dragged, &value, &drop_store);
@@ -344,7 +346,7 @@ impl FileRow {
                     hover_timer.clone(),
                     chevron_controller.clone(),
                 );
-                let (zone_dir, zone_store) = (path.clone(), store.clone());
+                let (zone_dir, zone_store) = (dest_dir.clone(), store.clone());
                 // Files dragged in from another application are copied into the folder of this row, or the one of the file's: the row
                 // is lit as it is for a row of the tree dragged onto it.
                 DropZone::new()
@@ -947,5 +949,111 @@ mod tests {
         );
         assert_eq!(collapse_heights.last().copied(), Some(0.0));
         tree_focus.set_focused(false);
+    }
+
+    /// The row backgrounds that are lit, and the rows named in the color of a staged Cut, in a tree of
+    /// `body/` (open, holding `a.rs` and `b.rs`) and then `z.rs`, after `prepare` has set the workspace up.
+    fn tree_marks(name: &str, prepare: impl FnOnce(&mut Workspace, &std::path::Path)) -> TreeMarks {
+        use crate::screen::editor::file_tree::FileTree;
+        use aimer::Provider;
+        use aimer::style::AnimatedTheme;
+
+        let scratch = refractor_base::scratch::Scratch::new(name);
+        let body = scratch.0.join("body");
+        std::fs::create_dir_all(&body).expect("a folder");
+        for file in [body.join("a.rs"), body.join("b.rs"), scratch.0.join("z.rs")] {
+            std::fs::write(file, "").expect("a file");
+        }
+        let mut space = Workspace::new(scratch.0.clone());
+        space.toggle(&body);
+        prepare(&mut space, &scratch.0);
+
+        // Colors of their own, so that a background says which state lit it.
+        let mut theme = CodeTheme::dark();
+        theme.hover = Color::Rgb(1, 201, 3);
+        theme.selected = Color::Rgb(2, 3, 202);
+        let root_widget = Provider::new()
+            .create(move || space.clone())
+            .child(
+                AnimatedTheme::new()
+                    .data(theme)
+                    .duration(Duration::ZERO)
+                    .child(FileTree),
+            );
+        let mut app = AimerApp::start_headless_with(
+            root_widget,
+            HeadlessOptions {
+                size: PhysicalSize::new(260, 200),
+                scale_factor: 1.0,
+            },
+        );
+        app.pump_frames(3);
+
+        // The tree begins 2 px down, and each row is `HEIGHT` tall.
+        let row_of = |line: &str| {
+            let y = line.split_once(" y: ")?.1.split_once(',')?.0.parse::<f32>().ok()?;
+            Some(((y - 2.0) / HEIGHT as f32) as usize)
+        };
+        let mut marks = TreeMarks::default();
+        for line in app.render_plan() {
+            let background = "width: 260.0, height: 24.0 }, color: Color { ";
+            if let Some((_, color)) = line.split_once(background) {
+                if color.starts_with("r: 1, g: 201, b: 3,") {
+                    marks.selected.extend(row_of(&line));
+                } else if color.starts_with("r: 2, g: 3, b: 202,") {
+                    marks.shown.extend(row_of(&line));
+                }
+            }
+            let muted = "color: Color { r: 160, g: 0, b: 99, a: 255 }";
+            if line.contains("DrawText") && line.contains(".rs\"") && line.contains(muted) {
+                marks.cut.extend(row_of(&line));
+            }
+        }
+        marks
+    }
+
+    /// Row numbers from the top of the tree: `body` is 0, `a.rs` 1, `b.rs` 2 and `z.rs` 3.
+    #[derive(Default, Debug)]
+    struct TreeMarks {
+        selected: Vec<usize>,
+        shown: Vec<usize>,
+        cut: Vec<usize>,
+    }
+
+    #[test]
+    fn selecting_a_folder_does_not_light_up_the_files_in_it() {
+        let marks = tree_marks("select-folder", |space, root| {
+            space.select_entry(root.join("body"), true);
+        });
+        assert_eq!(marks.selected, [0], "{marks:?}");
+    }
+
+    #[test]
+    fn a_selected_file_lights_up_its_own_row() {
+        let marks = tree_marks("select-file", |space, root| {
+            space.select_entry(root.join("body/a.rs"), false);
+        });
+        assert_eq!(marks.selected, [1], "{marks:?}");
+    }
+
+    #[test]
+    fn the_open_file_is_marked_on_its_own_row() {
+        let marks = tree_marks("open-file", |space, root| {
+            space
+                .open(&root.join("body/b.rs"), Rc::new(|| {}))
+                .expect("the file opens");
+        });
+        assert_eq!(marks.shown, [2], "{marks:?}");
+    }
+
+    #[test]
+    fn a_cut_file_is_dimmed_on_its_own_row() {
+        let marks = tree_marks("cut-file", |space, root| {
+            space.clipboard = Some(refractor_workspace::tree_ops::FileClipboard {
+                paths: vec![root.join("body/a.rs")],
+                cut: true,
+            });
+        });
+        assert_eq!(marks.cut, [1], "{marks:?}");
     }
 }

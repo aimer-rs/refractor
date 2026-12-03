@@ -14,7 +14,7 @@ use crate::theme::CodeTheme;
 use crate::usages::Usages;
 use aimer::input::TextEditingController;
 use aimer::input::input::{ContextMenuExtras, ContextMenuRequest, FieldSpot, HoverSpot};
-use aimer::style::{LayoutSpacing, Spacing};
+use aimer::style::{LayoutSpacing};
 use aimer::{ContextMenuItem, ContextMenuStyle};
 use std::ops::Range;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ pub fn style(theme: CodeTheme) -> ContextMenuStyle {
         .separator_color(theme.divider)
         .highlight_radius(Dense::HIGHLIGHT_RADIUS)
         .highlight_inset(Dense::HIGHLIGHT_INSET)
-        .padding(LayoutSpacing::all(Spacing::Px(Dense::PANEL_PADDING)))
+        .padding(LayoutSpacing::all(Dense::PANEL_PADDING))
         .row_height(Dense::ROW_HEIGHT)
         .item_padding(Dense::ITEM_PADDING)
         .min_width(Dense::MIN_WIDTH)
