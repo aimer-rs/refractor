@@ -1,3 +1,4 @@
+use super::cargo_output_panel::CargoOutputPanel;
 use super::diff_view::DiffView;
 use super::find_bar::FindOverlay;
 use super::git_log_panel::{
@@ -57,6 +58,7 @@ impl StatelessWidget for EditorArea {
         let problems_open =
             problems_open_raw && (problems_tab == ProblemsTab::Project || (!settings && !diff_active));
         let terminal_open = ctx.select::<Workspace, bool>(|space| space.terminal_open);
+        let cargo_output_open = ctx.select::<Workspace, bool>(|space| space.cargo_output_open);
         let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
         // The tab that is shown, which is how a file that was left is known: it loses the focus, as the settings may say it is saved for.
         {
@@ -165,6 +167,25 @@ impl StatelessWidget for EditorArea {
                             .handle_outset(4.0)
                             .direction(Direction::TOP)
                             .child(TerminalPanel),
+                    )
+                    .boxed(),
+            );
+        }
+        if cargo_output_open {
+            // Standalone read-only Cargo output panel under the editor, whose top edge is dragged to resize.
+            content_column.push(
+                Container::new()
+                    .color(theme.editor)
+                    .child(
+                        Resizable::new()
+                            .height(CargoOutputPanel::PANEL_HEIGHT)
+                            .width(f32::MAX)
+                            .min_height(CargoOutputPanel::PANEL_MIN)
+                            .max_height(CargoOutputPanel::PANEL_MAX)
+                            .handle_thickness(10.0)
+                            .handle_outset(4.0)
+                            .direction(Direction::TOP)
+                            .child(CargoOutputPanel),
                     )
                     .boxed(),
             );

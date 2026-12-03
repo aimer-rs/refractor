@@ -275,8 +275,10 @@ pub struct DocRenderer {
     code_size: f32,
     /// The widest the text of a block is drawn, in logical pixels, or `None` for as wide as the editor.
     max_width: Option<f32>,
-    /// The first lines of the blocks that are shown as written.
-    as_written: BTreeSet<usize>,
+    /// Whether doc comment blocks are rendered by default (`true`) or shown as written (`false`).
+    render_all: bool,
+    /// The first lines of the blocks whose rendered state is inverted from `render_all`.
+    toggled: BTreeSet<usize>,
     /// What is done when a link of a rendered block is clicked; shared with the widgets of the blocks.
     on_link: Rc<RefCell<Option<LinkHandler>>>,
     /// The blocks [`bar_indent`](Self::bar_indent) found, for the text it was last asked about.
@@ -310,6 +312,12 @@ impl DocRenderer {
     /// characters of prose, past which a line is hard to follow.
     pub const READABLE_WIDTH: f32 = 640.0;
 
+    /// Shortcut chord that toggles rendered view for the doc comment block at the caret.
+    pub const TOGGLE_SHORTCUT: &'static str = "CmdOrCtrl+Alt+Q";
+
+    /// Shortcut chord that toggles rendered view for every doc comment block in the document.
+    pub const TOGGLE_ALL_SHORTCUT: &'static str = "CmdOrCtrl+Alt+Shift+Q";
+
     /// A renderer whose blocks are drawn with `theme`.
     pub fn new(theme: MarkdownTheme) -> Self {
         Self {
@@ -318,7 +326,8 @@ impl DocRenderer {
             code_size: CODE_SIZE,
             max_width: None,
             on_link: Rc::default(),
-            as_written: BTreeSet::new(),
+            render_all: true,
+            toggled: BTreeSet::new(),
             bars: RefCell::new(BarCache::default()),
         }
     }
@@ -369,15 +378,22 @@ impl DocRenderer {
 
     /// Whether the block that starts on `first_line` is shown rendered.
     pub fn is_rendered(&self, first_line: usize) -> bool {
-        !self.as_written.contains(&first_line)
+        self.render_all ^ self.toggled.contains(&first_line)
     }
 
     /// Shows the block that starts on `first_line` as written if it was rendered, and rendered if it
     /// was written.
     pub fn toggle(&mut self, first_line: usize) {
-        if !self.as_written.remove(&first_line) {
-            self.as_written.insert(first_line);
+        if !self.toggled.remove(&first_line) {
+            self.toggled.insert(first_line);
         }
+    }
+
+    /// Switches all blocks in the document between rendered and as-written, clearing any per-block
+    /// overrides in O(1) time.
+    pub fn toggle_all(&mut self) {
+        self.render_all = !self.render_all;
+        self.toggled.clear();
     }
 
     /// Whether an edit that removes the bytes `removed` of `text` (or inserts at `removed.start`, when
@@ -466,7 +482,7 @@ impl DocRenderer {
         if removed == inserted {
             return;
         }
-        self.as_written = std::mem::take(&mut self.as_written)
+        self.toggled = std::mem::take(&mut self.toggled)
             .into_iter()
             .filter_map(|first| {
                 if first <= line {
@@ -485,7 +501,7 @@ impl DocRenderer {
     /// indent the block has, which is where its bar goes.
     pub fn bar_indent(&self, text: &TextSnapshot, number: usize) -> Option<usize> {
         let (block, indent) = self.block_with_indent(text, number)?;
-        (!self.as_written.contains(&block.first_line)).then_some(indent)
+        self.is_rendered(block.first_line).then_some(indent)
     }
 
     /// The block that holds line `number` and the indent of its first line, kept for the text so that
@@ -533,7 +549,7 @@ impl DocRenderer {
         let mut seen: HashMap<u64, u64> = HashMap::new();
         let mut embeds = Vec::new();
         for block in blocks_in(text, window) {
-            if self.as_written.contains(&block.first_line) {
+            if !self.is_rendered(block.first_line) {
                 continue;
             }
             let (markdown, indent, links) = markdown_of(text, &block);

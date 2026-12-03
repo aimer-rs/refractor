@@ -74,6 +74,13 @@ impl AimerKeyChord {
     /// The chord of `Code > Reformat Code`.
     const REFORMAT_CODE_CHORD: &str = "Cmd+Option+Control+R";
 
+    /// The chord of `Code > Toggle Rendered Doc Comment`.
+    const TOGGLE_DOC_RENDER_CHORD: &str = refractor_docs::doc_comments::DocRenderer::TOGGLE_SHORTCUT;
+
+    /// The chord of `Code > Toggle All Rendered Doc Comments`.
+    const TOGGLE_ALL_DOC_RENDER_CHORD: &str =
+        refractor_docs::doc_comments::DocRenderer::TOGGLE_ALL_SHORTCUT;
+
     /// The chord of `Git > Toggle Git Panel`.
     const TOGGLE_GIT_PANEL_CHORD: &str = "CmdOrCtrl+2";
 
@@ -82,6 +89,14 @@ impl AimerKeyChord {
 
     /// The chord of `Git > Push…`.
     const GIT_PUSH_CHORD: &str = "CmdOrCtrl+Shift+K";
+}
+
+/// A command from the `Code` menu bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeAction {
+    ReformatCode,
+    ToggleDocRender,
+    ToggleAllDocRender,
 }
 
 /// A command from the `Git` menu bar.
@@ -117,8 +132,8 @@ thread_local! {
     static NAV_ACTION: RefCell<Option<(u64, Rc<dyn Fn(NavAction)>)>> = const { RefCell::new(None) };
     /// What the Tabs menu commands do for the active window.
     static TAB_ACTION: RefCell<Option<(u64, Rc<dyn Fn(TabAction)>)>> = const { RefCell::new(None) };
-    /// What `Code > Reformat Code` does for the active window.
-    static REFORMAT_CODE: RefCell<Option<(u64, Rc<dyn Fn()>)>> = const { RefCell::new(None) };
+    /// What the `Code` menu commands do for the active window.
+    static CODE_ACTION: RefCell<Option<(u64, Rc<dyn Fn(CodeAction)>)>> = const { RefCell::new(None) };
     /// What the `Git` menu commands do for the active window.
     static GIT_ACTION: RefCell<Option<(u64, Rc<dyn Fn(GitAction)>)>> = const { RefCell::new(None) };
     /// The number the next registration gets.
@@ -227,11 +242,25 @@ pub fn install() {
                     .separator()
                     .item_with("Pin", None, || dispatch_tab_action(TabAction::Pin)),
             )
-            .menu(Menu::new("Code").item(
-                "Reformat Code",
-                AimerKeyChord::REFORMAT_CODE_CHORD,
-                reformat_code,
-            ))
+            .menu(
+                Menu::new("Code")
+                    .item(
+                        "Reformat Code",
+                        AimerKeyChord::REFORMAT_CODE_CHORD,
+                        || dispatch_code_action(CodeAction::ReformatCode),
+                    )
+                    .separator()
+                    .item(
+                        "Toggle Rendered Doc Comment",
+                        AimerKeyChord::TOGGLE_DOC_RENDER_CHORD,
+                        || dispatch_code_action(CodeAction::ToggleDocRender),
+                    )
+                    .item(
+                        "Toggle All Rendered Doc Comments",
+                        AimerKeyChord::TOGGLE_ALL_DOC_RENDER_CHORD,
+                        || dispatch_code_action(CodeAction::ToggleAllDocRender),
+                    ),
+            )
             .menu(
                 Menu::new("Git")
                     .item(
@@ -325,15 +354,15 @@ fn dispatch_tab_action(action: TabAction) {
     }
 }
 
-/// Dispatches `Code > Reformat Code` to the window on screen, if there is one.
-fn reformat_code() {
-    let handler = REFORMAT_CODE.with(|slot| {
+/// Dispatches a `Code` menu command to the window on screen, if there is one.
+fn dispatch_code_action(action: CodeAction) {
+    let handler = CODE_ACTION.with(|slot| {
         slot.borrow()
             .as_ref()
             .map(|(_, handler)| Rc::clone(handler))
     });
     if let Some(handler) = handler {
-        handler();
+        handler(action);
     }
 }
 
@@ -360,14 +389,14 @@ impl Registration {
         tree: Rc<dyn Fn(TreeAction)>,
         nav: Rc<dyn Fn(NavAction)>,
         tab: Rc<dyn Fn(TabAction)>,
-        reformat: Rc<dyn Fn()>,
+        code: Rc<dyn Fn(CodeAction)>,
     ) -> Self {
         let number = NEXT_REGISTRATION.with(|next| next.replace(next.get() + 1));
         OPEN_SETTINGS.with(|slot| *slot.borrow_mut() = Some((number, settings)));
         TREE_ACTION.with(|slot| *slot.borrow_mut() = Some((number, tree)));
         NAV_ACTION.with(|slot| *slot.borrow_mut() = Some((number, nav)));
         TAB_ACTION.with(|slot| *slot.borrow_mut() = Some((number, tab)));
-        REFORMAT_CODE.with(|slot| *slot.borrow_mut() = Some((number, reformat)));
+        CODE_ACTION.with(|slot| *slot.borrow_mut() = Some((number, code)));
         Self { number }
     }
 }
@@ -421,7 +450,7 @@ impl Drop for Registration {
                 None
             }
         });
-        let old_reformat = REFORMAT_CODE.with(|slot| {
+        let old_code = CODE_ACTION.with(|slot| {
             let mut slot = slot.borrow_mut();
             if slot
                 .as_ref()
@@ -447,7 +476,7 @@ impl Drop for Registration {
         drop(old_tree);
         drop(old_nav);
         drop(old_tab);
-        drop(old_reformat);
+        drop(old_code);
         drop(old_git);
     }
 }
@@ -510,12 +539,28 @@ impl State<MenuCommands> for MenuCommandsState {
             Rc::new(move |action| {
                 tab_store.update(|space| space.run_tab_action_on_active(action));
             }),
-            Rc::new(move || {
-                let (formatter, tab_spaces) = {
-                    let settings = settings.read();
-                    (settings.formatter(), settings.tab_spaces())
-                };
-                refractor_workspace::workspace::format_active_document(&format_store, formatter, tab_spaces);
+            Rc::new(move |action| match action {
+                CodeAction::ReformatCode => {
+                    let (formatter, tab_spaces) = {
+                        let settings = settings.read();
+                        (settings.formatter(), settings.tab_spaces())
+                    };
+                    refractor_workspace::workspace::format_active_document(
+                        &format_store,
+                        formatter,
+                        tab_spaces,
+                    );
+                }
+                CodeAction::ToggleDocRender => {
+                    format_store.update(|space| {
+                        space.toggle_active_doc_render_at_caret();
+                    });
+                }
+                CodeAction::ToggleAllDocRender => {
+                    format_store.update(|space| {
+                        space.toggle_active_all_doc_render();
+                    });
+                }
             }),
         );
         let reg_num = reg.number;
@@ -577,6 +622,8 @@ mod tests {
             AimerKeyChord::CLOSE_TAB_CHORD,
             AimerKeyChord::GO_TO_LINE_CHORD,
             AimerKeyChord::REFORMAT_CODE_CHORD,
+            AimerKeyChord::TOGGLE_DOC_RENDER_CHORD,
+            AimerKeyChord::TOGGLE_ALL_DOC_RENDER_CHORD,
         ] {
             assert!(KeyChord::parse(chord).is_ok(), "{chord}");
         }
@@ -601,18 +648,38 @@ mod tests {
                     aimer::shortcut::menu::MenuEntry::Separator => None,
                 })
                 .collect();
-            assert_eq!(titles, ["Reformat Code"]);
+            assert_eq!(
+                titles,
+                [
+                    "Reformat Code",
+                    "Toggle Rendered Doc Comment",
+                    "Toggle All Rendered Doc Comments",
+                ]
+            );
         });
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&seen);
+        let registration = Registration::new(
+            Rc::new(|| {}),
+            noop_tree(),
+            noop_nav(),
+            noop_tab(),
+            Rc::new(move |action| recorded.borrow_mut().push(action)),
+        );
+        for (chord_str, expected) in [
+            (AimerKeyChord::REFORMAT_CODE_CHORD, CodeAction::ReformatCode),
+            (AimerKeyChord::TOGGLE_DOC_RENDER_CHORD, CodeAction::ToggleDocRender),
+            (AimerKeyChord::TOGGLE_ALL_DOC_RENDER_CHORD, CodeAction::ToggleAllDocRender),
+        ] {
+            let chord = KeyChord::parse(chord_str).expect("the chord is valid");
+            assert_eq!(activate_chord(&chord, false), Activation::Ran);
+            assert_eq!(seen.borrow().last().copied(), Some(expected));
+        }
+        drop(registration);
         let chord =
             KeyChord::parse(AimerKeyChord::REFORMAT_CODE_CHORD).expect("the chord is valid");
-        let (formatted, handler) = counter();
-        let registration =
-            Registration::new(Rc::new(|| {}), noop_tree(), noop_nav(), noop_tab(), handler);
         assert_eq!(activate_chord(&chord, false), Activation::Ran);
-        assert_eq!(formatted.get(), 1);
-        drop(registration);
-        assert_eq!(activate_chord(&chord, false), Activation::Ran);
-        assert_eq!(formatted.get(), 1);
+        assert_eq!(seen.borrow().len(), 3);
     }
 
     #[test]
@@ -697,8 +764,8 @@ mod tests {
         Rc::new(|_| {})
     }
 
-    fn noop_reformat() -> Rc<dyn Fn()> {
-        Rc::new(|| {})
+    fn noop_reformat() -> Rc<dyn Fn(CodeAction)> {
+        Rc::new(|_| {})
     }
 
     #[test]

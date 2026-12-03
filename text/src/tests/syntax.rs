@@ -451,6 +451,34 @@ fn a_rendered_block_has_a_bar_at_its_indent_and_a_written_one_has_none() {
     assert_eq!(highlighter.doc_bar(&text, 0), None);
 }
 
+#[test]
+fn toggling_doc_block_at_any_line_of_a_block_toggles_its_first_line_and_toggle_all_flips_the_file() {
+    let source = "//! Crate **docs**.\n\n/// First line.\n/// Second line.\npub struct Point;\n";
+    let text = TextSnapshot::from_text(source);
+    let highlighter = highlighter();
+    assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((true, 0..=0)));
+    assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((true, 2..=3)));
+    assert_eq!(highlighter.doc_block_span_at(&text, 3), None, "not the start of a block");
+
+    // Caret on a non-doc line does nothing.
+    assert!(!highlighter.toggle_doc_block_at(&text, 1));
+    assert!(!highlighter.toggle_doc_block_at(&text, 4));
+
+    // Caret on the second line of the block (line 3) toggles the block starting at line 2.
+    assert!(highlighter.toggle_doc_block_at(&text, 3));
+    assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((false, 2..=3)));
+    assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((true, 0..=0)));
+
+    // Toggle all flips every block in the file to as-written, then back to rendered.
+    assert!(highlighter.toggle_all_doc_blocks());
+    assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((false, 0..=0)));
+    assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((false, 2..=3)));
+
+    assert!(highlighter.toggle_all_doc_blocks());
+    assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((true, 0..=0)));
+    assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((true, 2..=3)));
+}
+
 /// A Rust text of about `lines` lines with strings, comments, docs, attributes and nesting in it.
 fn program(lines: usize) -> String {
     let mut text = String::new();

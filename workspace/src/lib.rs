@@ -5,6 +5,7 @@
 //! the workspace for are here, as they are what it is asked in.
 
 pub mod actions;
+pub mod cargo_output;
 pub mod lsp_notice;
 pub mod notifications;
 pub mod recent_workspaces;

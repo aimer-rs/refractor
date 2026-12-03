@@ -45,4 +45,4 @@ pub use self::protocol::{
 };
 pub use self::rename::Rename;
 pub use self::semantic::{SemanticToken, SemanticTokens};
-pub use self::session::{Diagnostic, FILL_AFTER, Status};
+pub use self::session::{Diagnostic, FILL_AFTER, FlycheckEvent, Status};

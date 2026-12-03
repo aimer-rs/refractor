@@ -17,7 +17,8 @@ use refractor_text::find::FindState;
 use refractor_text::file_sync::FileSync;
 use refractor_git::{self as git, Change};
 use refractor_text::go_to_line::GoToLinePrompt;
-use refractor_lsp::{FileProblems, Lsp, Place, Problem, Summary};
+use refractor_lsp::{FileProblems, FlycheckEvent, Lsp, Place, Problem, Summary, Weight};
+use crate::cargo_output::{CargoOutput, format_diagnostic_ansi, format_summary_ansi};
 use crate::lsp_notice::LspNotice;
 use crate::notifications::{Level, NotificationId, Notifications};
 use crate::recent_workspaces::RecentWorkspaces;
@@ -121,6 +122,14 @@ pub struct Workspace {
     pub problems_tab: ProblemsTab,
     /// Whether the embedded terminal panel is open under the editor.
     pub terminal_open: bool,
+    /// Whether the read-only Cargo output panel is open under the editor.
+    pub cargo_output_open: bool,
+    /// Read-only terminal buffer for integrated Cargo commands (`cargo check` via rust-analyzer).
+    cargo_output: CargoOutput,
+    /// Whether an integrated `cargo check` run initiated by the user is awaiting completion.
+    cargo_check_pending: bool,
+    /// Whether the pending `cargo check` run should auto-navigate to the first error on completion.
+    cargo_auto_navigate_pending: bool,
     /// Whether the Git Log panel is open under the editor.
     pub git_log_open: bool,
     /// Embedded terminal sessions owned by this workspace so shells survive hiding the panel.
@@ -169,6 +178,9 @@ pub struct Workspace {
     next_activity_seq: u64,
     /// Whether a `Cargo.toml` manifest was saved or updated externally since the last LSP reload.
     manifest_dirty: bool,
+    /// Counts doc-comment render toggles invoked through workspace commands (e.g. the menu bar),
+    /// so the active editor pane rebuilds to reflect updated rendering and read-only guards.
+    doc_render_epoch: u64,
 }
 
 impl Workspace {
@@ -205,6 +217,10 @@ impl Workspace {
             problems_open: false,
             problems_tab: ProblemsTab::File,
             terminal_open: false,
+            cargo_output_open: false,
+            cargo_output: CargoOutput::new(),
+            cargo_check_pending: false,
+            cargo_auto_navigate_pending: false,
             git_log_open: false,
             terminals: TerminalStore::new(),
             pending_terminal_close: None,
@@ -229,6 +245,7 @@ impl Workspace {
             file_activity: None,
             next_activity_seq: 1,
             manifest_dirty: false,
+            doc_render_epoch: 0,
         };
         space.refresh();
         space
@@ -263,6 +280,10 @@ impl Workspace {
             problems_open: false,
             problems_tab: ProblemsTab::File,
             terminal_open: false,
+            cargo_output_open: false,
+            cargo_output: CargoOutput::new(),
+            cargo_check_pending: false,
+            cargo_auto_navigate_pending: false,
             git_log_open: false,
             terminals: TerminalStore::new(),
             pending_terminal_close: None,
@@ -287,6 +308,7 @@ impl Workspace {
             file_activity: None,
             next_activity_seq: 1,
             manifest_dirty: false,
+            doc_render_epoch: 0,
         }
     }
 
@@ -318,6 +340,10 @@ impl Workspace {
         self.problems_open = false;
         self.problems_tab = ProblemsTab::File;
         self.terminal_open = false;
+        self.cargo_output_open = false;
+        self.cargo_output = CargoOutput::new();
+        self.cargo_check_pending = false;
+        self.cargo_auto_navigate_pending = false;
         self.git_log_open = false;
         self.pending_terminal_close = None;
         self.terminals = TerminalStore::new();
@@ -802,6 +828,46 @@ impl Workspace {
             .find(|document| Some(document.id) == self.active)
     }
 
+    /// Counts doc-comment render toggles invoked through workspace commands (e.g. the menu bar).
+    pub fn doc_render_epoch(&self) -> u64 {
+        self.doc_render_epoch
+    }
+
+    /// Toggles rendered doc comment view for the block containing the active document's caret.
+    pub fn toggle_active_doc_render_at_caret(&mut self) -> bool {
+        let Some(document) = self.active_document() else {
+            return false;
+        };
+        let Some(syntax) = &document.syntax else {
+            return false;
+        };
+        let text = document.controller.snapshot();
+        let caret_byte = document.controller.value().selection().range().end;
+        let line = text.byte_to_line(caret_byte.min(text.len()));
+        if syntax.toggle_doc_block_at(&text, line) {
+            self.doc_render_epoch = self.doc_render_epoch.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Toggles rendered doc comment view for every doc comment block in the active document.
+    pub fn toggle_active_all_doc_render(&mut self) -> bool {
+        let Some(document) = self.active_document() else {
+            return false;
+        };
+        let Some(syntax) = &document.syntax else {
+            return false;
+        };
+        if syntax.toggle_all_doc_blocks() {
+            self.doc_render_epoch = self.doc_render_epoch.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
     /// What the language server says of the document being edited, if it is one it is told of.
     pub fn lsp_summary(&self) -> Option<Summary> {
         let document = self
@@ -1013,6 +1079,112 @@ impl Workspace {
             }
         }
         aimer::events::window::request_animation_frame();
+    }
+
+    /// Read-only terminal buffer for integrated Cargo command output.
+    pub fn cargo_output(&self) -> &CargoOutput {
+        &self.cargo_output
+    }
+
+    /// Closes the Cargo output panel and returns focus to the active editor if one is open.
+    pub fn close_cargo_output(&mut self) {
+        self.cargo_output_open = false;
+        if let Some(doc) = self.active_document() {
+            doc.focus.request_focus();
+        }
+    }
+
+    /// Opens the read-only Cargo output panel and triggers `rust-analyzer`'s flycheck.
+    /// Returns `true` when flycheck was dispatched.
+    pub fn start_cargo_check(&mut self, auto_navigate_first_error: bool) -> bool {
+        self.cargo_output_open = true;
+        self.cargo_output.clear("cargo check");
+        self.cargo_output
+            .write_line("\x1b[1;36m$ cargo check\x1b[0m \x1b[90m(via rust-analyzer)\x1b[0m");
+        if self.lsp.run_flycheck() {
+            self.cargo_check_pending = true;
+            self.cargo_auto_navigate_pending = auto_navigate_first_error;
+            self.cargo_output
+                .write_line("\x1b[90mRunning cargo check...\x1b[0m");
+            true
+        } else {
+            self.cargo_check_pending = false;
+            self.cargo_auto_navigate_pending = false;
+            self.cargo_output.set_running(false);
+            self.cargo_output.write_line(
+                "\x1b[1;33mrust-analyzer is not ready yet.\x1b[0m Open a Rust file or wait for rust-analyzer to finish starting, then run `cargo check` again.",
+            );
+            false
+        }
+    }
+
+    /// Processes a `rust-analyzer` flycheck progress or completion event for an active
+    /// integrated `cargo check` run, streaming output and optionally navigating to the first error.
+    pub fn handle_flycheck_event(&mut self, event: &FlycheckEvent, notify: Rc<dyn Fn()>) {
+        if !self.cargo_check_pending {
+            return;
+        }
+        match event {
+            FlycheckEvent::Progress {
+                message,
+                percentage,
+            } => {
+                let line = match (message.as_deref().filter(|m| !m.is_empty()), percentage) {
+                    (Some(msg), Some(pct)) => {
+                        format!("\x1b[32m  Checking\x1b[0m {msg} \x1b[90m({pct}%)\x1b[0m")
+                    }
+                    (Some(msg), None) => format!("\x1b[32m  Checking\x1b[0m {msg}"),
+                    (None, Some(pct)) => format!("\x1b[32m  Checking\x1b[0m \x1b[90m({pct}%)\x1b[0m"),
+                    (None, None) => return,
+                };
+                self.cargo_output.write_progress(&line);
+            }
+            FlycheckEvent::Finished => {
+                self.cargo_check_pending = false;
+                let auto_navigate = std::mem::take(&mut self.cargo_auto_navigate_pending);
+                self.cargo_output.set_running(false);
+
+                let files = self.lsp.project_problems();
+                let mut errors = 0usize;
+                let mut warnings = 0usize;
+                let mut first_error_place = None;
+                let mut body = String::new();
+
+                for file in &files {
+                    for problem in &file.problems {
+                        match problem.weight {
+                            Weight::Error => {
+                                errors += 1;
+                                if first_error_place.is_none() {
+                                    first_error_place = Some(problem.place.clone());
+                                }
+                                body.push_str(&format_diagnostic_ansi(problem, &self.root));
+                            }
+                            Weight::Warning => {
+                                warnings += 1;
+                                body.push_str(&format_diagnostic_ansi(problem, &self.root));
+                            }
+                            Weight::Weak => {}
+                        }
+                    }
+                }
+
+                if !body.is_empty() {
+                    self.cargo_output.write_line("");
+                    self.cargo_output.write_ansi(&body);
+                }
+                self.cargo_output
+                    .write_line(&format_summary_ansi(errors, warnings));
+
+                if auto_navigate
+                    && let Some(place) = first_error_place
+                    && self.go_to_place(&place, notify).is_ok()
+                    && let Some(doc) = self.active_document()
+                {
+                    doc.focus.request_focus();
+                }
+            }
+        }
     }
 
     /// Updates the display title of terminal session `id`, returning `true` if it changed.
@@ -1268,6 +1440,23 @@ impl Workspace {
             .unwrap_or(path)
             .to_path_buf()
     }
+}
+
+/// Registers the `rust-analyzer` flycheck hook on `store` and triggers an integrated `cargo check`
+/// whose output streams into the read-only Cargo output panel.
+pub fn run_cargo_check(store: &ProviderHandle<Workspace>, auto_navigate_first_error: bool) {
+    let hook_store = store.clone();
+    let hook: Rc<dyn Fn(&FlycheckEvent)> = Rc::new(move |event| {
+        let event = event.clone();
+        let notify = notifier(&hook_store);
+        hook_store.update(move |space| {
+            space.handle_flycheck_event(&event, notify);
+        });
+    });
+    store.update(|space| {
+        space.lsp.set_flycheck_hook(hook);
+        space.start_cargo_check(auto_navigate_first_error);
+    });
 }
 
 /// What a document calls when it becomes changed or unchanged: it touches the workspace, which is how

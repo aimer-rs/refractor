@@ -33,6 +33,7 @@ use crate::components::popup::Popup;
 use crate::components::rule;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_base::settings::Settings;
 use refractor_search::Match;
 use refractor_workspace::actions::{Action, ActionId};
 use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
@@ -581,9 +582,11 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
             }
         };
 
+        let settings = ProviderHandle::<Settings>::of(ctx);
         let on_key = {
             let updater = updater.clone();
             let store = store.clone();
+            let settings = settings.clone();
             let on_close = Rc::clone(&on_close);
             move |key: &NamedKey, _: &aimer::events::element::Modifiers| match key {
                 NamedKey::ArrowDown => {
@@ -612,12 +615,13 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                 }
                 NamedKey::Enter => {
                     let store = store.clone();
+                    let settings = settings.clone();
                     let on_close = Rc::clone(&on_close);
                     updater.set_state(move |state| {
                         if let Some(action) = state.chosen_action() {
                             // Shut first: what an action does can rebuild what the popup is part of.
                             on_close();
-                            run_action::run(&store, action);
+                            run_action::run(&store, &settings, action);
                         } else if let Some(cmd) = state.chosen_command() {
                             store.update(|space| space.run_command_in_terminal(&cmd));
                             on_close();
@@ -734,6 +738,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     .enumerate()
                     .map(|(idx, (action, found))| {
                         let run_store = store.clone();
+                        let run_settings = settings.clone();
                         let run_close = Rc::clone(&on_close);
                         let id = action.id;
                         command_row_widget(
@@ -746,7 +751,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                             theme,
                             move || {
                                 run_close();
-                                run_action::run(&run_store, id);
+                                run_action::run(&run_store, &run_settings, id);
                             },
                         )
                         .boxed()

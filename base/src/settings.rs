@@ -132,6 +132,7 @@ pub struct Settings {
     auto_save: AutoSave,
     auto_save_delay_ms: u64,
     formatter: Formatter,
+    cargo_auto_navigate_first_error: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lsp_servers: Vec<LspServerSetting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -147,6 +148,7 @@ impl Default for Settings {
             auto_save: AutoSave::default(),
             auto_save_delay_ms: Self::DEFAULT_AUTO_SAVE_DELAY_MS,
             formatter: Formatter::default(),
+            cargo_auto_navigate_first_error: true,
             lsp_servers: Vec::new(),
             disabled_lsp_servers: Vec::new(),
         }
@@ -234,6 +236,16 @@ impl Settings {
 
     pub fn set_formatter(&mut self, formatter: Formatter) {
         self.formatter = formatter;
+    }
+
+    /// Whether `cargo check` triggered from Run Anything automatically jumps to the first error
+    /// once rust-analyzer finishes checking.
+    pub fn cargo_auto_navigate_first_error(&self) -> bool {
+        self.cargo_auto_navigate_first_error
+    }
+
+    pub fn set_cargo_auto_navigate_first_error(&mut self, enabled: bool) {
+        self.cargo_auto_navigate_first_error = enabled;
     }
 
     /// Custom language servers configured by the user.

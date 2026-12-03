@@ -973,3 +973,46 @@ fn a_new_limit_of_width_makes_new_embeds_and_the_same_one_does_not() {
             .all(|(old, new)| old.1 != new.1)
     );
 }
+
+#[test]
+fn toggle_all_flips_every_block_and_individual_toggles_override_it() {
+    let text = snapshot(SAMPLE);
+    let mut renderer = renderer();
+    assert!(renderer.is_rendered(2) && renderer.is_rendered(11));
+    let initial_embeds = embeds_of(&renderer, SAMPLE).len();
+    assert!(initial_embeds >= 2);
+    assert!(renderer.bar_indent(&text, 2).is_some());
+
+    // Toggling all turns every block to as-written: no embeds, no bars, no protection.
+    renderer.toggle_all();
+    assert!(!renderer.is_rendered(2) && !renderer.is_rendered(11));
+    assert!(embeds_of(&renderer, SAMPLE).is_empty());
+    assert_eq!(renderer.bar_indent(&text, 2), None);
+    let line2 = text.line_range(2);
+    assert!(!renderer.protects(&text, line2.start..line2.start));
+
+    // A single block can still be rendered individually while default is as-written.
+    renderer.toggle(2);
+    assert!(renderer.is_rendered(2) && !renderer.is_rendered(11));
+    assert_eq!(embeds_of(&renderer, SAMPLE).len(), 1);
+    assert!(renderer.bar_indent(&text, 2).is_some());
+    assert_eq!(renderer.bar_indent(&text, 11), None);
+
+    // Line edits keep the individually rendered override on its new line.
+    renderer.edited(0, 0, 3);
+    assert!(renderer.is_rendered(5) && !renderer.is_rendered(2));
+
+    // Toggling all again restores every block to rendered and clears overrides.
+    renderer.toggle_all();
+    assert!(renderer.is_rendered(2) && renderer.is_rendered(5) && renderer.is_rendered(11));
+    assert_eq!(embeds_of(&renderer, SAMPLE).len(), initial_embeds);
+}
+
+#[test]
+fn doc_render_shortcut_chords_parse_and_differ() {
+    let single = aimer::shortcut::KeyChord::parse(DocRenderer::TOGGLE_SHORTCUT)
+        .expect("single-block toggle chord parses");
+    let all = aimer::shortcut::KeyChord::parse(DocRenderer::TOGGLE_ALL_SHORTCUT)
+        .expect("all-blocks toggle chord parses");
+    assert_ne!(single, all);
+}

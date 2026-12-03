@@ -292,6 +292,8 @@ impl State<EditorPane> for EditorPaneState {
         let occ_fill = theme.code.with_alpha(0.04);
         let occ_border = theme.code.with_alpha(0.22);
         let doc_id = this.document.id;
+        // Rebuild when doc-comment rendering is toggled from workspace-level commands (e.g. menu bar).
+        let _doc_render_epoch = ctx.select::<Workspace, u64>(|space| space.doc_render_epoch());
         if let Some(syntax) = &this.document.syntax {
             syntax.set_code_size(font_size as f32);
             // A long line of a doc comment wraps to a column that reads well, not to the whole window.
@@ -1046,19 +1048,56 @@ impl State<EditorPane> for EditorPaneState {
 
         // Cmd+/ (Ctrl+/ elsewhere) comments the lines that are selected, or takes the comment away, where the language has one. A
         // rendered doc comment is not edited, as it is not by any other key.
-        match this.document.language.line_comment() {
-            Some(marker) => {
+        // CmdOrCtrl+Alt+Q toggles rendered view for the doc comment block at the caret, and CmdOrCtrl+Alt+Shift+Q toggles all
+        // doc comments in the document.
+        let line_comment = this.document.language.line_comment();
+        let syntax = this.document.syntax.clone();
+        if line_comment.is_some() || syntax.is_some() {
+            let mut shortcuts = Shortcuts::new();
+            if let Some(marker) = line_comment {
                 let (controller, guarded) =
                     (this.document.controller.clone(), Rc::clone(&this.guarded));
-                Shortcuts::new()
-                    .bind_str(LineComment::SHORTCUT, move || {
-                        if !guarded.get() {
-                            LineComment::apply(&controller, marker);
-                        }
-                    })
-                    .box_child(stack())
+                shortcuts = shortcuts.bind_str(LineComment::SHORTCUT, move || {
+                    if !guarded.get() {
+                        LineComment::apply(&controller, marker);
+                    }
+                });
             }
-            None => stack(),
+            if let Some(syntax) = syntax {
+                let (controller, snapshots, updater, single_syntax) = (
+                    this.document.controller.clone(),
+                    Rc::clone(&this.snapshots),
+                    Rc::clone(&this.updater),
+                    syntax.clone(),
+                );
+                shortcuts = shortcuts.bind_str(
+                    refractor_docs::doc_comments::DocRenderer::TOGGLE_SHORTCUT,
+                    move || {
+                        let text = snapshots.of(&controller);
+                        let caret_byte = controller.value().selection().range().end;
+                        let line = text.byte_to_line(caret_byte.min(text.len()));
+                        if single_syntax.toggle_doc_block_at(&text, line) {
+                            if let Some(updater) = updater.borrow().as_ref() {
+                                updater.try_set_state(|state| state.toggles += 1);
+                            }
+                        }
+                    },
+                );
+                let updater = Rc::clone(&this.updater);
+                shortcuts = shortcuts.bind_str(
+                    refractor_docs::doc_comments::DocRenderer::TOGGLE_ALL_SHORTCUT,
+                    move || {
+                        if syntax.toggle_all_doc_blocks() {
+                            if let Some(updater) = updater.borrow().as_ref() {
+                                updater.try_set_state(|state| state.toggles += 1);
+                            }
+                        }
+                    },
+                );
+            }
+            shortcuts.box_child(stack())
+        } else {
+            stack()
         }
     }
 }
@@ -1133,22 +1172,25 @@ fn gutter_markers(
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
     Some(GutterMarkers::new(MARKER_SIZE, move |line| {
         let text = snapshots.of(&document.controller);
-        if let Some(rendered) = syntax.doc_block_at(&text, line) {
+        if let Some((rendered, span)) = syntax.doc_block_span_at(&text, line) {
             let scene = if rendered {
                 book_scene.clone()
             } else {
                 pen_scene.clone()
             };
             let (syntax, updater) = (syntax.clone(), Rc::clone(&updater));
-            return Some(GutterMarker::new(
-                scene,
-                move || {
-                    syntax.toggle_doc_block(line);
-                    if let Some(updater) = updater.borrow().as_ref() {
-                        updater.try_set_state(|state| state.toggles += 1);
-                    }
-                },
-            ));
+            return Some(
+                GutterMarker::new(
+                    scene,
+                    move || {
+                        syntax.toggle_doc_block(line);
+                        if let Some(updater) = updater.borrow().as_ref() {
+                            updater.try_set_state(|state| state.toggles += 1);
+                        }
+                    },
+                )
+                .show_on_hover(span),
+            );
         }
         if let Some(scene) = &cpu_scene {
             if refractor_lsp::cfg_target::is_target_cfg_at(&text, line) {

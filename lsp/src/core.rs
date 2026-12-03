@@ -18,7 +18,7 @@ use super::position::{self, Position};
 use super::problems::{FileProblems, Problem, problems_of};
 use super::process::{Event, Mailbox, Server};
 use super::protocol::Place;
-use super::session::{Session, Status};
+use super::session::{FlycheckEvent, Session, Status};
 
 /// How a server is spoken to and heard.
 pub trait Link {
@@ -204,6 +204,29 @@ impl Core {
         }
         self.pump();
         true
+    }
+
+    /// Triggers `rust-analyzer`'s flycheck (`cargo check`) across the workspace.
+    /// Returns `true` when the notification was sent.
+    pub fn run_flycheck(&mut self) -> bool {
+        if !self.config.rust_analyzer {
+            return false;
+        }
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        if !session.run_flycheck() {
+            return false;
+        }
+        self.pump();
+        true
+    }
+
+    /// Drains any pending flycheck progress/completion events from the session.
+    pub fn take_flycheck_events(&mut self) -> Vec<FlycheckEvent> {
+        self.session
+            .as_mut()
+            .map_or_else(Vec::new, Session::take_flycheck_events)
     }
 
     /// Moves the project to the folder `root`. A server that is running was run on the old folder and cannot be moved, so it

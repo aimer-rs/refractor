@@ -4,16 +4,18 @@ use std::sync::Arc;
 
 use aimer::style::Theme;
 use aimer::{
-    BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox,
+    BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox, Stack,
     StatelessWidget, Text, Widget,
 };
 use saltty::widget::TerminalView;
 
-use refractor_workspace::workspace::Workspace;
+use refractor_workspace::workspace::{Workspace, notifier};
 use refractor_base::settings::Settings;
 use crate::terminal_theme::terminal_theme;
 use crate::fonts;
 use crate::theme::CodeTheme;
+
+use super::terminal_link_overlay::TerminalLinkOverlay;
 
 /// Renders the active terminal session using JetBrains Mono and Refractor's active `CodeTheme`.
 ///
@@ -55,40 +57,73 @@ impl StatelessWidget for TerminalPane {
 
         let title_store = store.clone();
         let exit_store = store.clone();
-        let focus_node = store.read().terminal_focus();
+        let nav_store = store.clone();
+        let (focus_node, workspace_root) = {
+            let space = store.read();
+            (space.terminal_focus(), space.root.clone())
+        };
+        let overlay_session = Arc::clone(&session);
 
         SizedBox::new()
             .width(Dimension::Percent(100.0))
             .height(Dimension::Percent(100.0))
             .box_child(
-                TerminalView::new(session)
-                    .with_key(Key::from(("terminal-session", id)))
-                    .focus_node(focus_node)
-                    .font_family(fonts::code_family())
-                    .font_size(font_size as f32)
-                    .theme(terminal_theme(&theme))
-                    .padding(Self::PADDING)
-                    .handle_zoom_locally(false)
-                    .auto_focus(false)
-                    .on_title_change(move |title| {
-                        let changed = title_store
-                            .read()
-                            .terminals()
-                            .iter()
-                            .find(|tab| tab.id == id)
-                            .is_some_and(|tab| {
-                                let trimmed = title.trim();
-                                !trimmed.is_empty() && tab.title != trimmed
+                Stack::new()
+                    .add_child(
+                        TerminalView::new(session)
+                            .with_key(Key::from(("terminal-session", id)))
+                            .focus_node(focus_node)
+                            .font_family(fonts::code_family())
+                            .font_size(font_size as f32)
+                            .theme(terminal_theme(&theme))
+                            .padding(Self::PADDING)
+                            .handle_zoom_locally(false)
+                            .auto_focus(false)
+                            .on_title_change(move |title| {
+                                let changed = title_store
+                                    .read()
+                                    .terminals()
+                                    .iter()
+                                    .find(|tab| tab.id == id)
+                                    .is_some_and(|tab| {
+                                        let trimmed = title.trim();
+                                        !trimmed.is_empty() && tab.title != trimmed
+                                    });
+                                if changed {
+                                    title_store.update(|space| {
+                                        space.set_terminal_title(id, title);
+                                    });
+                                }
+                            })
+                            .on_exit(move || {
+                                exit_store.update(|space| space.close_terminal(id));
+                            }),
+                    )
+                    .add_child(TerminalLinkOverlay::new(
+                        overlay_session,
+                        workspace_root,
+                        fonts::code_family(),
+                        font_size as f32,
+                        Self::PADDING,
+                        theme.editor,
+                        theme.link,
+                        theme.link_hover,
+                        move |link| {
+                            let notify = notifier(&nav_store);
+                            nav_store.update(|space| {
+                                let opened = match link.line {
+                                    Some(line) => {
+                                        let col = link.column.unwrap_or(1).saturating_sub(1);
+                                        space.go_to_line(&link.path, line, col, 0, notify)
+                                    }
+                                    None => space.open(&link.path, notify),
+                                };
+                                if opened.is_ok() {
+                                    space.focus_editor();
+                                }
                             });
-                        if changed {
-                            title_store.update(|space| {
-                                space.set_terminal_title(id, title);
-                            });
-                        }
-                    })
-                    .on_exit(move || {
-                        exit_store.update(|space| space.close_terminal(id));
-                    }),
+                        },
+                    )),
             )
     }
 }

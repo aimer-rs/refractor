@@ -1,4 +1,6 @@
 mod breadcrumb;
+mod cargo_output_panel;
+mod cargo_output_view;
 mod completion_caret;
 mod context_menu;
 mod crumb;
@@ -45,6 +47,8 @@ mod tab;
 mod tab_bar;
 mod tab_drag;
 mod terminal_close_card;
+mod terminal_link;
+mod terminal_link_overlay;
 mod terminal_pane;
 mod terminal_panel;
 mod tree_drag;

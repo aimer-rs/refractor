@@ -29,15 +29,17 @@ pub(self) enum SettingsSection {
     #[default]
     Editor,
     Saving,
+    Cargo,
     Appearance,
     LanguageServers,
 }
 
 impl SettingsSection {
     /// The sections, in the order the navigation rail lists them.
-    pub const ALL: [SettingsSection; 4] = [
+    pub const ALL: [SettingsSection; 5] = [
         SettingsSection::Editor,
         SettingsSection::Saving,
+        SettingsSection::Cargo,
         SettingsSection::Appearance,
         SettingsSection::LanguageServers,
     ];
@@ -46,6 +48,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Editor => "Editor",
             SettingsSection::Saving => "Saving",
+            SettingsSection::Cargo => "Cargo",
             SettingsSection::Appearance => "Appearance",
             SettingsSection::LanguageServers => "Language Servers",
         }
@@ -55,6 +58,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Editor => Icons::CODE,
             SettingsSection::Saving => Icons::SAVE,
+            SettingsSection::Cargo => Icons::PACKAGE,
             SettingsSection::Appearance => Icons::PALETTE,
             SettingsSection::LanguageServers => Icons::CPU,
         }
@@ -125,6 +129,7 @@ fn section_content(section: SettingsSection, ctx: &BuildContext, theme: CodeThem
     rows.extend(match section {
         SettingsSection::Editor => editor_rows(ctx, store, theme),
         SettingsSection::Saving => saving_rows(ctx, store, theme),
+        SettingsSection::Cargo => cargo_rows(ctx, store, theme),
         SettingsSection::Appearance => appearance_rows(ctx, store, theme),
         SettingsSection::LanguageServers => vec![LspSettingsSection.boxed()],
     });
@@ -258,6 +263,35 @@ fn saving_rows(
     ]
 }
 
+fn cargo_rows(
+    ctx: &BuildContext,
+    store: ProviderHandle<Settings>,
+    theme: CodeTheme,
+) -> Vec<AnyWidget> {
+    let auto_nav = ctx.select::<Settings, bool>(|settings| {
+        settings.cargo_auto_navigate_first_error()
+    });
+    let choice = Choice::new(
+        vec!["On", "Off"],
+        if auto_nav { 0 } else { 1 },
+        Rc::new(move |index| {
+            change(&store, |settings| {
+                settings.set_cargo_auto_navigate_first_error(index == 0);
+            });
+        }),
+    );
+
+    vec![
+        setting_row(
+            "Auto-navigate to first error",
+            "Automatically jump to the first error in the editor when `cargo check` finishes.",
+            choice,
+            theme,
+        )
+        .boxed(),
+    ]
+}
+
 fn appearance_rows(
     ctx: &BuildContext,
     store: ProviderHandle<Settings>,
@@ -307,13 +341,14 @@ mod tests {
             [
                 SettingsSection::Editor,
                 SettingsSection::Saving,
+                SettingsSection::Cargo,
                 SettingsSection::Appearance,
                 SettingsSection::LanguageServers,
             ]
         );
         assert_eq!(
             SettingsSection::ALL.map(SettingsSection::label),
-            ["Editor", "Saving", "Appearance", "Language Servers"]
+            ["Editor", "Saving", "Cargo", "Appearance", "Language Servers"]
         );
     }
 }

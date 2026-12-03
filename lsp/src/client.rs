@@ -26,7 +26,7 @@ use super::position::{self, Position};
 use super::problems::{FileProblems, Problem, sort_file_problems};
 use super::process::{Event, Mailbox, Server};
 use super::protocol::{Place, WatchEventKind};
-use super::session::Status;
+use super::session::{FlycheckEvent, Status};
 
 /// How long after an edit the server is told of it, if there is not another by then.
 const FLUSH_AFTER: Duration = Duration::from_millis(40);
@@ -137,6 +137,8 @@ struct Shared {
     change_hooks: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
     /// What is called when a server says that its tokens are not as they were, which say whether what they are for is still there.
     semantic_refresh: RefCell<Vec<Rc<dyn Fn() -> bool>>>,
+    /// Optional callback invoked when `rust-analyzer` emits flycheck (`cargo check`) progress or completion.
+    flycheck_hook: RefCell<Option<Rc<dyn Fn(&FlycheckEvent)>>>,
     /// Whether no server is to be run at all.
     off: bool,
     /// Keeps the servers told when the app quits, for as long as there is a server.
@@ -251,6 +253,7 @@ impl Lsp {
                 notify: RefCell::new(None),
                 change_hooks: RefCell::new(Vec::new()),
                 semantic_refresh: RefCell::new(Vec::new()),
+                flycheck_hook: RefCell::new(None),
                 off,
                 quitting: RefCell::new(None),
             }),
@@ -955,6 +958,24 @@ impl Lsp {
             self.shared.fire_semantic_refresh();
         }
     }
+
+    /// Triggers `rust-analyzer`'s workspace-wide `cargo check` (flycheck).
+    /// Returns `true` when the notification was sent to a ready `rust-analyzer` server.
+    pub fn run_flycheck(&self) -> bool {
+        let mut servers = self.shared.servers.borrow_mut();
+        let mut any = false;
+        for slot in servers.iter_mut() {
+            if slot.core.run_flycheck() {
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Registers the callback invoked when `rust-analyzer` emits flycheck progress or completion events.
+    pub fn set_flycheck_hook(&self, hook: Rc<dyn Fn(&FlycheckEvent)>) {
+        *self.shared.flycheck_hook.borrow_mut() = Some(hook);
+    }
 }
 
 impl Shared {
@@ -1047,7 +1068,7 @@ impl Shared {
             if !this.servers.borrow()[idx].core.listens_to(&mailbox) {
                 return;
             }
-            let (changed, answers, resolved, places, hovers, replies, refreshes) = {
+            let (changed, answers, resolved, places, hovers, replies, refreshes, flycheck_events) = {
                 let mut servers = this.servers.borrow_mut();
                 let core = &mut servers[idx].core;
                 (
@@ -1058,6 +1079,7 @@ impl Shared {
                     core.take_hovers(),
                     core.take_replies(),
                     core.take_semantic_refreshes(),
+                    core.take_flycheck_events(),
                 )
             };
             for _ in 0..refreshes {
@@ -1144,6 +1166,13 @@ impl Shared {
                 this.shown_changed();
                 // Not while anything is borrowed: what is called may ask for what changed.
                 this.fire_change_hooks();
+            }
+            if !flycheck_events.is_empty()
+                && let Some(hook) = this.flycheck_hook.borrow().clone()
+            {
+                for event in &flycheck_events {
+                    hook(event);
+                }
             }
             let over = this.servers.borrow()[idx]
                 .core

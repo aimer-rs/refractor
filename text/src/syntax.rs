@@ -250,6 +250,22 @@ impl SyntaxHighlighter {
         doc_comments::is_block_start(text, line).then(|| docs.is_rendered(line))
     }
 
+    /// Whether line `line` starts a doc comment, and if it does, whether the block is rendered
+    /// together with the inclusive line span (`first_line..=last_line`) of that block.
+    pub fn doc_block_span_at(
+        &self,
+        text: &TextSnapshot,
+        line: usize,
+    ) -> Option<(bool, std::ops::RangeInclusive<usize>)> {
+        let engine = self.engine.borrow();
+        let docs = engine.docs.as_ref()?;
+        if !doc_comments::is_block_start(text, line) {
+            return None;
+        }
+        let block = doc_comments::block_at(text, line)?;
+        Some((docs.is_rendered(block.first_line), block.first_line..=block.last_line))
+    }
+
     /// Whether line `line` of `text` is the first line of a rendered doc comment, the one line of it that
     /// is on screen: how many bytes of indent it has, which is where its bar goes. `None` for a line
     /// that is not.
@@ -304,6 +320,31 @@ impl SyntaxHighlighter {
         if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
             docs.toggle(line);
         }
+    }
+
+    /// Toggles the doc comment block containing `line` (any line of the block, not only its first).
+    /// Returns `true` if `line` belongs to a doc comment block and was toggled.
+    pub fn toggle_doc_block_at(&self, text: &TextSnapshot, line: usize) -> bool {
+        let mut engine = self.engine.borrow_mut();
+        let Some(docs) = engine.docs.as_mut() else {
+            return false;
+        };
+        let Some(block) = doc_comments::block_at(text, line) else {
+            return false;
+        };
+        docs.toggle(block.first_line);
+        true
+    }
+
+    /// Toggles rendered view for every doc comment block in the document. Returns `true` when the
+    /// document's language supports rendered doc comments.
+    pub fn toggle_all_doc_blocks(&self) -> bool {
+        let mut engine = self.engine.borrow_mut();
+        let Some(docs) = engine.docs.as_mut() else {
+            return false;
+        };
+        docs.toggle_all();
+        true
     }
 
     /// The name of the item the byte `at` is inside of, for a breadcrumb: the innermost function,

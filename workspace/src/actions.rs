@@ -16,6 +16,7 @@ pub enum ActionId {
     NewTerminal,
     InstallShellScript,
     ReloadLanguageServer,
+    CargoCheck,
     SaveFile,
     CollapseFolders,
     ReloadFolder,
@@ -36,7 +37,7 @@ pub struct Action {
 
 impl Action {
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 14] = [
+    pub const ALL: [Action; 15] = [
         Action {
             id: ActionId::OpenSettings,
             title: "Open Settings",
@@ -81,6 +82,11 @@ impl Action {
             id: ActionId::ReloadLanguageServer,
             title: "Reload Language Server",
             group: "Editor",
+        },
+        Action {
+            id: ActionId::CargoCheck,
+            title: "Cargo Check",
+            group: "Cargo",
         },
         Action {
             id: ActionId::CollapseFolders,
@@ -166,6 +172,8 @@ pub enum Later {
     InstallShellScript,
     /// Stop the language servers and run them again (see [`Lsp::restart`](refractor_lsp::Lsp::restart)).
     ReloadLanguageServer,
+    /// Run `rust-analyzer`'s integrated `cargo check` into the read-only Cargo output panel.
+    CargoCheck,
 }
 
 impl ActionId {
@@ -190,6 +198,7 @@ impl ActionId {
             ActionId::GitPush => return Later::GitPush,
             ActionId::InstallShellScript => return Later::InstallShellScript,
             ActionId::ReloadLanguageServer => return Later::ReloadLanguageServer,
+            ActionId::CargoCheck => return Later::CargoCheck,
         }
         Later::Nothing
     }
@@ -328,6 +337,7 @@ mod tests {
         assert_eq!(ActionId::CollapseFolders.run(&mut space), Later::Nothing);
         assert_eq!(ActionId::GitCommit.run(&mut space), Later::GitCommit);
         assert_eq!(ActionId::GitPush.run(&mut space), Later::GitPush);
+        assert_eq!(ActionId::CargoCheck.run(&mut space), Later::CargoCheck);
         assert_eq!(
             ActionId::InstallShellScript.run(&mut space),
             Later::InstallShellScript,

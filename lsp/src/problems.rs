@@ -80,6 +80,8 @@ pub struct ProjectProblem {
     pub column: usize,
     /// Exact LSP location for navigation via `Workspace::go_to_place`.
     pub place: Place,
+    /// Full compiler-rendered diagnostic output (e.g. rustc's `data.rendered`), if the server supplied it.
+    pub rendered: Option<String>,
 }
 
 impl ProjectProblem {
@@ -121,6 +123,7 @@ pub fn project_problems_of<'a>(
                 at: item.range.0,
                 end: item.range.1,
             },
+            rendered: item.rendered.clone(),
         })
         .collect();
     problems.sort_by(|a, b| {
@@ -340,6 +343,7 @@ mod tests {
             message: message.to_owned(),
             code: None,
             unused: false,
+            rendered: None,
         };
 
         let a_path = Path::new("/project/src/a.rs");

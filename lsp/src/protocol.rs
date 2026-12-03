@@ -89,6 +89,8 @@ pub struct Reported {
     pub code: Option<String>,
     /// Whether this diagnostic marks unused or unnecessary code (grayed out instead of underlined).
     pub unused: bool,
+    /// The compiler's full rendered diagnostic text (e.g. rustc's multi-line output from `data.rendered`), if provided.
+    pub rendered: Option<String>,
 }
 
 /// The diagnostics the server published for one file.
@@ -136,6 +138,8 @@ pub const DIAGNOSTIC_REFRESH: &str = "workspace/diagnostic/refresh";
 pub const DID_CHANGE_CONFIGURATION: &str = "workspace/didChangeConfiguration";
 /// Asks rust-analyzer to reload Cargo metadata / workspace configuration (e.g. after `Cargo.toml` changes).
 pub const RELOAD_WORKSPACE: &str = "rust-analyzer/reloadWorkspace";
+/// Triggers rust-analyzer's flycheck (`cargo check`) across the workspace.
+pub const RUN_FLYCHECK: &str = "rust-analyzer/runFlycheck";
 pub const PROGRESS: &str = "$/progress";
 /// Server log output notification (`window/logMessage`).
 pub const LOG_MESSAGE: &str = "window/logMessage";
@@ -681,6 +685,12 @@ fn reported(diagnostic: lsp_types::Diagnostic) -> Reported {
     // Code that is switched off by a `cfg` is said to be unnecessary, and is grayed out as unused code is.
     let unused = severity != Severity::Error
         && (has_unnecessary_tag || code.as_deref().is_some_and(is_unused_lint));
+    let rendered = diagnostic
+        .data
+        .as_ref()
+        .and_then(|data| data.get("rendered"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     Reported {
         range: (
             from_position(diagnostic.range.start),
@@ -690,6 +700,7 @@ fn reported(diagnostic: lsp_types::Diagnostic) -> Reported {
         message: diagnostic.message,
         code,
         unused,
+        rendered,
     }
 }
 

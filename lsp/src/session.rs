@@ -99,6 +99,26 @@ impl Job {
     }
 }
 
+/// Progress and completion events emitted by `rust-analyzer`'s flycheck (`cargo check`) job.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FlycheckEvent {
+    Progress {
+        message: Option<String>,
+        percentage: Option<u32>,
+    },
+    Finished,
+}
+
+/// Whether a `$/progress` job corresponds to `rust-analyzer`'s flycheck (`cargo check`).
+fn is_flycheck_job(token: &str, title: &str) -> bool {
+    let token = token.to_ascii_lowercase();
+    let title = title.to_ascii_lowercase();
+    token.contains("flycheck")
+        || token.contains("cargo check")
+        || title.contains("flycheck")
+        || title.contains("cargo check")
+}
+
 /// A file the server is, or is to be, told about.
 struct Document {
     /// How many times the server was told of a text of it, from one when it was opened.
@@ -169,6 +189,8 @@ pub struct Session {
     target_dirty: bool,
     /// Whether the server is reloading after a target change and all open files should be re-pulled once quiescent.
     target_reload_pending: bool,
+    /// Progress and completion events emitted by `rust-analyzer`'s flycheck job, awaiting drain.
+    flycheck_events: Vec<FlycheckEvent>,
 }
 
 /// The code of an answer that says the server asked for something that is not done here.
@@ -234,6 +256,7 @@ impl Session {
             target,
             target_dirty: false,
             target_reload_pending: false,
+            flycheck_events: Vec::new(),
         };
         let id = session.take_id();
         session.initialize_id = Some(id);
@@ -292,6 +315,24 @@ impl Session {
         ));
         self.revision += 1;
         true
+    }
+
+    /// Triggers `rust-analyzer`'s workspace-wide `cargo check` (flycheck) via `rust-analyzer/runFlycheck`.
+    /// Returns `true` when the notification was queued.
+    pub fn run_flycheck(&mut self) -> bool {
+        if !self.config.rust_analyzer || self.status != Status::Ready {
+            return false;
+        }
+        self.outgoing.push(transport::notification(
+            protocol::RUN_FLYCHECK,
+            serde_json::json!({ "textDocument": Value::Null }),
+        ));
+        true
+    }
+
+    /// Drains any pending flycheck progress/completion events.
+    pub fn take_flycheck_events(&mut self) -> Vec<FlycheckEvent> {
+        std::mem::take(&mut self.flycheck_events)
     }
 
     pub fn status(&self) -> &Status {
@@ -1057,6 +1098,12 @@ impl Session {
                 if let Some(existing) = existing {
                     self.jobs.remove(existing);
                 }
+                if is_flycheck_job(&step.token, &title) {
+                    self.flycheck_events.push(FlycheckEvent::Progress {
+                        message: message.clone().or_else(|| Some(title.clone())),
+                        percentage,
+                    });
+                }
                 self.jobs.push(Job {
                     token: step.token,
                     title,
@@ -1075,11 +1122,25 @@ impl Session {
                 let job = &mut self.jobs[at];
                 job.message = message.or(job.message.take());
                 job.percentage = percentage.or(job.percentage);
+                if is_flycheck_job(&job.token, &job.title) {
+                    self.flycheck_events.push(FlycheckEvent::Progress {
+                        message: job.message.clone(),
+                        percentage: job.percentage,
+                    });
+                }
             }
             (ProgressUpdate::End, Some(at)) => {
-                self.jobs.remove(at);
+                let job = self.jobs.remove(at);
+                if is_flycheck_job(&job.token, &job.title) {
+                    self.flycheck_events.push(FlycheckEvent::Finished);
+                }
             }
-            (ProgressUpdate::Report { .. } | ProgressUpdate::End, None) => {}
+            (ProgressUpdate::End, None) => {
+                if is_flycheck_job(&step.token, "") {
+                    self.flycheck_events.push(FlycheckEvent::Finished);
+                }
+            }
+            (ProgressUpdate::Report { .. }, None) => {}
         }
         // A job that is at a hundred per cent is done, which not every server says: rust-analyzer reports
         // the scan of the files at a hundred, over and over, and never ends it.
@@ -3440,5 +3501,96 @@ mod tests {
         session.close(file);
         assert_eq!(session.problem_counts_of(file), (0, 0, 0));
         assert_eq!(session.workspace_problem_counts(), (1, 0, 0));
+    }
+
+    #[test]
+    fn run_flycheck_sends_notification_only_when_rust_analyzer_is_ready() {
+        let mut starting = Session::new(Path::new("/project"), 1);
+        assert!(!starting.run_flycheck(), "cannot run flycheck before ready");
+
+        let mut session = ready(pulling_utf8());
+        let _ = session.take_outgoing();
+        assert!(session.run_flycheck());
+        let outgoing = session.take_outgoing();
+        assert_eq!(outgoing.len(), 1);
+        let text = std::str::from_utf8(&outgoing[0]).expect("valid utf8");
+        assert!(text.contains(protocol::RUN_FLYCHECK));
+        assert!(text.contains("\"textDocument\":null"));
+    }
+
+    #[test]
+    fn flycheck_progress_notifications_emit_flycheck_events() {
+        let mut session = ready(pulling_utf8());
+        // Unrelated job is ignored.
+        session.receive(Incoming::Notification {
+            method: protocol::PROGRESS.into(),
+            params: json!({
+                "token": "rustAnalyzer/Indexing",
+                "value": { "kind": "begin", "title": "Indexing" }
+            }),
+        });
+        assert!(session.take_flycheck_events().is_empty());
+
+        // Flycheck Begin / Report / End emit structured FlycheckEvents.
+        session.receive(Incoming::Notification {
+            method: protocol::PROGRESS.into(),
+            params: json!({
+                "token": "rustAnalyzer/flycheck/0",
+                "value": { "kind": "begin", "title": "cargo check", "message": "checking crate" }
+            }),
+        });
+        session.receive(Incoming::Notification {
+            method: protocol::PROGRESS.into(),
+            params: json!({
+                "token": "rustAnalyzer/flycheck/0",
+                "value": { "kind": "report", "message": "ureq (lib)", "percentage": 50 }
+            }),
+        });
+        session.receive(Incoming::Notification {
+            method: protocol::PROGRESS.into(),
+            params: json!({
+                "token": "rustAnalyzer/flycheck/0",
+                "value": { "kind": "end" }
+            }),
+        });
+        assert_eq!(
+            session.take_flycheck_events(),
+            vec![
+                FlycheckEvent::Progress {
+                    message: Some("checking crate".into()),
+                    percentage: None,
+                },
+                FlycheckEvent::Progress {
+                    message: Some("ureq (lib)".into()),
+                    percentage: Some(50),
+                },
+                FlycheckEvent::Finished,
+            ]
+        );
+    }
+
+    #[test]
+    fn publish_diagnostics_preserves_rustc_rendered_text_on_project_problems() {
+        let mut session = ready(pulling_utf8());
+        let rendered = "error[E0425]: cannot find value `x`\n --> src/main.rs:2:5\n";
+        session.receive(Incoming::Notification {
+            method: protocol::PUBLISH_DIAGNOSTICS.into(),
+            params: json!({
+                "uri": "file:///project/src/main.rs",
+                "diagnostics": [{
+                    "range": {
+                        "start": { "line": 1, "character": 4 },
+                        "end": { "line": 1, "character": 5 }
+                    },
+                    "severity": 1,
+                    "code": "E0425",
+                    "message": "cannot find value `x`",
+                    "data": { "rendered": rendered }
+                }]
+            }),
+        });
+        let files = session.workspace_problems();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].problems[0].rendered.as_deref(), Some(rendered));
     }
 }
