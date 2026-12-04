@@ -99,7 +99,10 @@ impl Summary {
                     ),
                 }
             }
-            Status::Failed(why) => format!("Language server failed: {why}"),
+            Status::Failed(why) =>{
+                aimer::console::error!("Language server failed: {why}");
+                 format!("Language server failed: {why}")
+            },
             Status::Stopped => "Language server stopped".to_owned(),
         })
     }

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::position::{Encoding, Position};
 
+mod address;
 mod code_action;
 mod formatting;
 mod inlay;
@@ -16,6 +17,7 @@ mod rename;
 mod semantic;
 mod signature;
 mod symbols;
+pub use self::address::{path_of, uri_of};
 pub use self::code_action::{
     CODE_ACTION, action_params_with_diagnostics, actions as parse_actions,
 };
@@ -216,49 +218,6 @@ pub enum ProgressUpdate {
     },
     /// The job is over.
     End,
-}
-
-/// The address of the file at `path`, as the protocol writes one: `file://` and the path, with every
-/// byte that is not plain written as `%` and its two digits.
-pub fn uri_of(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    let mut uri = String::with_capacity("file://".len() + path.len());
-    uri.push_str("file://");
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
-            uri.push(char::from(byte));
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    uri
-}
-
-/// The path an address names, if it is one of a file on this machine.
-pub fn path_of(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    // The part before the path is the machine: none, or this one.
-    let path = if rest.starts_with('/') {
-        rest
-    } else {
-        let slash = rest.find('/')?;
-        if &rest[..slash] != "localhost" {
-            return None;
-        }
-        &rest[slash..]
-    };
-    let mut bytes = Vec::with_capacity(path.len());
-    let mut remaining = path.bytes();
-    while let Some(byte) = remaining.next() {
-        if byte != b'%' {
-            bytes.push(byte);
-            continue;
-        }
-        let (high, low) = (remaining.next()?, remaining.next()?);
-        let digit = |digit: u8| char::from(digit).to_digit(16);
-        bytes.push((digit(high)? * 16 + digit(low)?) as u8);
-    }
-    Some(PathBuf::from(String::from_utf8(bytes).ok()?))
 }
 
 /// The address of the file at `path`, as the protocol's own type holds it.
@@ -1319,63 +1278,6 @@ mod tests {
             PUBLISH_DIAGNOSTICS,
             <lsp_types::notification::PublishDiagnostics as Notification>::METHOD
         );
-    }
-
-    #[test]
-    fn a_path_is_an_address_with_every_byte_that_is_not_plain_written_in_percent() {
-        assert_eq!(
-            uri_of(Path::new("/Users/a/src/main.rs")),
-            "file:///Users/a/src/main.rs"
-        );
-        assert_eq!(
-            uri_of(Path::new("/Users/a b/main.rs")),
-            "file:///Users/a%20b/main.rs"
-        );
-        assert_eq!(
-            uri_of(Path::new("/x/#hash/100%/a?b.rs")),
-            "file:///x/%23hash/100%25/a%3Fb.rs"
-        );
-        assert_eq!(uri_of(Path::new("/x/\u{e9}.rs")), "file:///x/%C3%A9.rs");
-        assert_eq!(
-            uri_of(Path::new("/keeps/-._~/unreserved.rs")),
-            "file:///keeps/-._~/unreserved.rs"
-        );
-    }
-
-    #[test]
-    fn an_address_is_the_path_it_was_made_from_and_only_a_file_address_is_one() {
-        for path in [
-            "/Users/a/src/main.rs",
-            "/Users/a b/main.rs",
-            "/x/#hash/100%/a?b.rs",
-            "/x/\u{e9}/\u{4f60}\u{597d}/\u{1f600}.rs",
-            "/",
-        ] {
-            assert_eq!(
-                path_of(&uri_of(Path::new(path))),
-                Some(PathBuf::from(path)),
-                "{path}"
-            );
-        }
-        assert_eq!(
-            path_of("file:///a/b%2Fc.rs"),
-            Some(PathBuf::from("/a/b/c.rs"))
-        );
-        assert_eq!(
-            path_of("file://localhost/a/b.rs"),
-            Some(PathBuf::from("/a/b.rs")),
-            "a host that is this machine"
-        );
-        assert_eq!(path_of("http://example.com/a.rs"), None);
-        assert_eq!(path_of("untitled:Untitled-1"), None);
-        assert_eq!(
-            path_of("file:///a/%zz.rs"),
-            None,
-            "a percent that is not a byte"
-        );
-        assert_eq!(path_of("file:///a/%ff.rs"), None, "bytes that are not text");
-        assert_eq!(path_of("file:///a/%2"), None, "a percent that is cut off");
-        assert_eq!(path_of(""), None);
     }
 
     #[test]
