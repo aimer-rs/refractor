@@ -11,7 +11,8 @@ use aimer::{FocusNode, ProviderHandle, Venus};
 
 use refractor_text::auto_save::AutoSave;
 use refractor_cargo::source::ManifestSource;
-use refractor_text::completion::LspSource;
+use refractor_base::language::Language;
+use refractor_text::completion::{IncludeSource, LspSource};
 use refractor_text::document::Document;
 use refractor_text::find::FindState;
 use refractor_text::file_sync::FileSync;
@@ -555,16 +556,8 @@ impl Workspace {
             // The server is run and told later, and not inside this update: `told` is how what shows it
             // is drawn again when it has something to say.
             self.lsp.open(path, &document.controller, told);
-            // And the items it offers to complete a word are asked of it.
-            document.set_completions(LspSource::new(self.lsp.clone(), path.to_path_buf()));
-        } else if let Some(kind) = refractor_cargo::schema::ManifestKind::of_document(&document) {
-            // A Cargo/Aimer/Rust config manifest has no server: the schema says what could be written, and is read as it is asked.
-            document.set_completions(ManifestSource::for_file(
-                kind,
-                document.path.clone(),
-                document.controller.clone(),
-            ));
         }
+        self.set_completion_source(&document);
         self.documents.push(document);
         Ok(())
     }
@@ -616,6 +609,24 @@ impl Workspace {
         self.lsp.clone()
     }
 
+    /// Says where the items that complete a word of `document` are asked for: its language server where it has one,
+    /// with the files of its include macros for Rust, and the schema for a manifest.
+    pub(crate) fn set_completion_source(&self, document: &Document) {
+        let path = document.path.clone();
+        let server = self
+            .lsp
+            .supports(&path)
+            .then(|| LspSource::new(self.lsp.clone(), path.clone()));
+        if Language::of_path(&path) == Language::Rust {
+            document.set_completions(IncludeSource::new(path, document.controller.clone(), server));
+        } else if let Some(server) = server {
+            document.set_completions(server);
+        } else if let Some(kind) = refractor_cargo::schema::ManifestKind::of_document(document) {
+            // A Cargo/Aimer/Rust config manifest has no server: the schema says what could be written, and is read as it is asked.
+            document.set_completions(ManifestSource::for_file(kind, path, document.controller.clone()));
+        }
+    }
+
     /// Applies updated LSP server configurations from `settings`, shutting down removed servers
     /// and opening any currently open matching documents in their newly configured server.
     pub fn reconfigure_lsp(
@@ -628,10 +639,7 @@ impl Workspace {
             if self.lsp.supports(&document.path) {
                 self.lsp
                     .open(&document.path, &document.controller, Rc::clone(&notify));
-                document.set_completions(LspSource::new(
-                    self.lsp.clone(),
-                    document.path.clone(),
-                ));
+                self.set_completion_source(document);
             }
         }
         // A server that is for the project is run with no file open (a moment later, and not here).

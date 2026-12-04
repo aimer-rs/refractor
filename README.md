@@ -43,6 +43,28 @@ The quality of the product is review and using by human not review by AI like so
 [Aimer](https://github.com/aimer-rs/aimer) developer teams is using it for build the Aimer UI framework.
 
 
+## How to install it ?
+
+1. Install Aimer CLI tools
+
+```sh
+curl -fsSL https://aimer.rs/install.sh | sh
+```
+
+2. Run the app 
+
+```sh
+aimer run
+```
+
+3. Build the release app
+
+```sh
+aimer package macos --format dmg --release 
+```
+
+- You can replace the `macos` and `dmg` with the system format
+
 ## Screenshots
 
 #### Overview

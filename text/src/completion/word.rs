@@ -1,6 +1,7 @@
 //! The word being typed at the caret: where it starts and what it is, read from the few bytes before the
 //! caret so that it costs the same on a file of any size.
 
+use super::include::IncludeString;
 use aimer::input::input::TextSnapshot;
 
 /// How far back from the caret the word is looked for. A longer run of word characters is not one that is
@@ -19,12 +20,18 @@ pub struct Word {
     pub triggered: bool,
     /// Whether it is a version in a string, such as `1.0.` in `"^1.0.`, which is one word with its dots.
     pub version: bool,
+    /// Whether it is the name of a file or folder in the string of an include macro, which is one word with all that
+    /// a name has.
+    pub path: bool,
 }
 
 impl Word {
     /// Whether this is a place to offer completions: a word that is begun and is no number but a version, or the place
-    /// after a `.` or a `::`.
+    /// after a `.` or a `::`, and anywhere in the path of an include macro.
     pub fn is_completable(&self) -> bool {
+        if self.path {
+            return true;
+        }
         if self.text.is_empty() {
             return self.triggered;
         }
@@ -45,6 +52,8 @@ pub struct WordRules {
     /// Whether the start of a string, and a `/` in one such as in a path, are places to offer completions, and a version
     /// in one is a word.
     pub strings: bool,
+    /// Whether the path in the string of an include macro is completed.
+    pub includes: bool,
 }
 
 impl WordRules {
@@ -52,11 +61,13 @@ impl WordRules {
         hyphen: false,
         comment: "//",
         strings: false,
+        includes: true,
     };
     pub const TOML: Self = Self {
         hyphen: true,
         comment: "#",
         strings: true,
+        includes: false,
     };
 }
 
@@ -71,6 +82,17 @@ pub fn word_before(text: &TextSnapshot, caret: usize) -> Option<Word> {
 /// which at worst offers completions in a long comment.
 pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> Option<Word> {
     let caret = caret.min(text.len());
+    if rules.includes
+        && let Some(include) = IncludeString::at(text, caret)
+    {
+        return Some(Word {
+            start: include.start,
+            text: text.slice(include.start..caret).into_owned(),
+            triggered: true,
+            version: false,
+            path: true,
+        });
+    }
     let line = text.line_range(text.byte_to_line(caret));
     let mut from = caret.saturating_sub(LOOKBACK).max(line.start);
     while !text.is_char_boundary(from) {
@@ -91,6 +113,7 @@ pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> 
         text: word.to_owned(),
         triggered,
         version: version.is_some(),
+        path: false,
     })
 }
 

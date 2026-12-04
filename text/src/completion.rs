@@ -4,6 +4,7 @@
 
 mod call;
 mod completer;
+mod include;
 mod keywords;
 mod label;
 mod lsp_source;
@@ -13,6 +14,7 @@ mod word;
 
 pub use call::Call;
 pub use completer::{Completer, Source};
+pub use include::IncludeSource;
 pub use label::Label;
 pub use lsp_source::LspSource;
 pub use menu::{CompletionDoc, Menu, MenuCell};

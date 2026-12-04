@@ -5,8 +5,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use refractor_cargo::source::ManifestSource;
-use refractor_text::completion::LspSource;
 use crate::tree_menu::Action as TreeAction;
 use crate::tree_ops::{self, FileClipboard};
 use crate::tree_prompt::TreePrompt;
@@ -733,14 +731,8 @@ impl Workspace {
             if self.lsp.supports(&remapped) {
                 self.lsp
                     .open(&remapped, &doc.controller, Rc::clone(&notify));
-                doc.set_completions(LspSource::new(self.lsp.clone(), remapped.clone()));
-            } else if let Some(kind) = refractor_cargo::schema::ManifestKind::of_document(&doc) {
-                doc.set_completions(ManifestSource::for_file(
-                    kind,
-                    doc.path.clone(),
-                    doc.controller.clone(),
-                ));
             }
+            self.set_completion_source(&doc);
             if self.svg_previews.remove(&previous.id) {
                 self.svg_previews.insert(new_id);
             }

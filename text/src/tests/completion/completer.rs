@@ -1335,3 +1335,69 @@ fn a_number_that_is_no_version_in_a_string_is_not_completed() {
         assert_eq!(fake.asked.get(), 0, "{language:?} {text:?} {typed:?}");
     }
 }
+
+// --- The file of an include macro.
+
+#[test]
+fn the_name_of_a_file_in_an_include_macro_is_one_word_asked_about_from_its_quote() {
+    for (before, typed) in [
+        ("let a = include_str!(", "\""),
+        ("include!(\"", "m"),
+        ("include_bytes!(\"../assets/", "my-icon.2x"),
+        ("let é = include_str!(\n        \"é/", "1"),
+        ("include_str! [ \"", "."),
+    ] {
+        let fake = Rc::new(Fake::default());
+        let (completer, controller, _listener) =
+            typing_in(Language::Rust, before, Some(Rc::clone(&fake) as Rc<dyn Source>));
+        let end = before.len();
+        controller.select_bytes(end, end);
+        for (index, letter) in typed.char_indices() {
+            controller.replace_range(end + index..end + index, &letter.to_string());
+        }
+        assert!(fake.asked.get() > 0, "{before:?} {typed:?}");
+        // The whole name is what an item takes the place of.
+        let word = typed.trim_start_matches('"');
+        let start = controller.value().text().len() - word.len();
+        let name = format!("{word}rest");
+        let mut offered = item(&name, start);
+        offered.edit.range = None;
+        fake.answer(Some(Answer { items: vec![offered], incomplete: false }));
+        assert!(completer.handle_key(&NamedKey::Enter), "{before:?} {typed:?}");
+        assert!(controller.value().text().ends_with(&format!("{}{name}", &before[end.min(before.len())..])), "{before:?}");
+        assert_eq!(controller.value().text().len(), start + name.len(), "{before:?} {typed:?}");
+    }
+}
+
+#[test]
+fn a_quote_that_is_not_of_an_include_macro_asks_nothing() {
+    for before in [
+        "println!(",
+        "my_include_str!(",
+        "include_str(",
+        "// include_str!(",
+        "include_str!(\"a\"",
+        "let a = ",
+    ] {
+        let fake = Rc::new(Fake::default());
+        let (_completer, controller, _listener) =
+            typing_in(Language::Rust, before, Some(Rc::clone(&fake) as Rc<dyn Source>));
+        controller.replace_range(before.len()..before.len(), "\"");
+        assert_eq!(fake.asked.get(), 0, "{before:?}");
+    }
+}
+
+#[test]
+fn an_item_that_leaves_the_caret_at_its_end_is_asked_about_again() {
+    let fake = Rc::new(Fake::default());
+    let text = "include_str!(\"as";
+    let (completer, controller, _listener) =
+        typing_in(Language::Rust, "include_str!(\"a", Some(Rc::clone(&fake) as Rc<dyn Source>));
+    controller.replace_range(text.len() - 1..text.len() - 1, "s");
+    let mut folder = item("assets/", 14);
+    folder.edit = Edit { range: None, text: "assets/".to_owned(), extra: vec![], caret: Some(7) };
+    fake.answer(Some(Answer { items: vec![folder], incomplete: false }));
+    assert!(completer.handle_key(&NamedKey::Enter));
+    assert_eq!(controller.value().text(), "include_str!(\"assets/");
+    assert_eq!(fake.asked.get(), 2, "what is in the folder");
+}

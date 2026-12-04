@@ -141,10 +141,10 @@ impl Completer {
 
     /// What a word and a comment are in the language of the document.
     fn rules(&self) -> WordRules {
-        if self.language == Language::Toml {
-            WordRules::TOML
-        } else {
-            WordRules::RUST
+        match self.language {
+            Language::Toml => WordRules::TOML,
+            Language::Rust => WordRules::RUST,
+            _ => WordRules { includes: false, ..WordRules::RUST },
         }
     }
 
@@ -487,8 +487,8 @@ impl Completer {
                 view.clear();
             }
         }
-        // Keywords are said of a word that is begun: after a `.` there is no keyword to say.
-        let menu = if word.text.is_empty() {
+        // Keywords are said of a word that is begun: after a `.` there is no keyword to say, and in a path none.
+        let menu = if word.text.is_empty() || word.path {
             None
         } else {
             Menu::new(Rc::clone(&self.keywords), view, word.start, &word.text)
@@ -586,7 +586,7 @@ impl Completer {
             self.controller.select_bytes(end - 1, end - 1);
         }
         // A snippet leaves the caret where there is something to type, and what can go there is asked for at once.
-        let inside = item.edit.caret.filter(|&at| call.is_none() && at < text.len());
+        let inside = item.edit.caret.filter(|&at| call.is_none() && at <= text.len());
         if let Some(at) = inside {
             let end = self.controller.value().selection().range().end;
             let at = end - (text.len() - at);
