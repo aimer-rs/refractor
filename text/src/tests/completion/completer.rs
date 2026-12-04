@@ -1292,3 +1292,46 @@ fn more_that_comes_after_the_menu_is_dismissed_or_the_caret_has_left_is_not_aske
         assert!(!completer.menu().is_open());
     }
 }
+
+#[test]
+fn a_version_that_is_chosen_takes_the_place_of_all_that_is_typed_of_it() {
+    for (before, typed, version, want) in [
+        ("serde = \"", "1.", "1.0.206", "serde = \"1.0.206\""),
+        ("serde = \"", "1", "1.0.206", "serde = \"1.0.206\""),
+        ("serde = \"", "1.0.2", "1.0.206", "serde = \"1.0.206\""),
+        ("a = { version = \"^", "0.9.", "0.9.1", "a = { version = \"^0.9.1\""),
+        ("é = \">=1.2, <", "2.", "2.0.0-rc.1", "é = \">=1.2, <2.0.0-rc.1\""),
+    ] {
+        let fake = Rc::new(Fake::default());
+        let (completer, controller, _listener) =
+            typing_in(Language::Toml, &format!("{before}\""), Some(Rc::clone(&fake) as Rc<dyn Source>));
+        let at = before.len();
+        controller.select_bytes(at, at);
+        // A character at a time, as it is typed.
+        for (index, letter) in typed.char_indices() {
+            controller.replace_range(at + index..at + index, &letter.to_string());
+        }
+        assert!(fake.asked.get() > 0, "{typed:?}: a number in a string is asked about");
+        let mut offered = item(version, at);
+        offered.edit.range = None;
+        fake.answer(Some(Answer { items: vec![offered], incomplete: false }));
+        assert!(completer.handle_key(&NamedKey::Enter), "{typed:?}");
+        assert_eq!(controller.value().text(), want);
+    }
+}
+
+#[test]
+fn a_number_that_is_no_version_in_a_string_is_not_completed() {
+    for (language, text, typed) in [
+        (Language::Toml, "opt-level = ", "3"),
+        (Language::Toml, "a = \"x ", "3"),
+        (Language::Toml, "# \"", "1"),
+        (Language::Rust, "let a = \"", "1"),
+    ] {
+        let fake = Rc::new(Fake::default());
+        let (_completer, controller, _listener) =
+            typing_in(language, text, Some(Rc::clone(&fake) as Rc<dyn Source>));
+        controller.replace_range(text.len()..text.len(), typed);
+        assert_eq!(fake.asked.get(), 0, "{language:?} {text:?} {typed:?}");
+    }
+}

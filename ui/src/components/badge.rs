@@ -17,6 +17,7 @@ pub enum Hue {
     Amber,
     Teal,
     Gray,
+    Red,
 }
 
 impl Hue {
@@ -31,6 +32,7 @@ impl Hue {
             Self::Amber => Color::Rgb(238, 168, 72),
             Self::Teal => Color::Rgb(88, 196, 210),
             Self::Gray => Color::Rgb(156, 152, 176),
+            Self::Red => Color::Rgb(242, 78, 78),
         }
     }
 }
@@ -61,6 +63,7 @@ impl Glyph {
             ItemKind::Constant => glyph("C", Hue::Blue, "constant"),
             ItemKind::Keyword => glyph("k", Hue::Gray, "keyword"),
             ItemKind::Snippet => glyph("s", Hue::Gray, "snippet"),
+            ItemKind::Crate | ItemKind::LocalCrate => glyph("c", Hue::Red, "crate"),
             ItemKind::TypeParameter => glyph("T", Hue::Purple, "type parameter"),
             ItemKind::Unit
             | ItemKind::Event
@@ -123,5 +126,17 @@ impl StatelessWidget for Badge {
                         ),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod crate_tests {
+    use super::*;
+
+    #[test]
+    fn a_crate_has_a_red_c() {
+        for kind in [ItemKind::Crate, ItemKind::LocalCrate] {
+            assert_eq!(Glyph::of(kind), Glyph::new("c", Hue::Red, "crate"));
+        }
     }
 }

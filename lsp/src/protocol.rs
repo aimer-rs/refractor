@@ -851,6 +851,10 @@ pub enum ItemKind {
     Event,
     Operator,
     TypeParameter,
+    /// A crate to depend on. Not one of the protocol's: a manifest offers it.
+    Crate,
+    /// A crate of the workspace that is open, which is offered before any other.
+    LocalCrate,
     /// A kind that the item does not say, or that is not one of these.
     Other,
 }

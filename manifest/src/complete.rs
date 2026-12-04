@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value as Json;
 
+use refractor_lsp::ItemKind;
 use super::scan::{Entry, EntryKind};
 use super::schema::{Alt, Schema, Walk, describe, docs_of};
 
@@ -35,6 +36,8 @@ pub struct Candidate {
     pub filter: Option<String>,
     /// What it is ordered by among those that fit as well, if not the label.
     pub sort: Option<String>,
+    /// What it is, if that is not told by the place it is offered at.
+    pub kind: Option<ItemKind>,
 }
 
 /// What could be written at the caret, and where the word being typed begins.
@@ -44,6 +47,8 @@ pub struct Completion {
     /// The byte where the word before the caret begins.
     pub start: usize,
     pub items: Vec<Candidate>,
+    /// Whether `items` are not all there are for more of the word, which is then asked about again.
+    pub incomplete: bool,
 }
 
 /// The names of a dotted fragment, without quotes: `a."b c".d` is `a`, `b c` and `d`.
@@ -199,6 +204,7 @@ pub fn complete(
                 place: Place::Table,
                 start: offset - (typed.len() - cut),
                 items,
+                incomplete: false,
             });
         }
     }
@@ -253,6 +259,7 @@ pub fn complete(
                 place: Place::Value,
                 start: offset - rest.len(),
                 items,
+                incomplete: false,
             });
         }
         // Inside `{ }` on this line: a key of the table.
@@ -278,6 +285,7 @@ pub fn complete(
                 place: Place::Key,
                 start: offset - tail.len(),
                 items,
+                incomplete: false,
             });
         }
         return None;
@@ -311,6 +319,7 @@ pub fn complete(
             place: Place::Key,
             start: offset - (trimmed.len() - cut),
             items,
+            incomplete: false,
         });
     }
     None

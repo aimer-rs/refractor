@@ -17,18 +17,21 @@ pub struct Word {
     /// Whether what comes before the word is a `.` or a `::`, after which there is something to complete
     /// before a letter is typed.
     pub triggered: bool,
+    /// Whether it is a version in a string, such as `1.0.` in `"^1.0.`, which is one word with its dots.
+    pub version: bool,
 }
 
 impl Word {
-    /// Whether this is a place to offer completions: a word that is begun and is not a number, or the place after
-    /// a `.` or a `::`.
+    /// Whether this is a place to offer completions: a word that is begun and is no number but a version, or the place
+    /// after a `.` or a `::`.
     pub fn is_completable(&self) -> bool {
         if self.text.is_empty() {
             return self.triggered;
         }
-        !self
-            .text
-            .starts_with(|c: char| c.is_ascii_digit())
+        self.version
+            || !self
+                .text
+                .starts_with(|c: char| c.is_ascii_digit())
     }
 }
 
@@ -39,7 +42,8 @@ pub struct WordRules {
     pub hyphen: bool,
     /// What begins a comment, in which nothing is completed.
     pub comment: &'static str,
-    /// Whether the start of a string, and a `/` in one such as in a path, are places to offer completions.
+    /// Whether the start of a string, and a `/` in one such as in a path, are places to offer completions, and a version
+    /// in one is a word.
     pub strings: bool,
 }
 
@@ -73,7 +77,8 @@ pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> 
         from += 1;
     }
     let before = text.slice(from..caret);
-    let at = word_start(&before, rules);
+    let version = rules.strings.then(|| version_start(&before)).flatten();
+    let at = version.unwrap_or_else(|| word_start(&before, rules));
     let (head, word) = before.split_at(at);
     if head.contains(rules.comment) {
         return None;
@@ -85,7 +90,23 @@ pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> 
         start: from + at,
         text: word.to_owned(),
         triggered,
+        version: version.is_some(),
     })
+}
+
+/// Where the version at the end of `before` starts: digits, then dots and what a version has after them, in a string that
+/// has nothing before it but what compares versions and other versions.
+fn version_start(before: &str) -> Option<usize> {
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+');
+    let at = before.trim_end_matches(part).len();
+    let version = &before[at..];
+    let after_major = version.trim_start_matches(|c: char| c.is_ascii_digit());
+    let is_version = after_major.len() < version.len() && (after_major.is_empty() || after_major.starts_with('.'));
+    // A quote is found by going back over what a requirement of several versions has, and nothing else.
+    let in_string = before[..at]
+        .trim_end_matches(|c: char| c.is_ascii_digit() || " .,^~=<>*-+".contains(c))
+        .ends_with('"');
+    (is_version && in_string).then_some(at)
 }
 
 /// Where the word at the end of `before` starts: the run of letters, digits and underscores.

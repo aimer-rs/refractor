@@ -82,28 +82,31 @@ pub(super) fn was_searched(query: &str) -> bool {
 }
 
 /// The crates whose names have `typed` in them and that `fits` takes, with their versions: the name itself first, then those
-/// that begin with it, then the others, each by name, and no more than are worth offering.
+/// that begin with it, then the others; in each, the downloaded ones first and then by name. No more than are worth
+/// offering.
 pub(super) fn matching(typed: &str, fits: impl Fn(&str) -> bool) -> Vec<(String, String)> {
     FOUND.with_borrow(|(found, _)| {
         let known = cached_crate_names()
             .iter()
-            .map(|(name, version)| (name.as_str(), version.as_str()));
-        let searched = found.iter().map(|(name, version)| (name.as_str(), version.as_str()));
+            .map(|(name, version)| (name.as_str(), version.as_str(), true));
+        let searched = found
+            .iter()
+            .map(|(name, version)| (name.as_str(), version.as_str(), false));
         best(known.chain(searched), typed, fits, OFFERED)
     })
 }
 
-/// [`matching`] among `crates`, which may have a name more than once: the newer version of it is the one, but a release
-/// rather than a prerelease.
+/// [`matching`] among `crates`, each a name, a version and whether it is downloaded. A name may be there more than once:
+/// the newer version of it is the one, but a release rather than a prerelease.
 fn best<'a>(
-    crates: impl Iterator<Item = (&'a str, &'a str)>,
+    crates: impl Iterator<Item = (&'a str, &'a str, bool)>,
     typed: &str,
     fits: impl Fn(&str) -> bool,
     most: usize,
 ) -> Vec<(String, String)> {
     let word = typed.as_bytes();
-    let mut versions: HashMap<&str, &str> = HashMap::new();
-    for (name, version) in crates {
+    let mut versions: HashMap<&str, (&str, bool)> = HashMap::new();
+    for (name, version, downloaded) in crates {
         let has = word.is_empty()
             || name
                 .as_bytes()
@@ -112,7 +115,8 @@ fn best<'a>(
         if !has || !fits(name) {
             continue;
         }
-        let kept = versions.entry(name).or_insert(version);
+        let (kept, here) = versions.entry(name).or_insert((version, downloaded));
+        *here |= downloaded;
         let newer = match (is_prerelease(version), is_prerelease(kept)) {
             (false, true) => true,
             (true, false) => false,
@@ -122,9 +126,9 @@ fn best<'a>(
             *kept = version;
         }
     }
-    let mut found: Vec<(u8, &str, &str)> = versions
+    let mut found: Vec<(u8, bool, &str, &str)> = versions
         .into_iter()
-        .map(|(name, version)| {
+        .map(|(name, (version, downloaded))| {
             let begins = name
                 .as_bytes()
                 .get(..word.len())
@@ -134,14 +138,14 @@ fn best<'a>(
                 true => 1,
                 false => 2,
             };
-            (order, name, version)
+            (order, !downloaded, name, version)
         })
         .collect();
     found.sort_unstable();
     found
         .into_iter()
         .take(most)
-        .map(|(_, name, version)| (name.to_owned(), version.to_owned()))
+        .map(|(.., name, version)| (name.to_owned(), version.to_owned()))
         .collect()
 }
 
@@ -158,8 +162,8 @@ mod tests {
         let many: Vec<String> = (0..200).map(|n| format!("asset-{n:03}")).collect();
         let crates = || {
             many.iter()
-                .map(|name| (name.as_str(), "1.0.0"))
-                .chain([("serde_json", "1.0.0"), ("erased-serde", "0.4.0"), ("serde", "1.0.0")])
+                .map(|name| (name.as_str(), "1.0.0", true))
+                .chain([("serde_json", "1.0.0", true), ("erased-serde", "0.4.0", true), ("serde", "1.0.0", true)])
         };
         let found = best(crates(), "s", |_| true, 60);
         assert_eq!(found.len(), 60);
@@ -178,9 +182,23 @@ mod tests {
             (["0.8.0", "0.9.0-rc1"], "0.8.0"),
             (["0.9.0-rc1", "0.8.0"], "0.8.0"),
         ] {
-            let found = best(versions.iter().map(|&version| ("a", version)), "a", |_| true, 9);
+            let found = best(versions.iter().map(|&version| ("a", version, true)), "a", |_| true, 9);
             assert_eq!(found, [("a".to_owned(), want.to_owned())], "{versions:?}");
         }
+    }
+
+    #[test]
+    fn a_crate_that_is_downloaded_comes_before_one_that_was_only_searched_for() {
+        let crates = [
+            ("serde-aaa", "9.0.0", false),
+            ("serde_json", "1.0.0", true),
+            ("serde_json", "1.0.1", false),
+            ("serde", "1.0.0", false),
+        ];
+        let found = best(crates.into_iter(), "serde", |_| true, 9);
+        assert_eq!(names(&found), ["serde", "serde_json", "serde-aaa"]);
+        assert_eq!(found[1].1, "1.0.1", "downloaded, in the version the search found");
+        assert_eq!(names(&best(crates.into_iter(), "serde", |_| true, 2)), ["serde", "serde_json"]);
     }
 
     #[test]

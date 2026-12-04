@@ -3,6 +3,7 @@
 //! They are asked for as a word is begun in a table of dependencies. A parsed manifest is kept until its file changes, so that
 //! asking again is no more than looking at the files.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -59,6 +60,17 @@ impl LocalWorkspace {
                 _ => folders.push(normal(&root.join(member))),
             }
         }
+        // Cargo has as members the crates that are depended on by a path too.
+        folders.extend(
+            workspace
+                .get("dependencies")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flat_map(|table| table.values())
+                .filter_map(|dependency| dependency.get("path")?.as_str())
+                .map(|path| normal(&root.join(path)))
+                .filter(|folder| folder.starts_with(root)),
+        );
         folders.retain(|folder| !excluded.iter().any(|out| folder.starts_with(out)));
         folders.sort();
         folders.dedup();
@@ -106,9 +118,34 @@ fn read(dir: &Path) -> Option<Rc<toml::Table>> {
         return kept;
     }
     let text = std::fs::read_to_string(&path).ok()?;
-    let manifest = Rc::new(toml::from_str::<toml::Table>(&text).ok()?);
+    let manifest = Rc::new(parse(&text)?);
     KEPT.with_borrow_mut(|kept| kept.insert(path, (stamp, Rc::clone(&manifest))));
     Some(manifest)
+}
+
+/// What the manifest `text` says, leaving out the lines that are not TOML: a file that is being typed in is saved as it is,
+/// and the rest of it still says what it said. None where there is more wrong than a few lines.
+fn parse(text: &str) -> Option<toml::Table> {
+    const MOST_BAD_LINES: usize = 4;
+    let mut text = Cow::Borrowed(text);
+    for _ in 0..=MOST_BAD_LINES {
+        let error = match toml::from_str::<toml::Table>(&text) {
+            Ok(table) => return Some(table),
+            Err(error) => error,
+        };
+        let mut at = error.span()?.start.min(text.len());
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+        let end = text[at..].find('\n').map_or(text.len(), |end| at + end);
+        // Left out before, or not on a line: there is nothing more to leave out.
+        if text[start..end].trim().is_empty() {
+            return None;
+        }
+        text.to_mut().replace_range(start..end, "");
+    }
+    None
 }
 
 /// `path` without its `.` and `..` names, as far as its own names tell.
@@ -168,6 +205,34 @@ mod tests {
         assert_eq!(names(&scratch.0), ["renamed"]);
         std::fs::remove_file(member.join("Cargo.toml")).expect("removed");
         assert!(names(&scratch.0).is_empty());
+    }
+
+    #[test]
+    fn a_line_that_is_half_typed_does_not_hide_the_crates() {
+        let root = "[workspace]\nmembers = [\"a\", \"b\"]\n\n[workspace.dependencies]\n";
+        for typed in ["fir", "fir\n", "x = \"1.", "x = { path = \"a\"", "é =\r\n", "x = 1\nx = 2\nfir", "[workspace.dep"] {
+            let scratch = Scratch::new("cargo-local-typed");
+            scratch.file("Cargo.toml", &format!("{root}{typed}"));
+            scratch.file("a/Cargo.toml", "[package]\nname = \"a\"\n[dependencies]\nfir");
+            scratch.file("b/Cargo.toml", "[package]\nname = \"b\"\n");
+            assert_eq!(names(&scratch.0), ["a", "b"], "{typed:?}");
+        }
+        // What is nothing like a manifest is not read for ever.
+        let scratch = Scratch::new("cargo-local-broken");
+        scratch.file("Cargo.toml", &"= = =\n".repeat(100));
+        assert!(names(&scratch.0).is_empty());
+    }
+
+    #[test]
+    fn a_crate_that_the_workspace_depends_on_by_its_path_is_a_member_of_it() {
+        let scratch = Scratch::new("cargo-local-by-path");
+        scratch.file(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"a\"]\n[workspace.dependencies]\nb = { path = \"libs/b\" }\nserde = \"1\"\ngone = { path = \"gone\" }\n",
+        );
+        scratch.file("a/Cargo.toml", "[package]\nname = \"a\"\n");
+        scratch.file("libs/b/Cargo.toml", "[package]\nname = \"b\"\n");
+        assert_eq!(names(&scratch.0), ["a", "b"]);
     }
 
     #[test]

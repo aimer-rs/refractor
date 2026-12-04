@@ -12,8 +12,9 @@ use std::path::Path;
 use super::check::{Hover, Problem, Severity};
 use super::complete::{Candidate, Completion, Place};
 use super::crates::{
-    compare_semver, format_crate_hover, load_lock_versions, resolve_crate,
+    CrateInfo, compare_semver, format_crate_hover, load_lock_versions, resolve_crate,
 };
+use refractor_lsp::ItemKind;
 use super::local::{LocalWorkspace, normal, relative};
 use super::registry;
 use super::scan::{Entry, EntryKind, Kind, Value};
@@ -348,6 +349,7 @@ pub fn complete_dependency(
             place: Place::Value,
             start,
             items,
+            incomplete: false,
         });
     }
 
@@ -360,30 +362,7 @@ pub fn complete_dependency(
     // Case 3: Inside a version string `serde = "|` or `serde = { version = "|` or `[dependencies.serde]\nversion = "|`.
     if let Some((crate_name, start)) = version_completion_context(before, line_start, header_dep) {
         let info = resolve_crate(&crate_name, None, manifest_dir)?;
-        let latest = info.latest_version.clone();
-        let items: Vec<Candidate> = info
-            .versions
-            .into_iter()
-            .take(25)
-            .map(|ver| {
-                let detail = if latest.as_deref() == Some(ver.as_str()) {
-                    "latest".to_owned()
-                } else {
-                    "version".to_owned()
-                };
-                Candidate {
-                    label: ver.clone(),
-                    insert: ver,
-                    detail,
-                    ..Candidate::default()
-                }
-            })
-            .collect();
-        return (!items.is_empty()).then_some(Completion {
-            place: Place::Value,
-            start,
-            items,
-        });
+        return version_completion(info, text, start, caret);
     }
 
     // Case 4: Typing a crate name at the start of a line inside `[dependencies]` (no `=` yet, no header dep).
@@ -400,12 +379,18 @@ pub fn complete_dependency(
         let fits = |name: &str| !existing.contains(name);
         let shared = table_idx == 1;
         let mut items = manifest_dir.map_or_else(Vec::new, |dir| {
-            local_items(dir, shared, |name| fits(name) && name.contains(typed))
+            local_items(dir, shared, |name| {
+                fits(name) && name.to_ascii_lowercase().contains(&typed.to_ascii_lowercase())
+            })
         });
         items.extend(
             registry::matching(typed, fits)
                 .into_iter()
-                .map(|(name, version)| Candidate {
+                .enumerate()
+                .map(|(order, (name, version))| Candidate {
+                    // In this order among those that fit as well, after the crates of the workspace.
+                    sort: Some(format!("{order:03}")),
+                    kind: Some(ItemKind::Crate),
                     insert: format!("{name} = \"{version}\""),
                     label: name,
                     detail: version,
@@ -416,10 +401,50 @@ pub fn complete_dependency(
             place: Place::Key,
             start: caret - typed.len(),
             items,
+            // The crates offered are the best of those there are, and more of the name finds others.
+            incomplete: true,
         });
     }
 
     None
+}
+
+/// The versions of `info` that begin as what is typed of one at `caret`, the newest first, in the string of `text` that
+/// starts at `start`. None in the middle of a version, whose rest would be left behind what is put in.
+fn version_completion(info: CrateInfo, text: &str, start: usize, caret: usize) -> Option<Completion> {
+    /// The most versions offered at once: more of a version finds the others.
+    const OFFERED: usize = 25;
+    if text[caret..].starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')) {
+        return None;
+    }
+    // After the last of what compares, and separates, the versions of a requirement.
+    let start = text[start..caret]
+        .rfind([' ', ',', '^', '~', '=', '<', '>'])
+        .map_or(start, |at| start + at + 1);
+    let typed = &text[start..caret];
+    let items: Vec<Candidate> = info
+        .versions
+        .into_iter()
+        .filter(|version| version.starts_with(typed))
+        .take(OFFERED)
+        .enumerate()
+        .map(|(order, version)| {
+            let latest = info.latest_version.as_deref() == Some(version.as_str());
+            Candidate {
+                label: version.clone(),
+                detail: if latest { "latest" } else { "version" }.to_owned(),
+                sort: Some(format!("{order:03}")),
+                insert: version,
+                ..Candidate::default()
+            }
+        })
+        .collect();
+    (!items.is_empty()).then_some(Completion {
+        place: Place::Value,
+        start,
+        items,
+        incomplete: true,
+    })
 }
 
 /// What is typed of the name of a dependency where the caret is: the start of a line of a table of dependencies, which may be
@@ -457,6 +482,7 @@ fn local_items(dir: &Path, shared: bool, fits: impl Fn(&str) -> bool) -> Vec<Can
             insert,
             detail,
             sort: Some(format!("!{name}{order}")),
+            kind: Some(ItemKind::LocalCrate),
             ..Candidate::default()
         };
         if !shared && workspace.declared.contains(name) {
@@ -503,6 +529,7 @@ fn path_items(wanted: &str, content: &str, caret: usize, dir: &Path) -> Option<C
         place: Place::Value,
         start: caret - word.len(),
         items,
+        incomplete: false,
     })
 }
 
@@ -739,7 +766,8 @@ missing = { path = "does_not_exist" }
             text[found.start..caret].to_owned(),
             items
                 .into_iter()
-                .filter(|item| item.sort.is_some())
+                // Those of the registry are told by their detail, a version.
+                .filter(|item| !item.detail.starts_with(|c: char| c.is_ascii_digit()))
                 .map(|item| (item.label, item.insert))
                 .collect(),
         )
@@ -786,6 +814,21 @@ missing = { path = "does_not_exist" }
     }
 
     #[test]
+    fn a_crate_of_the_workspace_is_told_from_the_others_and_found_whatever_the_case() {
+        let scratch = workspace();
+        let dir = scratch.0.join("app");
+        let text = "[dependencies]\nSec";
+        let found = complete_dependency(text, &Scan::of(text).entries, text.len(), Some(&dir)).expect("offered");
+        let local: Vec<_> = found.items.iter().filter(|item| item.kind == Some(ItemKind::LocalCrate)).collect();
+        assert_eq!(local.len(), 1, "{local:?}");
+        assert_eq!(local[0].label, "second");
+        assert!(
+            found.items.iter().all(|item| matches!(item.kind, Some(ItemKind::Crate | ItemKind::LocalCrate))),
+            "every name offered is a crate"
+        );
+    }
+
+    #[test]
     fn nothing_is_offered_after_the_quote_that_closes_a_string() {
         let scratch = workspace();
         let dir = scratch.0.join("app");
@@ -813,6 +856,49 @@ missing = { path = "does_not_exist" }
         let scratch = Scratch::new("cargo-intel-alone");
         scratch.file("Cargo.toml", "[package]\nname = \"alone\"\n");
         assert!(offered(&scratch, "", "[dependencies]\nx = { path = \"|\" }").1.is_empty());
+    }
+
+    /// What is offered at the `|` of `marked` for a crate of the versions `newest_first`.
+    fn versions_at(marked: &str, newest_first: &[String]) -> Option<(String, Vec<String>)> {
+        let caret = marked.find('|').expect("a caret");
+        let text = marked.replacen('|', "", 1);
+        let start = text[..caret].rfind('"').expect("a string") + 1;
+        let info = CrateInfo {
+            versions: newest_first.to_vec(),
+            latest_version: newest_first.first().cloned(),
+            ..CrateInfo::default()
+        };
+        let found = version_completion(info, &text, start, caret)?;
+        assert!(found.incomplete, "more of the version finds others");
+        let mut items = found.items;
+        items.sort_by(|a, b| a.sort.cmp(&b.sort));
+        Some((
+            text[found.start..caret].to_owned(),
+            items.into_iter().map(|item| item.insert).collect(),
+        ))
+    }
+
+    #[test]
+    fn versions_are_offered_the_newest_first_and_those_that_begin_as_what_is_typed() {
+        // 1.0.229 down to 1.0.200, and an old one past what is offered at once.
+        let mut all: Vec<String> = (200..230).rev().map(|patch| format!("1.0.{patch}")).collect();
+        all.extend(["1.0.9".to_owned(), "0.9.15".to_owned()]);
+        let (typed, found) = versions_at("serde = \"|\"", &all).expect("offered");
+        assert_eq!((typed.as_str(), found.len()), ("", 25));
+        assert_eq!(found[..2], ["1.0.229", "1.0.228"]);
+        assert_eq!(versions_at("serde = \"0.|\"", &all), Some(("0.".to_owned(), vec!["0.9.15".to_owned()])));
+        assert_eq!(versions_at("serde = \"^1.0.9|", &all).expect("offered").1, ["1.0.9"]);
+        assert_eq!(versions_at("serde = \">=0.9, <1.0.22|\"", &all).expect("offered").0, "1.0.22");
+        assert_eq!(versions_at("serde = \"2|\"", &all), None);
+        assert_eq!(versions_at("serde = \"|\"", &[]), None);
+    }
+
+    #[test]
+    fn no_version_is_offered_in_the_middle_of_one() {
+        let all = ["1.0.229".to_owned()];
+        for marked in ["serde = \"1.|0.2\"", "serde = \"1|.0\"", "serde = \"|1\""] {
+            assert_eq!(versions_at(marked, &all), None, "{marked}");
+        }
     }
 
     #[test]

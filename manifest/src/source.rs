@@ -77,6 +77,7 @@ impl ManifestSource {
         } else {
             complete(Schema::for_kind(self.kind), &text, &scan.entries, caret)
         }?;
+        let incomplete = found.incomplete;
         let kind = match found.place {
             Place::Table => ItemKind::Module,
             Place::Key => ItemKind::Property,
@@ -87,9 +88,6 @@ impl ManifestSource {
             .into_iter()
             .map(|candidate| item(candidate, kind))
             .collect();
-        // The crates offered for a name are the best of those there are, and more of the name finds others.
-        let incomplete = self.kind == ManifestKind::Cargo
-            && intel::name_being_typed(&text, &scan.entries, caret).is_some();
         Some(Answer { items, incomplete })
     }
 
@@ -111,7 +109,7 @@ fn item(candidate: Candidate, kind: ItemKind) -> Item {
         sort: candidate.sort.unwrap_or_else(|| candidate.label.clone()),
         filter: candidate.filter.unwrap_or_else(|| candidate.label.clone()),
         label: candidate.label,
-        kind,
+        kind: candidate.kind.unwrap_or(kind),
         detail: Some(candidate.detail).filter(|detail| !detail.is_empty()),
         label_detail: None,
         edit: Edit {

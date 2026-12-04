@@ -1,8 +1,8 @@
 //! Which of the items fit the word typed, and in what order: the ones that begin with it first, then the ones
-//! that begin with it but for the case of the letters, then the ones that have its letters in order. Within each
-//! the order is the server's, which knows better than the length of a word which of two is the likelier.
+//! that begin with it but for the case of the letters, then the ones that have its letters in order, with the crates
+//! of the workspace before all of these. Within each the order is the server's, which knows better than the length of a word which of two is the likelier.
 
-use refractor_lsp::Item;
+use refractor_lsp::{Item, ItemKind};
 
 /// How well an item fits the word, the best being the least: 0 for the word itself, 1 for what begins with it, 2 for
 /// what begins with it but for the case of the letters, and 3 for what has its letters in order, each letter beginning
@@ -103,6 +103,8 @@ fn at_word_starts_of(
 /// numbers: when the word has only grown, what fitted it before is all that can fit it now. `fuzzy` lets an item that
 /// has the letters of the word in order fit it.
 pub fn rank(items: &[Item], within: Option<&[u32]>, word: &str, fuzzy: bool) -> Vec<u32> {
+    // The letters of a number in order tell nothing: `1.1` is not `1.0.1`.
+    let fuzzy = fuzzy && !word.starts_with(|c: char| c.is_ascii_digit());
     let mut fitting: Vec<(u8, u32)> = match within {
         Some(numbers) => numbers
             .iter()
@@ -116,11 +118,13 @@ pub fn rank(items: &[Item], within: Option<&[u32]>, word: &str, fuzzy: bool) -> 
     };
     // Stable, so that items of the same tier and sort text stay in the order they were given.
     fitting.sort_by(|a, b| {
-        a.0.cmp(&b.0).then_with(|| {
-            items[a.1 as usize]
-                .sort
-                .cmp(&items[b.1 as usize].sort)
-        })
+        let (first, second) = (&items[a.1 as usize], &items[b.1 as usize]);
+        // A crate of the workspace is before all that is not, however well that fits.
+        let elsewhere = |item: &Item| item.kind != ItemKind::LocalCrate;
+        elsewhere(first)
+            .cmp(&elsewhere(second))
+            .then_with(|| a.0.cmp(&b.0))
+            .then_with(|| first.sort.cmp(&second.sort))
     });
     fitting.into_iter().map(|(_, at)| at).collect()
 }
@@ -128,6 +132,45 @@ pub fn rank(items: &[Item], within: Option<&[u32]>, word: &str, fuzzy: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crate_of_the_workspace_comes_before_what_fits_the_word_better() {
+        let mut items: Vec<Item> = ["serde", "serde_json", "my-serde", "other"].map(named).into();
+        for item in &mut items {
+            item.kind = refractor_lsp::ItemKind::Crate;
+        }
+        items[2].kind = refractor_lsp::ItemKind::LocalCrate;
+        items[3].kind = refractor_lsp::ItemKind::LocalCrate;
+        assert_eq!(rank(&items, None, "serde", true), [2, 0, 1], "and one that does not fit is not offered");
+        assert_eq!(rank(&items, None, "", true), [2, 3, 0, 1]);
+    }
+
+    #[test]
+    fn a_number_fits_only_what_begins_with_it() {
+        let items: Vec<Item> = ["1.0.1", "1.1.0", "11.0.0"].map(named).into();
+        assert_eq!(rank(&items, None, "1.1", true), [1]);
+    }
+
+    fn named(label: &str) -> Item {
+        Item {
+            label: label.to_owned(),
+            kind: refractor_lsp::ItemKind::Value,
+            detail: None,
+            label_detail: None,
+            sort: label.to_owned(),
+            filter: label.to_owned(),
+            edit: refractor_lsp::Edit {
+                range: None,
+                text: label.to_owned(),
+                extra: vec![],
+                caret: None,
+            },
+            resolve: None,
+            documentation: None,
+            doc_resolve: None,
+            deprecated: false,
+        }
+    }
     use refractor_lsp::{Edit, ItemKind};
 
     fn item(filter: &str, sort: &str) -> Item {
