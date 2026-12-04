@@ -12,8 +12,10 @@ use std::path::Path;
 use super::check::{Hover, Problem, Severity};
 use super::complete::{Candidate, Completion, Place};
 use super::crates::{
-    cached_crate_names, compare_semver, format_crate_hover, load_lock_versions, resolve_crate,
+    compare_semver, format_crate_hover, load_lock_versions, resolve_crate,
 };
+use super::local::{LocalWorkspace, normal, relative};
+use super::registry;
 use super::scan::{Entry, EntryKind, Kind, Value};
 
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -295,9 +297,10 @@ pub fn dependency_inlays(entries: &[Entry], manifest_dir: Option<&Path>) -> Vec<
 }
 
 /// Provides real RustRover-style completions inside Cargo dependency sections:
-/// - Crate names from `$CARGO_HOME/registry/src` cache
+/// - Crate names from `$CARGO_HOME/registry/src` and from searches of crates.io
 /// - Real versions for a crate
 /// - Real features for a crate inside `features = [...]`
+/// - The crates of the workspace, as a name to depend on and as the string of a `path`
 pub fn complete_dependency(
     text: &str,
     entries: &[Entry],
@@ -338,7 +341,7 @@ pub fn complete_dependency(
                 label: feat.clone(),
                 insert: feat,
                 detail: format!("feature of {}", info.name),
-                doc: None,
+                ..Candidate::default()
             })
             .collect();
         return (!items.is_empty()).then_some(Completion {
@@ -348,7 +351,13 @@ pub fn complete_dependency(
         });
     }
 
-    // Case 2: Inside a version string `serde = "|` or `serde = { version = "|` or `[dependencies.serde]\nversion = "|`.
+    // Case 2: inside a path, `foo = { path = "|` or `[dependencies.foo]\npath = "|`.
+    if let Some((dep_key, content)) = path_completion_context(before, header_dep) {
+        let (wanted, _) = resolve_dep_override(&dep_key, before, entries);
+        return path_items(&wanted, content, caret, manifest_dir?);
+    }
+
+    // Case 3: Inside a version string `serde = "|` or `serde = { version = "|` or `[dependencies.serde]\nversion = "|`.
     if let Some((crate_name, start)) = version_completion_context(before, line_start, header_dep) {
         let info = resolve_crate(&crate_name, None, manifest_dir)?;
         let latest = info.latest_version.clone();
@@ -366,7 +375,7 @@ pub fn complete_dependency(
                     label: ver.clone(),
                     insert: ver,
                     detail,
-                    doc: None,
+                    ..Candidate::default()
                 }
             })
             .collect();
@@ -377,37 +386,146 @@ pub fn complete_dependency(
         });
     }
 
-    // Case 3: Typing a crate name at the start of a line inside `[dependencies]` (no `=` yet, no header dep).
-    if header_dep.is_none() && !trimmed.contains('=') && !trimmed.contains('{') {
-        let word_start = caret - trimmed.len();
-        let cached = cached_crate_names();
-        if cached.is_empty() {
-            return None;
-        }
-        let existing: HashSet<&str> = collect_dependencies(entries)
-            .into_iter()
-            .map(|d| d.dep_key)
-            .collect();
-        let items: Vec<Candidate> = cached
+    // Case 4: Typing a crate name at the start of a line inside `[dependencies]` (no `=` yet, no header dep).
+    if let Some(typed) = name_being_typed(text, entries, caret) {
+        // The dependencies of this table, but for the line being typed.
+        let table = &active_header[..=table_idx];
+        let existing: HashSet<&str> = entries
             .iter()
-            .filter(|(name, _)| !existing.contains(name.as_str()))
-            .filter(|(name, _)| trimmed.is_empty() || name.contains(trimmed))
-            .take(40)
-            .map(|(name, ver)| Candidate {
-                label: name.clone(),
-                insert: format!("{name} = \"{ver}\""),
-                detail: ver.clone(),
-                doc: None,
-            })
+            .filter(|entry| !(line_start..=caret).contains(&entry.span.start))
+            .filter(|entry| entry_names(entry).starts_with(table))
+            .filter_map(|entry| entry.segments.get(table_idx + 1))
+            .map(|segment| segment.name.as_str())
             .collect();
+        let fits = |name: &str| !existing.contains(name);
+        let shared = table_idx == 1;
+        let mut items = manifest_dir.map_or_else(Vec::new, |dir| {
+            local_items(dir, shared, |name| fits(name) && name.contains(typed))
+        });
+        items.extend(
+            registry::matching(typed, fits)
+                .into_iter()
+                .map(|(name, version)| Candidate {
+                    insert: format!("{name} = \"{version}\""),
+                    label: name,
+                    detail: version,
+                    ..Candidate::default()
+                }),
+        );
         return (!items.is_empty()).then_some(Completion {
             place: Place::Key,
-            start: word_start,
+            start: caret - typed.len(),
             items,
         });
     }
 
     None
+}
+
+/// What is typed of the name of a dependency where the caret is: the start of a line of a table of dependencies, which may be
+/// nothing. None where the caret is anywhere else.
+pub(super) fn name_being_typed<'a>(text: &'a str, entries: &[Entry], caret: usize) -> Option<&'a str> {
+    let before_caret = text.get(..caret)?;
+    let line_start = before_caret.rfind('\n').map_or(0, |at| at + 1);
+    let typed = text[line_start..caret].trim_start();
+    if typed.starts_with(['#', '[']) || typed.contains(['=', '{']) {
+        return None;
+    }
+    let header: Vec<&str> = entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, EntryKind::Header) && entry.span.start <= line_start)
+        .last()
+        .map(entry_names)
+        .unwrap_or_default();
+    // `[dependencies.foo]` has the keys of one dependency, and no names.
+    (dependency_table_index(&header)? + 1 == header.len()).then_some(typed)
+}
+
+/// The crates of the workspace of `dir` whose names `fits` takes, each written as a dependency of the manifest there: from the
+/// workspace where it declares it, and by its path. `shared` is for `[workspace.dependencies]` itself.
+fn local_items(dir: &Path, shared: bool, fits: impl Fn(&str) -> bool) -> Vec<Candidate> {
+    let Some(workspace) = LocalWorkspace::of(dir) else {
+        return Vec::new();
+    };
+    let own = normal(dir);
+    let mut items = Vec::new();
+    for local in workspace.crates.iter().filter(|local| local.dir != own && fits(&local.name)) {
+        let name = &local.name;
+        // Before the crates of the registry, the workspace's own declaration first.
+        let item = |order: u8, insert: String, detail: String| Candidate {
+            label: name.clone(),
+            insert,
+            detail,
+            sort: Some(format!("!{name}{order}")),
+            ..Candidate::default()
+        };
+        if !shared && workspace.declared.contains(name) {
+            let insert = format!("{name} = {{ workspace = true }}");
+            items.push(item(0, insert, "from the workspace".to_owned()));
+        }
+        let way = relative(dir, &local.dir);
+        let insert = format!("{name} = {{ path = \"{way}\" }}");
+        items.push(item(1, insert, format!("path {way}")));
+    }
+    items
+}
+
+/// The folders of the crates of the workspace of `dir` that begin with what is typed of a path, `content`, the crate called
+/// `wanted` first. What is typed up to its last name stays, and what is written is the rest.
+fn path_items(wanted: &str, content: &str, caret: usize, dir: &Path) -> Option<Completion> {
+    let workspace = LocalWorkspace::of(dir)?;
+    let word = content
+        .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
+        .map_or(0, |at| at + content[at..].chars().next().map_or(1, char::len_utf8));
+    let (kept, word) = content.split_at(word);
+    let own = normal(dir);
+    let items: Vec<Candidate> = workspace
+        .crates
+        .iter()
+        .filter(|local| local.dir != own)
+        .filter_map(|local| {
+            let way = relative(dir, &local.dir);
+            let rest = way.strip_prefix(kept).filter(|rest| !rest.is_empty())?.to_owned();
+            // With nothing kept, the name of the crate is what is likely to be typed.
+            let filter = if kept.is_empty() { local.name.clone() } else { rest.clone() };
+            let order = u8::from(local.name != wanted);
+            Some(Candidate {
+                detail: format!("crate {}", local.name),
+                sort: Some(format!("{order}{}", local.name)),
+                filter: Some(filter),
+                insert: rest,
+                label: way,
+                ..Candidate::default()
+            })
+        })
+        .collect();
+    (!items.is_empty()).then(|| Completion {
+        place: Place::Value,
+        start: caret - word.len(),
+        items,
+    })
+}
+
+/// Detects when the caret is inside the string of a `path` of a dependency, returning its name and what the string has up to
+/// the caret.
+fn path_completion_context<'a>(before: &'a str, header_dep: Option<&str>) -> Option<(String, &'a str)> {
+    // Inside a string: one quote more than there are pairs of them.
+    if before.matches('"').count() % 2 == 0 {
+        return None;
+    }
+    let quote = before.rfind('"')?;
+    let key = before[..quote]
+        .trim_end()
+        .strip_suffix('=')?
+        .trim_end()
+        .strip_suffix("path")?;
+    if !(key.is_empty() || key.ends_with([' ', '\t', '{', ','])) {
+        return None;
+    }
+    let dep_key = header_dep
+        .map(str::to_owned)
+        .or_else(|| leading_dep_key(before).map(str::to_owned))?;
+    Some((dep_key, &before[quote + 1..]))
 }
 
 /// Detects when the caret is inside a `features = ["...` string, returning
@@ -592,6 +710,109 @@ missing = { path = "does_not_exist" }
         assert_eq!(comp.place, Place::Value);
         assert!(comp.items.iter().any(|c| c.label == "beta"));
         assert!(!comp.items.iter().any(|c| c.label == "alpha"));
+    }
+
+    /// A workspace of the crates `first`, `second` and `app`, with `first` declared for all of them.
+    fn workspace() -> Scratch {
+        let scratch = Scratch::new("cargo-intel-workspace");
+        scratch.file(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"first\", \"crates/*\", \"app\", \"gone\"]\n[workspace.dependencies]\nfirst = { path = \"first\" }\n",
+        );
+        for (folder, name) in [("first", "first"), ("crates/second", "second"), ("app", "app")] {
+            scratch.file(&format!("{folder}/Cargo.toml"), &format!("[package]\nname = \"{name}\"\n"));
+        }
+        scratch
+    }
+
+    /// What is offered at the `|` of the manifest of `folder`: the word before it, and each item as its label and what it writes.
+    fn offered(scratch: &Scratch, folder: &str, marked: &str) -> (String, Vec<(String, String)>) {
+        let caret = marked.find('|').expect("a caret");
+        let text = marked.replacen('|', "", 1);
+        let dir = scratch.0.join(folder);
+        let Some(found) = complete_dependency(&text, &Scan::of(&text).entries, caret, Some(&dir)) else {
+            return Default::default();
+        };
+        let mut items = found.items;
+        items.sort_by_key(|item| item.sort.clone().unwrap_or_else(|| item.label.clone()));
+        (
+            text[found.start..caret].to_owned(),
+            items
+                .into_iter()
+                .filter(|item| item.sort.is_some())
+                .map(|item| (item.label, item.insert))
+                .collect(),
+        )
+    }
+
+    fn pairs(of: &[(&str, &str)]) -> Vec<(String, String)> {
+        of.iter().map(|&(a, b)| (a.to_owned(), b.to_owned())).collect()
+    }
+
+    #[test]
+    fn a_path_is_completed_to_the_crates_of_the_workspace_the_one_of_the_name_first() {
+        let scratch = workspace();
+        let (word, items) = offered(&scratch, "app", "[dependencies]\nsecond = { path = \"|\" }\n");
+        assert_eq!(word, "");
+        assert_eq!(items, pairs(&[("../crates/second", "../crates/second"), ("../first", "../first")]));
+        // After a folder of the path, what is left of it is written.
+        let (word, items) = offered(&scratch, "app", "[dependencies]\nfirst = { path = \"../fi|\" }\n");
+        assert_eq!(word, "fi");
+        assert_eq!(items, pairs(&[("../first", "first"), ("../crates/second", "crates/second")]));
+        let (_, items) = offered(&scratch, "app", "[dependencies.first]\npath = \"../crates/|\n");
+        assert_eq!(items, pairs(&[("../crates/second", "second")]));
+        // From the root, and not to the root itself.
+        let (_, items) = offered(&scratch, "", "[workspace.dependencies]\nfirst = { path = \"|\" }\n");
+        assert_eq!(items[0], ("first".to_owned(), "first".to_owned()));
+    }
+
+    #[test]
+    fn a_name_is_completed_to_a_crate_of_the_workspace_that_is_not_there_yet() {
+        let scratch = workspace();
+        let (word, items) = offered(&scratch, "app", "[dependencies]\nfir|");
+        assert_eq!(word, "fir");
+        assert_eq!(
+            items,
+            pairs(&[("first", "first = { workspace = true }"), ("first", "first = { path = \"../first\" }")])
+        );
+        let (_, items) = offered(&scratch, "app", "[dev-dependencies]\nsec|");
+        assert_eq!(items, pairs(&[("second", "second = { path = \"../crates/second\" }")]));
+        // For the whole workspace there is no `workspace = true`, and the path is from the root.
+        let (_, items) = offered(&scratch, "", "[workspace.dependencies]\nsec|");
+        assert_eq!(items, pairs(&[("second", "second = { path = \"crates/second\" }")]));
+        // What is declared is not offered again, nor the crate to itself.
+        assert!(offered(&scratch, "app", "[dependencies]\nfirst = \"1\"\nfir|").1.is_empty());
+        assert!(offered(&scratch, "app", "[dependencies]\nap|").1.is_empty());
+    }
+
+    #[test]
+    fn nothing_is_offered_after_the_quote_that_closes_a_string() {
+        let scratch = workspace();
+        let dir = scratch.0.join("app");
+        for marked in [
+            "[dependencies]\nfirst = { path = \"../first\"| }\n",
+            "[dependencies]\nfirst = { version = \"1\"| }\n",
+            "[dependencies]\nfirst = \"1\"|\n",
+            "[dependencies.first]\r\npath = \"../first\"|\r\n",
+            "[package]\nedition = \"2024\"|",
+        ] {
+            let caret = marked.find('|').expect("a caret");
+            let text = marked.replacen('|', "", 1);
+            let entries = Scan::of(&text).entries;
+            assert_eq!(complete_dependency(&text, &entries, caret, Some(&dir)), None, "{marked:?}");
+            assert_eq!(
+                crate::complete::complete(crate::schema::Schema::cargo(), &text, &entries, caret),
+                None,
+                "{marked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn where_there_is_no_workspace_there_are_no_local_crates() {
+        let scratch = Scratch::new("cargo-intel-alone");
+        scratch.file("Cargo.toml", "[package]\nname = \"alone\"\n");
+        assert!(offered(&scratch, "", "[dependencies]\nx = { path = \"|\" }").1.is_empty());
     }
 
     #[test]

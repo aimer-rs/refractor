@@ -662,6 +662,7 @@ mod tests {
                 range: None,
                 text: label.to_owned(),
                 extra: vec![],
+                caret: None,
             },
             resolve: None,
             documentation: None,

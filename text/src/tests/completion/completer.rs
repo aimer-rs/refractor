@@ -10,12 +10,18 @@ struct Fake {
     asked: Cell<usize>,
     /// The labels of the items whose rest was asked for, and what is called with the answer.
     resolving: RefCell<Vec<(String, Box<dyn FnOnce(Option<ResolvedItem>)>)>>,
+    /// What is to be called when there is more to say, of the request made last.
+    more: RefCell<Option<Box<dyn FnOnce()>>>,
 }
 
 impl Source for Fake {
     fn request(&self, done: Box<dyn FnOnce(Option<Answer>)>) {
         self.asked.set(self.asked.get() + 1);
         self.pending.borrow_mut().push(done);
+    }
+
+    fn later(&self, more: Box<dyn FnOnce()>) {
+        *self.more.borrow_mut() = Some(more);
     }
 
     fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<ResolvedItem>)>) {
@@ -26,6 +32,12 @@ impl Source for Fake {
 }
 
 impl Fake {
+    /// Says that there is more to say than the request made last was answered with.
+    fn has_more(&self) {
+        let more = self.more.borrow_mut().take().expect("someone is waiting for more");
+        more();
+    }
+
     /// Answers the request that was made last.
     fn answer(&self, answer: Option<Answer>) {
         let done = self
@@ -83,6 +95,7 @@ fn item(label: &str, start: usize) -> Item {
             range: Some(start..start),
             text: label.to_owned(),
             extra: vec![],
+            caret: None,
         },
         resolve: None,
         documentation: None,
@@ -1186,4 +1199,96 @@ fn holding_shift_resolves_and_caches_completion_documentation() {
     // Releasing Shift hides documentation.
     completer.set_show_docs(false);
     assert!(!completer.menu().show_docs());
+}
+
+// --- Snippets and the strings of a manifest.
+
+#[test]
+fn an_item_with_a_place_for_the_caret_leaves_it_there_and_is_asked_again_inside_the_quotes() {
+    let fake = Rc::new(Fake::default());
+    let text = "first = { }";
+    let (completer, controller, _listener) =
+        typing_in(Language::Toml, text, Some(Rc::clone(&fake) as Rc<dyn Source>));
+    controller.select_bytes(10, 10);
+    controller.replace_range(10..10, "pa");
+    let mut snippet = item("path", 10);
+    snippet.edit = Edit { range: None, text: "path = \"\"".to_owned(), extra: vec![], caret: Some(8) };
+    fake.answer(Some(Answer { items: vec![snippet], incomplete: false }));
+    assert!(completer.handle_key(&NamedKey::Enter));
+    assert_eq!(controller.value().text(), "first = { path = \"\"}");
+    assert_eq!(controller.value().selection().range(), 18..18, "between the quotes");
+    assert_eq!(fake.asked.get(), 2, "what can go between them is asked for");
+    fake.answer(items_at(18, &["../first"]));
+    assert_eq!(all(&completer), ["../first"]);
+    assert!(controller.undo(), "one undo takes the snippet back out");
+    assert_eq!(controller.value().text(), "first = { pa}");
+}
+
+#[test]
+fn a_quote_or_a_slash_asks_for_completions_in_toml_alone() {
+    for (language, text, typed, asked) in [
+        (Language::Toml, "path = ", "\"", 1),
+        (Language::Toml, "path = \"..", "/", 1),
+        (Language::Rust, "let a = ", "\"", 0),
+        (Language::Toml, "a = 1 # ", "\"", 0),
+    ] {
+        let fake = Rc::new(Fake::default());
+        let (_completer, controller, _listener) =
+            typing_in(language, text, Some(Rc::clone(&fake) as Rc<dyn Source>));
+        controller.replace_range(text.len()..text.len(), typed);
+        assert_eq!(fake.asked.get(), asked, "{language:?} {text:?} {typed:?}");
+    }
+}
+
+// --- A source that has more to say later, such as a search.
+
+#[test]
+fn a_source_with_more_to_say_is_asked_again_and_the_item_moved_to_stays_chosen() {
+    let (completer, controller, _listener, fake) = served("");
+    controller.replace_range(0..0, "se");
+    fake.answer(items_at(0, &["sea", "set"]));
+    assert!(completer.handle_key(&NamedKey::ArrowDown));
+    assert_eq!(chosen(&completer).as_deref(), Some("set"));
+    fake.has_more();
+    assert_eq!(fake.asked.get(), 2);
+    fake.answer(items_at(0, &["sea", "send", "set"]));
+    assert_eq!(chosen(&completer).as_deref(), Some("set"), "not the one that came before it");
+    assert_eq!(all(&completer).len(), 3);
+    // With nothing moved to, the best is chosen.
+    controller.replace_range(2..2, " me");
+    fake.answer(items_at(3, &["mend"]));
+    fake.has_more();
+    fake.answer(items_at(3, &["mean", "mend"]));
+    assert_eq!(chosen(&completer).as_deref(), Some("mean"));
+}
+
+#[test]
+fn what_there_was_nothing_for_is_offered_when_there_is_more() {
+    let (completer, controller, _listener, fake) = served("");
+    controller.replace_range(0..0, "lep");
+    fake.answer(items_at(0, &[]));
+    assert!(!completer.menu().is_open());
+    fake.has_more();
+    fake.answer(items_at(0, &["leptos"]));
+    assert_eq!(all(&completer), ["leptos"]);
+}
+
+#[test]
+fn more_that_comes_after_the_menu_is_dismissed_or_the_caret_has_left_is_not_asked_for() {
+    for leave in [
+        (|completer: &Completer, _: &TextEditingController| {
+            completer.handle_key(&NamedKey::Escape);
+        }) as fn(&Completer, &TextEditingController),
+        |_, controller| {
+            controller.select(0, 0);
+        },
+    ] {
+        let (completer, controller, _listener, fake) = served("");
+        controller.replace_range(0..0, "se");
+        fake.answer(items_at(0, &["sea", "set"]));
+        leave(&completer, &controller);
+        fake.has_more();
+        assert_eq!(fake.asked.get(), 1);
+        assert!(!completer.menu().is_open());
+    }
 }

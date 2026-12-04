@@ -22,13 +22,19 @@ pub enum Place {
 }
 
 /// One thing that could be written.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Candidate {
     pub label: String,
     /// What replaces the word before the caret when it is chosen.
     pub insert: String,
     pub detail: String,
     pub doc: Option<String>,
+    /// Where the caret goes, as a byte of `insert`, if not to its end.
+    pub caret: Option<usize>,
+    /// What the word typed is compared with, if not the label.
+    pub filter: Option<String>,
+    /// What it is ordered by among those that fit as well, if not the label.
+    pub sort: Option<String>,
 }
 
 /// What could be written at the caret, and where the word being typed begins.
@@ -66,19 +72,51 @@ fn pieces(fragment: &str) -> Vec<String> {
     }
 }
 
-fn key_items(schema: &Schema, alts: &[Alt<'_>], skip: &HashSet<String>) -> Vec<Candidate> {
+/// What choosing the key `name`, whose value may be as `alts` say, writes, and where the caret is left: the key with what its
+/// value starts with, and the caret inside it. A key whose value is a table, or can be anything, is its name alone.
+fn snippet(name: &str, alts: &[Alt<'_>]) -> (String, Option<usize>) {
+    let types: Vec<&str> = alts.iter().flat_map(Alt::types).collect();
+    let is = |kind: &str| types.contains(&kind);
+    let pair = if is("string") {
+        "\"\""
+    } else if is("array") {
+        "[]"
+    } else if is("boolean") || is("integer") || is("number") {
+        return (format!("{name} = "), None);
+    } else {
+        return (name.to_owned(), None);
+    };
+    let insert = format!("{name} = {pair}");
+    let inside = insert.len() - 1;
+    (insert, Some(inside))
+}
+
+/// The keys of `alts` but for those of `skip`. `with_value` writes each with the start of its value.
+fn key_items(
+    schema: &Schema,
+    alts: &[Alt<'_>],
+    skip: &HashSet<String>,
+    with_value: bool,
+) -> Vec<Candidate> {
     Schema::keys_of(alts)
         .into_iter()
         .filter(|(label, _)| !skip.contains(*label))
         .map(|(label, node)| {
             let expanded = schema.expand(node);
+            let (insert, caret) = if with_value {
+                snippet(label, &expanded)
+            } else {
+                (label.to_owned(), None)
+            };
             Candidate {
                 label: label.to_owned(),
-                insert: label.to_owned(),
+                insert,
+                caret,
                 detail: describe(schema, &expanded),
                 doc: docs_of(&expanded)
                     .first()
                     .map(|doc| (*doc).to_owned()),
+                ..Candidate::default()
             }
         })
         .collect()
@@ -100,7 +138,7 @@ fn value_items(alts: &[Alt<'_>], quoted: bool) -> Vec<Candidate> {
             label,
             insert,
             detail: detail.to_owned(),
-            doc: None,
+            ..Candidate::default()
         });
         seen.push(value);
     };
@@ -138,6 +176,11 @@ pub fn complete(
         .map_or(0, |at| at + 1);
     let current = &text[line_start..offset];
     let trimmed = current.trim_start();
+    // Whether the key the caret is in or after has its `=` already, or goes on to a key of its table.
+    let has_value = text[offset..]
+        .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+        .trim_start_matches([' ', '\t'])
+        .starts_with(['=', '.']);
 
     // A name in a table header.
     if let Some(after) = trimmed.strip_prefix('[') {
@@ -151,7 +194,7 @@ pub fn complete(
             let Walk::Found { alts, .. } = schema.walk(&names) else {
                 return None;
             };
-            let items = key_items(schema, &alts, &HashSet::new());
+            let items = key_items(schema, &alts, &HashSet::new(), false);
             return (!items.is_empty()).then(|| Completion {
                 place: Place::Table,
                 start: offset - (typed.len() - cut),
@@ -230,7 +273,7 @@ pub fn complete(
                 .filter_map(|part| part.split_once('='))
                 .map(|(name, _)| name.trim().to_owned())
                 .collect();
-            let items = key_items(schema, &alts, &taken);
+            let items = key_items(schema, &alts, &taken, !has_value);
             return (!items.is_empty()).then(|| Completion {
                 place: Place::Key,
                 start: offset - tail.len(),
@@ -263,7 +306,7 @@ pub fn complete(
                     .clone()
             })
             .collect();
-        let items = key_items(schema, &alts, &taken);
+        let items = key_items(schema, &alts, &taken, !has_value);
         return (!items.is_empty()).then(|| Completion {
             place: Place::Key,
             start: offset - (trimmed.len() - cut),
@@ -370,6 +413,41 @@ mod tests {
         let names = labels(&found);
         assert!(names.contains(&"features") && names.contains(&"path"));
         assert!(!names.contains(&"version"));
+    }
+
+    /// What choosing `label` at the `|` of `marked` writes, with the `|` where the caret is left.
+    fn written(marked: &str, label: &str) -> String {
+        let (found, _) = at(marked).expect("offered");
+        let item = found.items.iter().find(|item| item.label == label).expect("the label");
+        let mut text = item.insert.clone();
+        text.insert(item.caret.unwrap_or(text.len()), '|');
+        text
+    }
+
+    #[test]
+    fn a_key_is_written_with_what_its_value_starts_with_and_the_caret_inside() {
+        let inline = "[dependencies]\nfirst = { |";
+        assert_eq!(written(inline, "path"), "path = \"|\"");
+        assert_eq!(written(inline, "version"), "version = \"|\"");
+        assert_eq!(written(inline, "features"), "features = [|]");
+        assert_eq!(written(inline, "optional"), "optional = |");
+        assert_eq!(written("[dependencies.first]\npa|", "path"), "path = \"|\"");
+        assert_eq!(written("[package]\ned|", "edition"), "edition = \"|\"");
+        // A table is written as its name alone, to be given a header or a dot.
+        assert_eq!(written("pack|", "package"), "package|");
+    }
+
+    #[test]
+    fn a_key_that_has_its_value_already_is_written_as_its_name_alone() {
+        for marked in [
+            "[dependencies]\nfirst = { pa| = \"../first\" }",
+            "[dependencies]\nfirst = { pa|th = \"x\" }",
+            "[package]\ned|=\"2024\"",
+            "[package]\ned|.workspace = true",
+        ] {
+            let label = if marked.contains("ed|") { "edition" } else { "path" };
+            assert_eq!(written(marked, label), format!("{label}|"), "{marked:?}");
+        }
     }
 
     #[test]

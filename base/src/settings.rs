@@ -69,7 +69,7 @@ pub enum Formatter {
     Auto,
     /// Ask the language server only.
     Lsp,
-    /// Run the external formatter (`rustfmt`) directly.
+    /// Run the external formatter (`rustfmt`) directly, or for TOML the editor's own.
     External,
 }
 
@@ -83,6 +83,37 @@ impl Formatter {
             Formatter::Auto => "LSP, then external",
             Formatter::Lsp => "LSP only",
             Formatter::External => "External",
+        }
+    }
+}
+
+/// How a Rust error that is about several places, such as a borrow and where it is freed, is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkedErrorVisual {
+    /// A numbered note after the line of each place.
+    #[default]
+    Inline,
+    /// A mark in the margin and a note at each place, with a line that joins the marks from the first to the last.
+    Gutter,
+    /// The places are underlined as other problems are, each on its own.
+    Off,
+}
+
+impl LinkedErrorVisual {
+    /// The ways, in the order the settings screen offers them.
+    pub const ALL: [LinkedErrorVisual; 3] = [
+        LinkedErrorVisual::Inline,
+        LinkedErrorVisual::Gutter,
+        LinkedErrorVisual::Off,
+    ];
+
+    /// What the settings screen calls the way.
+    pub fn label(self) -> &'static str {
+        match self {
+            LinkedErrorVisual::Inline => "Inline labels",
+            LinkedErrorVisual::Gutter => "Gutter bar",
+            LinkedErrorVisual::Off => "Off",
         }
     }
 }
@@ -133,6 +164,7 @@ pub struct Settings {
     auto_save_delay_ms: u64,
     formatter: Formatter,
     cargo_auto_navigate_first_error: bool,
+    linked_error_visual: LinkedErrorVisual,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lsp_servers: Vec<LspServerSetting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -149,6 +181,7 @@ impl Default for Settings {
             auto_save_delay_ms: Self::DEFAULT_AUTO_SAVE_DELAY_MS,
             formatter: Formatter::default(),
             cargo_auto_navigate_first_error: true,
+            linked_error_visual: LinkedErrorVisual::default(),
             lsp_servers: Vec::new(),
             disabled_lsp_servers: Vec::new(),
         }
@@ -246,6 +279,15 @@ impl Settings {
 
     pub fn set_cargo_auto_navigate_first_error(&mut self, enabled: bool) {
         self.cargo_auto_navigate_first_error = enabled;
+    }
+
+    /// How a Rust error that is about several places is drawn.
+    pub fn linked_error_visual(&self) -> LinkedErrorVisual {
+        self.linked_error_visual
+    }
+
+    pub fn set_linked_error_visual(&mut self, visual: LinkedErrorVisual) {
+        self.linked_error_visual = visual;
     }
 
     /// Custom language servers configured by the user.
@@ -451,6 +493,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_linked_error_visual_starts_as_inline_labels_and_is_kept_in_the_file() {
+        assert_eq!(Settings::default().linked_error_visual(), LinkedErrorVisual::Inline);
+        assert_eq!(
+            LinkedErrorVisual::ALL.map(LinkedErrorVisual::label),
+            ["Inline labels", "Gutter bar", "Off"]
+        );
+        for visual in LinkedErrorVisual::ALL {
+            let mut settings = Settings::default();
+            settings.set_linked_error_visual(visual);
+            let read = Settings::from_toml(&settings.to_toml()).expect("settings");
+            assert_eq!(read.linked_error_visual(), visual);
+        }
+        let old = Settings::from_toml("font_size = 14").expect("a file with no such key");
+        assert_eq!(old.linked_error_visual(), LinkedErrorVisual::Inline);
     }
 
     #[test]

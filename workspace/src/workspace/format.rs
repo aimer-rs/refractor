@@ -1,19 +1,24 @@
 //! Formatting the active document of the workspace according to the user's [`Formatter`] setting:
 //! trying the language server first and falling back to the external formatter (`Auto`), asking the
-//! language server only (`Lsp`), or running the external formatter (`External`).
+//! language server only (`Lsp`), or running the external formatter (`External`). The formatter of
+//! TOML is not a program that is run: the editor has its own.
 //!
 //! As with saving and renaming, the edits are applied to the document's controller outside of an
 //! update of the workspace: changing a document's text notifies the workspace, which is an update
 //! of its own.
 
+use std::path::Path;
 use std::rc::Rc;
 
+use aimer::input::input::TextSnapshot;
 use aimer::{ProviderHandle, Venus};
 
 use super::Workspace;
-use refractor_text::document::Document;
-use refractor_lsp::{Lsp, format_external};
+use refractor_base::language::Language;
 use refractor_base::settings::Formatter;
+use refractor_cargo::format::format_toml;
+use refractor_lsp::{FormatEdit, Lsp, format_external};
+use refractor_text::document::Document;
 
 impl Workspace {
     /// The document that `Code > Reformat Code` acts on, and the workspace's language server: `None`
@@ -65,11 +70,11 @@ pub fn format_document(
             });
         }
         Formatter::External => {
-            run_external(document, tab_spaces, report);
+            run_formatter(document, tab_spaces, report);
         }
         Formatter::Auto => {
             if !lsp.supports(&document.path) {
-                run_external(document, tab_spaces, report);
+                run_formatter(document, tab_spaces, report);
                 return;
             }
             let path = document.path.clone();
@@ -78,13 +83,13 @@ pub fn format_document(
                     let _ = edit.apply(&document.controller);
                     report(Ok(()));
                 }
-                None => run_external(document, tab_spaces, report),
+                None => run_formatter(document, tab_spaces, report),
             });
         }
     }
 }
 
-fn run_external(
+fn run_formatter(
     document: Rc<Document>,
     tab_spaces: usize,
     report: impl FnOnce(Result<(), String>) + 'static,
@@ -97,7 +102,7 @@ fn run_external(
             let blocking = venus.clone();
             venus.spawn(async move {
                 let result = blocking
-                    .spawn_blocking(move || format_external(language, &path, text, tab_spaces))
+                    .spawn_blocking(move || format_without_server(language, &path, text, tab_spaces))
                     .await;
                 match result {
                     Ok(edit) => {
@@ -108,7 +113,7 @@ fn run_external(
                 }
             });
         }
-        None => match format_external(language, &path, text, tab_spaces) {
+        None => match format_without_server(language, &path, text, tab_spaces) {
             Ok(edit) => {
                 let _ = edit.apply(&document.controller);
                 report(Ok(()));
@@ -116,6 +121,21 @@ fn run_external(
             Err(why) => report(Err(why)),
         },
     }
+}
+
+/// The edits that format `text`, the file `path`, without a language server: the editor's own formatter for TOML, and
+/// else the external one. It reads the whole text, so it is for a thread that nothing waits on.
+fn format_without_server(
+    language: Language,
+    path: &Path,
+    text: TextSnapshot,
+    tab_spaces: usize,
+) -> Result<FormatEdit, String> {
+    if language != Language::Toml {
+        return format_external(language, path, text, tab_spaces);
+    }
+    let formatted = format_toml(&text.slice(0..text.len()), tab_spaces)?;
+    Ok(FormatEdit::from_formatted(text, &formatted))
 }
 
 /// Formats the currently active document of `store` (if a file tab is shown), and reports any failure in the status bar.

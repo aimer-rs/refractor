@@ -3,8 +3,11 @@
 pub mod check;
 pub mod complete;
 pub mod crates;
+pub mod format;
 pub mod highlight;
 pub mod intel;
+mod local;
+mod registry;
 pub mod model;
 pub mod navigate;
 pub mod scan;

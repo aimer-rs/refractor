@@ -89,6 +89,13 @@ impl Menu {
         self.show_selected();
     }
 
+    /// Which of those that fit is the first that `is` says yes to.
+    pub fn position(&self, is: impl Fn(&Item) -> bool) -> Option<usize> {
+        self.view
+            .iter()
+            .position(|&at| is(&self.list[at as usize]))
+    }
+
     /// Which of the list the item that Return inserts is.
     pub fn chosen_index(&self) -> u32 {
         self.view[self.selected]
@@ -353,6 +360,7 @@ mod tests {
                 range: None,
                 text: label.to_owned(),
                 extra: vec![],
+                caret: None,
             },
             resolve: None,
             documentation: None,

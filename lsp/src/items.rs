@@ -27,6 +27,9 @@ pub struct Edit {
     pub text: String,
     /// The other changes it asks for, such as the line that imports it, in the same terms.
     pub extra: Vec<(Range<usize>, String)>,
+    /// Where the caret goes, as a byte of `text`, for an item that is not left at its end: between the quotes of a value
+    /// that is still to be typed.
+    pub caret: Option<usize>,
 }
 
 /// One thing that the word being typed could be.
@@ -95,6 +98,7 @@ pub fn answer_of(found: Completions, text: &TextSnapshot, encoding: Encoding) ->
                     .into_iter()
                     .map(|(range, text)| (bytes(range), text))
                     .collect(),
+                caret: None,
             },
             resolve: item.resolve,
             documentation: item.documentation,
@@ -170,7 +174,8 @@ mod tests {
             Edit {
                 range: None,
                 text: "push".into(),
-                extra: vec![]
+                extra: vec![],
+                caret: None,
             }
         );
     }

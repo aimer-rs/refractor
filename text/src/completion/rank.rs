@@ -142,6 +142,7 @@ mod tests {
                 range: None,
                 text: filter.to_owned(),
                 extra: vec![],
+                caret: None,
             },
             resolve: None,
             documentation: None,

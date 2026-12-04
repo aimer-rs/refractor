@@ -14,7 +14,7 @@ use self::sidebar::SettingsSidebar;
 use self::stepper::Stepper;
 use crate::components::pad::pad;
 use crate::components::rule;
-use refractor_base::settings::{AutoSave, Formatter, Settings, ThemeMode};
+use refractor_base::settings::{AutoSave, Formatter, LinkedErrorVisual, Settings, ThemeMode};
 use crate::theme::CodeTheme;
 use aimer::style::Theme;
 use aimer::{
@@ -29,6 +29,7 @@ pub(self) enum SettingsSection {
     #[default]
     Editor,
     Saving,
+    Rust,
     Cargo,
     Appearance,
     LanguageServers,
@@ -36,9 +37,10 @@ pub(self) enum SettingsSection {
 
 impl SettingsSection {
     /// The sections, in the order the navigation rail lists them.
-    pub const ALL: [SettingsSection; 5] = [
+    pub const ALL: [SettingsSection; 6] = [
         SettingsSection::Editor,
         SettingsSection::Saving,
+        SettingsSection::Rust,
         SettingsSection::Cargo,
         SettingsSection::Appearance,
         SettingsSection::LanguageServers,
@@ -48,6 +50,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Editor => "Editor",
             SettingsSection::Saving => "Saving",
+            SettingsSection::Rust => "Rust",
             SettingsSection::Cargo => "Cargo",
             SettingsSection::Appearance => "Appearance",
             SettingsSection::LanguageServers => "Language Servers",
@@ -58,6 +61,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Editor => Icons::CODE,
             SettingsSection::Saving => Icons::SAVE,
+            SettingsSection::Rust => Icons::WRENCH,
             SettingsSection::Cargo => Icons::PACKAGE,
             SettingsSection::Appearance => Icons::PALETTE,
             SettingsSection::LanguageServers => Icons::CPU,
@@ -129,6 +133,7 @@ fn section_content(section: SettingsSection, ctx: &BuildContext, theme: CodeThem
     rows.extend(match section {
         SettingsSection::Editor => editor_rows(ctx, store, theme),
         SettingsSection::Saving => saving_rows(ctx, store, theme),
+        SettingsSection::Rust => rust_rows(ctx, store, theme),
         SettingsSection::Cargo => cargo_rows(ctx, store, theme),
         SettingsSection::Appearance => appearance_rows(ctx, store, theme),
         SettingsSection::LanguageServers => vec![LspSettingsSection.boxed()],
@@ -263,6 +268,36 @@ fn saving_rows(
     ]
 }
 
+fn rust_rows(
+    ctx: &BuildContext,
+    store: ProviderHandle<Settings>,
+    theme: CodeTheme,
+) -> Vec<AnyWidget> {
+    let visual = ctx.select::<Settings, LinkedErrorVisual>(|settings| settings.linked_error_visual());
+    let choice = Choice::new(
+        LinkedErrorVisual::ALL.iter().map(|way| way.label()).collect(),
+        LinkedErrorVisual::ALL
+            .iter()
+            .position(|candidate| *candidate == visual)
+            .unwrap_or(0),
+        Rc::new(move |index| {
+            change(&store, |settings| {
+                settings.set_linked_error_visual(LinkedErrorVisual::ALL[index])
+            })
+        }),
+    );
+
+    vec![
+        setting_row(
+            "Linked error visual",
+            "How an error about several places, such as a borrow that does not live long enough, is shown while the pointer or the caret is on it.",
+            choice,
+            theme,
+        )
+        .boxed(),
+    ]
+}
+
 fn cargo_rows(
     ctx: &BuildContext,
     store: ProviderHandle<Settings>,
@@ -341,6 +376,7 @@ mod tests {
             [
                 SettingsSection::Editor,
                 SettingsSection::Saving,
+                SettingsSection::Rust,
                 SettingsSection::Cargo,
                 SettingsSection::Appearance,
                 SettingsSection::LanguageServers,
@@ -348,7 +384,7 @@ mod tests {
         );
         assert_eq!(
             SettingsSection::ALL.map(SettingsSection::label),
-            ["Editor", "Saving", "Cargo", "Appearance", "Language Servers"]
+            ["Editor", "Saving", "Rust", "Cargo", "Appearance", "Language Servers"]
         );
     }
 }

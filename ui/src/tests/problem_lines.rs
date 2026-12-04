@@ -24,6 +24,7 @@ fn found(range: Range<usize>, severity: Severity) -> Diagnostic {
         message: String::new(),
         code: None,
         unused: false,
+        related: Vec::new(),
     }
 }
 

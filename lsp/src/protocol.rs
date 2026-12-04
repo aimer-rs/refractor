@@ -91,6 +91,33 @@ pub struct Reported {
     pub unused: bool,
     /// The compiler's full rendered diagnostic text (e.g. rustc's multi-line output from `data.rendered`), if provided.
     pub rendered: Option<String>,
+    /// The other places the server says the problem is about, such as where a borrowed value is freed.
+    pub related: Vec<Related>,
+}
+
+/// A place that a diagnostic is linked to, and what the server says of it. It can be in another file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Related {
+    pub path: PathBuf,
+    pub range: (Position, Position),
+    pub message: String,
+    /// Whether the compiler says it in a `note:` or a `help:` of its own, apart from the labels of the problem.
+    pub aside: bool,
+}
+
+impl Related {
+    /// Whether `rendered`, the compiler's text of a problem, has `message` under a `note:` or a `help:`. The message of a
+    /// help that changes the code ends with the change, which the heading of the help does not have.
+    fn is_aside(message: &str, rendered: &str) -> bool {
+        rendered
+            .lines()
+            .filter_map(|line| line.strip_prefix("note: ").or_else(|| line.strip_prefix("help: ")))
+            .any(|said| {
+                message
+                    .strip_prefix(said)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(": `"))
+            })
+    }
 }
 
 /// The diagnostics the server published for one file.
@@ -257,7 +284,33 @@ fn from_position(position: lsp_types::Position) -> Position {
 /// The settings `rust-analyzer` is started with and given when asked: those of the lenses, those of
 /// the symbols, check-on-save, and the cargo target triple when overridden.
 pub fn rust_analyzer_options(target: Option<&str>) -> Value {
-    lens::server_options()
+    let mut options = lens::server_options();
+    if let (Some(options), Value::Object(symbols)) =
+        (options.as_object_mut(), symbols::server_options())
+    {
+        options.extend(symbols);
+    }
+    // What is on disk is checked when a file is saved, with `cargo check`: every member of the workspace, so that the
+    // problems of the whole project are told, but only the default targets. rust-analyzer has a target directory of
+    // its own, so that a save never waits on a Cargo build the user started.
+    if let Some(options) = options.as_object_mut() {
+        options.insert("checkOnSave".to_owned(), json!(true));
+        options.insert(
+            "check".to_owned(),
+            json!({
+                "command": "check",
+                "workspace": true,
+                "allTargets": false,
+            }),
+        );
+        let mut cargo = serde_json::Map::new();
+        cargo.insert("targetDir".to_owned(), json!(true));
+        if let Some(target) = target {
+            cargo.insert("target".to_owned(), json!(target));
+        }
+        options.insert("cargo".to_owned(), Value::Object(cargo));
+    }
+    options
 }
 
 /// Experimental client capabilities advertised only to `rust-analyzer`: server status notifications
@@ -371,7 +424,7 @@ pub fn initialize_params_for(
                     related_document_support: Some(false),
                 }),
                 publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
-                    related_information: Some(false),
+                    related_information: Some(true),
                     version_support: Some(true),
                     tag_support: Some(lsp_types::TagSupport {
                         value_set: vec![
@@ -691,7 +744,27 @@ fn reported(diagnostic: lsp_types::Diagnostic) -> Reported {
         .and_then(|data| data.get("rendered"))
         .and_then(Value::as_str)
         .map(str::to_owned);
+    // A place that is not in a file cannot be shown, and is left out.
+    let related = diagnostic
+        .related_information
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|said| {
+            Some(Related {
+                path: path_of(said.location.uri.as_str())?,
+                range: (
+                    from_position(said.location.range.start),
+                    from_position(said.location.range.end),
+                ),
+                aside: rendered
+                    .as_deref()
+                    .is_some_and(|rendered| Related::is_aside(&said.message, rendered)),
+                message: said.message,
+            })
+        })
+        .collect();
     Reported {
+        related,
         range: (
             from_position(diagnostic.range.start),
             from_position(diagnostic.range.end),
@@ -2112,7 +2185,7 @@ mod tests {
             "what rust-analyzer runs `cargo check` for"
         );
         assert_eq!(options["check"]["command"], json!("check"));
-        assert_eq!(options["check"]["workspace"], json!(false));
+        assert_eq!(options["check"]["workspace"], json!(true));
         assert_eq!(options["check"]["allTargets"], json!(false));
         assert_eq!(options["cargo"]["targetDir"], json!(true));
         assert!(options["cargo"].get("target").is_none());
@@ -2151,6 +2224,44 @@ mod tests {
         );
         serde_json::from_value::<lsp_types::DidChangeTextDocumentParams>(incremental)
             .expect("the protocol's own");
+    }
+
+    #[test]
+    fn the_places_a_diagnostic_is_linked_to_are_read_with_it() {
+        let range = |line: u32, start: u32, end: u32| json!({"start": {"line": line, "character": start}, "end": {"line": line, "character": end}});
+        let published = publish_diagnostics(&json!({"uri": "file:///p/main.rs", "diagnostics": [
+            {"range": range(3, 15, 36), "severity": 1, "message": "temporary value dropped while borrowed", "relatedInformation": [
+                {"location": {"uri": "file:///p/main.rs", "range": range(7, 0, 1)}, "message": "freed here"},
+                {"location": {"uri": "file:///p/other.rs", "range": range(1, 2, 3)}, "message": "elsewhere"},
+                {"location": {"uri": "http://not/a/file", "range": range(0, 0, 0)}, "message": "no file"}
+            ]},
+            {"range": range(0, 0, 1), "message": "alone"}
+        ]}))
+        .unwrap();
+        let related = &published.diagnostics[0].related;
+        assert_eq!(related.len(), 2, "a place that is not in a file is left out");
+        assert_eq!(related[0].path, PathBuf::from("/p/main.rs"));
+        assert_eq!(related[0].range, (Position { line: 7, character: 0 }, Position { line: 7, character: 1 }));
+        assert_eq!(related[0].message, "freed here");
+        assert_eq!(related[1].path, PathBuf::from("/p/other.rs"));
+        assert!(published.diagnostics[1].related.is_empty());
+    }
+
+    #[test]
+    fn a_linked_place_the_compiler_says_in_a_note_or_a_help_is_an_aside() {
+        let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
+        let linked = |message: &str| json!({"location": {"uri": "file:///p/main.rs", "range": range}, "message": message});
+        // CRLF, and a note that starts as a label does.
+        let rendered = "error[E0382]: borrow of moved value\r\n  |\r\n  |  ---- value moved here\r\nnote: consider changing `é`\r\n  |\r\nhelp: consider cloning\r\n  |\r\nnote: value moved here and gone\r\n";
+        let messages = ["value moved here", "consider changing `é`", "consider cloning: `.clone()`", "consider", ""];
+        let published = publish_diagnostics(&json!({"uri": "file:///p/main.rs", "diagnostics": [
+            {"range": range, "severity": 1, "message": "bad", "data": {"rendered": rendered}, "relatedInformation": messages.map(linked)},
+            {"range": range, "severity": 1, "message": "bare", "relatedInformation": [linked("consider cloning")]}
+        ]}))
+        .unwrap();
+        let asides: Vec<bool> = published.diagnostics[0].related.iter().map(|related| related.aside).collect();
+        assert_eq!(asides, [false, true, true, false, false]);
+        assert!(!published.diagnostics[1].related[0].aside, "nothing tells it where there is no compiler text");
     }
 
     #[test]

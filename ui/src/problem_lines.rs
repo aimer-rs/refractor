@@ -18,7 +18,13 @@ use refractor_cargo::check::Severity;
 use refractor_cargo::model::Manifest;
 use refractor_cargo::schema::ManifestKind;
 use refractor_base::redraw::Redraw;
-use refractor_lsp::{Diagnostic, Lsp, Weight};
+use refractor_base::settings::LinkedErrorVisual;
+use refractor_lsp::{Diagnostic, Link, Lsp, Weight};
+
+mod story;
+
+use self::story::{Story, first_line_of, stories_of};
+pub use self::story::{PlaceKind, Shown, ShownPlace};
 
 /// The colors of the lines, by how wrong the thing is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +54,8 @@ struct Mark {
     code: Option<String>,
     /// Unused/unnecessary code is grayed out rather than underlined.
     unused: bool,
+    /// The other places of the text it is about.
+    related: Vec<Link>,
 }
 
 /// A problem at a place, as it is said in a card: what the server said of it, and where it is in the text as it is now.
@@ -65,6 +73,22 @@ pub struct Found {
 struct Loaded {
     marks: Vec<Mark>,
     text: TextSnapshot,
+    /// The problems of `marks` that are about several places.
+    stories: Vec<Story>,
+    /// For each mark, whether it only says a place of one of `stories` again.
+    echoes: Vec<bool>,
+}
+
+impl Loaded {
+    fn new(marks: Vec<Mark>, text: TextSnapshot) -> Self {
+        let (stories, echoes) = stories_of(&marks, &text);
+        Self {
+            marks,
+            text,
+            stories,
+            echoes,
+        }
+    }
 }
 
 struct Context {
@@ -91,6 +115,14 @@ pub struct ProblemLines {
     generation: std::cell::Cell<u64>,
     /// What looks at the text of a manifest for an edit.
     watching: RefCell<Option<ControllerListener>>,
+    /// How a problem about several places is drawn, and the color of the lines under its linked places.
+    visual: std::cell::Cell<(LinkedErrorVisual, Option<Color>)>,
+    /// The byte the pointer rests on, if it is on a problem.
+    hovered: std::cell::Cell<Option<usize>>,
+    /// Which of the stories is looked at.
+    active: std::cell::Cell<Option<usize>>,
+    /// What is shown of it, in the text as it is now.
+    shown: RefCell<Option<Rc<Shown>>>,
 }
 
 impl ProblemLines {
@@ -132,6 +164,99 @@ impl ProblemLines {
             }));
             self.refresh();
         }
+    }
+
+    /// Says how a problem about several places is drawn, with `linked` the color of the lines under the places it is linked
+    /// to. Until it is said, it is as [`LinkedErrorVisual::Off`].
+    pub fn set_visual(&self, visual: LinkedErrorVisual, linked: Color) {
+        if self.visual.replace((visual, Some(linked))) != (visual, Some(linked)) {
+            *self.built.borrow_mut() = None;
+            self.follow(self.hovered.get());
+        }
+    }
+
+    /// How a problem about several places is drawn.
+    pub fn visual(&self) -> LinkedErrorVisual {
+        match self.visual.get() {
+            (_, None) => LinkedErrorVisual::Off,
+            (visual, Some(_)) => visual,
+        }
+    }
+
+    /// Looks for the problem about several places that has the byte `hovered` of the text, where the pointer rests, or else the
+    /// caret, on one of them, and says whether what [`shown`](Self::shown) gives is another thing now. It costs what the
+    /// stories are and not what the text is, so it is asked at each move of the caret.
+    pub fn follow(&self, hovered: Option<usize>) -> bool {
+        self.hovered.set(hovered);
+        let found = self.find_shown(hovered);
+        let (active, shown) = match found {
+            Some((active, shown)) => (Some(active), Some(shown)),
+            None => (None, None),
+        };
+        if self.active.replace(active) != active {
+            *self.built.borrow_mut() = None;
+        }
+        if self.shown.borrow().as_deref() == shown.as_ref() {
+            return false;
+        }
+        *self.shown.borrow_mut() = shown.map(Rc::new);
+        true
+    }
+
+    /// [`follow`](Self::follow) with the pointer where it was last said to be: for when the caret has moved.
+    pub fn refollow(&self) -> bool {
+        self.follow(self.hovered.get())
+    }
+
+    /// The places of the problem that is looked at.
+    pub fn shown(&self) -> Option<Rc<Shown>> {
+        self.shown.borrow().clone()
+    }
+
+    /// The story that is looked at, and its places in the text as it is now.
+    fn find_shown(&self, hovered: Option<usize>) -> Option<(usize, Shown)> {
+        if self.visual() == LinkedErrorVisual::Off {
+            return None;
+        }
+        let loaded = self.loaded.borrow();
+        let loaded = loaded.as_ref()?;
+        if loaded.stories.is_empty() {
+            return None;
+        }
+        let controller = self.context.borrow().as_ref()?.controller.clone();
+        let caret = controller.value().selection().range().end;
+        let text = controller.snapshot();
+        let edit = loaded.text.diff(&text);
+        // The marks are the least wrong first, so the worst story is looked for from the end.
+        let on = |byte: usize, or_at_end: bool| {
+            loaded.stories.iter().rposition(|story| {
+                story.places.iter().any(|place| {
+                    moved(&place.range, edit.as_ref()).is_some_and(|range| {
+                        range.start <= byte && (byte < range.end || or_at_end && byte == range.end)
+                    })
+                })
+            })
+        };
+        let active = hovered
+            .and_then(|byte| on(byte, false))
+            .or_else(|| on(caret, true))?;
+        let story = &loaded.stories[active];
+        let places: Vec<ShownPlace> = story
+            .places
+            .iter()
+            .filter_map(|place| {
+                let range = moved(&place.range, edit.as_ref())?;
+                Some(ShownPlace {
+                    line: text.byte_to_line(range.start.min(text.len())),
+                    kind: place.kind,
+                    origin: place.origin,
+                    aside: place.aside,
+                    message: place.message.clone(),
+                })
+            })
+            .collect();
+        let weight = loaded.marks[story.mark].weight;
+        (!places.is_empty()).then_some((active, Shown { weight, places }))
     }
 
     /// How long after the last edit of a manifest it is checked again.
@@ -251,8 +376,10 @@ impl ProblemLines {
         if same {
             return;
         }
-        *self.loaded.borrow_mut() = Some(Loaded { marks, text });
+        *self.loaded.borrow_mut() = Some(Loaded::new(marks, text));
         *self.built.borrow_mut() = None;
+        self.active.set(None);
+        self.follow(self.hovered.get());
         self.changed.fire();
     }
 
@@ -272,6 +399,7 @@ impl ProblemLines {
                     message: problem.message,
                     code: None,
                     unused: false,
+                    related: Vec::new(),
                 })
             })
             .collect();
@@ -294,12 +422,29 @@ impl ProblemLines {
             return Vec::new();
         };
         let edit = loaded.text.diff(&controller.snapshot());
+        let linked = self.visual() != LinkedErrorVisual::Off;
         let mut found: Vec<Found> = loaded
             .marks
             .iter()
-            .filter_map(|mark| {
-                let range = moved(&mark.range, edit.as_ref())?;
-                (range.start <= byte && byte < range.end).then(|| Found {
+            .enumerate()
+            .filter(|&(index, _)| !(linked && loaded.echoes[index]))
+            .filter_map(|(index, mark)| {
+                let has = |range: &Range<usize>| {
+                    moved(range, edit.as_ref())
+                        .filter(|range| range.start <= byte && byte < range.end)
+                };
+                // A problem about several places is found at each of them, and what is found is the problem.
+                let story = linked
+                    .then(|| {
+                        let at = loaded.stories.binary_search_by_key(&index, |story| story.mark);
+                        at.ok().map(|at| &loaded.stories[at])
+                    })
+                    .flatten();
+                let range = match story {
+                    Some(story) => story.places.iter().find_map(|place| has(&place.range))?,
+                    None => has(&mark.range)?,
+                };
+                Some(Found {
                     weight: mark.weight,
                     message: mark.message.clone(),
                     code: mark.code.clone(),
@@ -319,12 +464,41 @@ impl ProblemLines {
         let colors = self.context.borrow().as_ref()?.colors;
         let loaded = self.loaded.borrow();
         let loaded = loaded.as_ref()?;
-        let items = loaded
+        let (visual, linked) = self.visual.get();
+        let linked = linked.filter(|_| visual != LinkedErrorVisual::Off);
+        let mut stories = vec![false; loaded.marks.len()];
+        if linked.is_some() {
+            for story in &loaded.stories {
+                stories[story.mark] = true;
+            }
+        }
+        let mut items: Vec<Underline> = loaded
             .marks
             .iter()
-            .filter(|mark| !mark.unused)
-            .map(|mark| Underline::new(mark.range.clone(), colors.of(mark.weight)))
+            .enumerate()
+            .filter(|&(index, mark)| !(mark.unused || linked.is_some() && loaded.echoes[index]))
+            .map(|(index, mark)| {
+                // A problem about several places is underlined where it starts, and not over all that it is about.
+                let range = if stories[index] {
+                    first_line_of(&mark.range, &loaded.text)
+                } else {
+                    mark.range.clone()
+                };
+                Underline::new(range, colors.of(mark.weight))
+            })
             .collect();
+        // The places the problem that is looked at is linked to.
+        if let (Some(color), Some(active)) = (linked, self.active.get())
+            && let Some(story) = loaded.stories.get(active)
+        {
+            items.extend(
+                story
+                    .places
+                    .iter()
+                    .filter(|place| !place.origin)
+                    .map(|place| Underline::new(place.range.clone(), color)),
+            );
+        }
         let built = Underlines::new(items).of_text(loaded.text.clone());
         *self.built.borrow_mut() = Some(built.clone());
         Some(built)
@@ -410,6 +584,7 @@ fn marks_of(found: &[Diagnostic], text: &TextSnapshot) -> Vec<Mark> {
                 message: diagnostic.message.clone(),
                 code: diagnostic.code.clone(),
                 unused: diagnostic.unused,
+                related: diagnostic.related.clone(),
             })
         })
         .collect();

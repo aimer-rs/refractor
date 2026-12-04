@@ -39,16 +39,20 @@ pub struct WordRules {
     pub hyphen: bool,
     /// What begins a comment, in which nothing is completed.
     pub comment: &'static str,
+    /// Whether the start of a string, and a `/` in one such as in a path, are places to offer completions.
+    pub strings: bool,
 }
 
 impl WordRules {
     pub const RUST: Self = Self {
         hyphen: false,
         comment: "//",
+        strings: false,
     };
     pub const TOML: Self = Self {
         hyphen: true,
         comment: "#",
+        strings: true,
     };
 }
 
@@ -74,7 +78,9 @@ pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> 
     if head.contains(rules.comment) {
         return None;
     }
-    let triggered = head.ends_with("::") || (head.ends_with('.') && !head.ends_with(".."));
+    let triggered = head.ends_with("::")
+        || (head.ends_with('.') && !head.ends_with(".."))
+        || rules.strings && head.ends_with(['"', '/']);
     Some(Word {
         start: from + at,
         text: word.to_owned(),

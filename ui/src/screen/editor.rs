@@ -21,8 +21,10 @@ mod git_log_panel;
 mod git_panel;
 mod git_tree_row;
 mod go_to_line_card;
+mod gutter_cache;
 mod hover_card;
 mod image_preview;
+mod linked_error;
 mod lsp_badge;
 mod pane;
 mod param_hint_bubble;
@@ -224,7 +226,9 @@ impl StatelessWidget for EditorScreen {
         let new_term_store = store.clone();
         let file_problems_store = store.clone();
         let project_problems_store = store.clone();
-        // Window-wide, so saving, finding (CmdOrCtrl+F), problems (CmdOrCtrl+P / CmdOrCtrl+Shift+P), focus (CmdOrCtrl+0), tab stepping (CmdOrCtrl+[ / CmdOrCtrl+]), new terminal tab (CmdOrCtrl+T when terminal focused), toggling the git sidebar (CmdOrCtrl+2), terminal (CmdOrCtrl+`), commit/push, and clearing tree selection work wherever focus is.
+        // Window-wide, so saving, finding (CmdOrCtrl+F), problems (CmdOrCtrl+P / CmdOrCtrl+Shift+P),
+        //  focus (CmdOrCtrl+0), tab stepping (CmdOrCtrl+[ / CmdOrCtrl+]), new terminal tab (CmdOrCtrl+T when terminal focused),
+        //  toggling the git sidebar (CmdOrCtrl+2), terminal (CmdOrCtrl+`), commit/push, and clearing tree selection work wherever focus is.
         Shortcuts::new()
             .window(true)
             .bind_str("CmdOrCtrl+S", move || save_active(&store))

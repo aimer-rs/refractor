@@ -33,7 +33,7 @@ pub use self::client::Lsp;
 pub use self::config::ServerConfig;
 pub use self::core::Summary;
 pub use self::fix::CodeFix;
-pub use self::format::format_external;
+pub use self::format::{FormatEdit, format_external};
 pub use self::inlay::Hint;
 pub use self::items::{Answer, Edit, Hover, Item, ResolvedItem};
 pub use self::lens::{Lens, LensLoad};
@@ -45,4 +45,4 @@ pub use self::protocol::{
 };
 pub use self::rename::Rename;
 pub use self::semantic::{SemanticToken, SemanticTokens};
-pub use self::session::{Diagnostic, FILL_AFTER, FlycheckEvent, Status};
+pub use self::session::{Diagnostic, FILL_AFTER, FlycheckEvent, Link, Status};

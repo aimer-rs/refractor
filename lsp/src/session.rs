@@ -48,6 +48,18 @@ pub struct Diagnostic {
     pub code: Option<String>,
     /// Whether this diagnostic marks unused or unnecessary code.
     pub unused: bool,
+    /// The other places of the same file that it is about, in the order the server gave them.
+    pub related: Vec<Link>,
+}
+
+/// A place of the text that a diagnostic is linked to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// The bytes it is about.
+    pub range: Range<usize>,
+    pub message: String,
+    /// Whether it is advice or a remark of the compiler, and not a label of what happened.
+    pub aside: bool,
 }
 
 /// A job the server is doing, as far as it has said.
@@ -875,11 +887,23 @@ impl Session {
             return Vec::new();
         };
         let encoding = self.encoding();
+        let bytes = |(from, to): (position::Position, position::Position)| {
+            let start = position::byte_of(text, from, encoding);
+            start..position::byte_of(text, to, encoding).max(start)
+        };
         said.map(|reported| {
-            let start = position::byte_of(text, reported.range.0, encoding);
-            let end = position::byte_of(text, reported.range.1, encoding).max(start);
             Diagnostic {
-                range: start..end,
+                range: bytes(reported.range),
+                related: reported
+                    .related
+                    .iter()
+                    .filter(|related| related.path == path)
+                    .map(|related| Link {
+                        range: bytes(related.range),
+                        message: related.message.clone(),
+                        aside: related.aside,
+                    })
+                    .collect(),
                 severity: reported.severity,
                 message: reported.message.clone(),
                 code: reported.code.clone(),
@@ -2325,10 +2349,29 @@ mod tests {
                     message: "unresolved".into(),
                     code: None,
                     unused: false,
+                    related: Vec::new(),
                 }],
                 "{encoding}"
             );
         }
+    }
+
+    #[test]
+    fn a_diagnostic_has_the_linked_places_of_its_own_file_as_bytes() {
+        let text = snapshot("é = 1;\nlet y;\n");
+        let mut session = ready(json!({"textDocumentSync": 2, "positionEncoding": "utf-8"}));
+        session.open(path(), &text);
+        let range = |line: u32| json!({"start": {"line": line, "character": 0}, "end": {"line": line, "character": 2}});
+        let mut said = diagnostic((1, 0), (1, 3), 1, "bad");
+        said["relatedInformation"] = json!([
+            {"location": {"uri": protocol::uri_of(path()), "range": range(0)}, "message": "here"},
+            {"location": {"uri": "file:///elsewhere.rs", "range": range(0)}, "message": "there"}
+        ]);
+        session.receive(publish(Some(1), json!([said])));
+        assert_eq!(
+            session.diagnostics(path(), &text)[0].related,
+            vec![Link { range: 0..2, message: "here".into(), aside: false }]
+        );
     }
 
     #[test]

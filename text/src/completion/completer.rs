@@ -34,6 +34,12 @@ pub trait Source {
     /// `done` is not called if the answer is no longer wanted.
     fn request(&self, done: Box<dyn FnOnce(Option<Answer>)>);
 
+    /// Calls `more`, once, if asking again would give items that the request made last did not have, such as those of a
+    /// search that takes longer. It is not to be called before this returns. The default has nothing more.
+    fn later(&self, more: Box<dyn FnOnce()>) {
+        let _ = more;
+    }
+
     /// Asks for the resolved edits and documentation of `item`. `done` is called with them, or
     /// with none where they could not be had. The default has none to give.
     fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<ResolvedItem>)>) {
@@ -80,6 +86,8 @@ pub struct Completer {
     /// Counts the times the menu has to be thought of again, so that an answer that comes after that is known to
     /// be for what is not there any more.
     generation: Cell<u64>,
+    /// The label and text of the item to choose again, and the generation of the answer it is to be chosen in.
+    moved_to: RefCell<Option<(u64, String, String)>>,
     me: Weak<Completer>,
 }
 
@@ -125,6 +133,7 @@ impl Completer {
                 cache: RefCell::new(None),
                 serials: Cell::new(0),
                 generation: Cell::new(0),
+                moved_to: RefCell::new(None),
                 me: me.clone(),
             }
         })
@@ -229,6 +238,51 @@ impl Completer {
                 me.arrived(generation, word, answer);
             }
         }));
+        let me = self.me.clone();
+        source.later(Box::new(move || {
+            if let Some(me) = me.upgrade() {
+                me.more(generation);
+            }
+        }));
+    }
+
+    /// The source has more to say than it did when it was asked at `generation`: it is asked again, if the word is still
+    /// the one that is typed, and an item that was moved to stays the one that is chosen.
+    fn more(&self, generation: u64) {
+        if generation != self.generation.get() {
+            return;
+        }
+        let selection = self.controller.value().selection().range();
+        if !selection.is_empty() {
+            return;
+        }
+        let Some(word) = word_before_with(&self.controller.snapshot(), selection.start, self.rules())
+            .filter(Word::is_completable)
+        else {
+            return;
+        };
+        let moved_to = self.menu.with(|menu| {
+            menu.filter(|menu| menu.selected() > 0)
+                .map(|menu| (menu.chosen().label.clone(), menu.chosen().edit.text.clone()))
+        });
+        // Asking is the next generation, and its answer is what the item is looked for in.
+        *self.moved_to.borrow_mut() = moved_to.map(|(label, text)| (generation + 1, label, text));
+        self.ask(word);
+    }
+
+    /// Chooses again the item that was moved to before the answer of `generation` was asked for, if it has it.
+    fn choose_again(&self, generation: u64) {
+        let Some((wanted, label, text)) = self.moved_to.take() else {
+            return;
+        };
+        if wanted == generation {
+            self.menu.change(|menu| {
+                if let Some(number) = menu.position(|item| item.label == label && item.edit.text == text) {
+                    menu.select(number);
+                }
+            });
+            self.resolve_chosen();
+        }
     }
 
     /// The server has not answered the request made for `word` at `generation` in the moment it was given: the
@@ -276,6 +330,7 @@ impl Completer {
             resolved: HashMap::new(),
         });
         self.show(&word.text);
+        self.choose_again(generation);
     }
 
     /// Shows the items of the answer that is kept that fit `word`.
@@ -530,8 +585,23 @@ impl Completer {
             let end = self.controller.value().selection().range().end;
             self.controller.select_bytes(end - 1, end - 1);
         }
+        // A snippet leaves the caret where there is something to type, and what can go there is asked for at once.
+        let inside = item.edit.caret.filter(|&at| call.is_none() && at < text.len());
+        if let Some(at) = inside {
+            let end = self.controller.value().selection().range().end;
+            let at = end - (text.len() - at);
+            self.controller.select_bytes(at, at);
+        }
         self.accepting.set(false);
         self.close();
+        if inside.is_some() {
+            let caret = self.controller.value().selection().range().end;
+            if let Some(word) = word_before_with(&self.controller.snapshot(), caret, self.rules())
+                .filter(Word::is_completable)
+            {
+                self.ask(word);
+            }
+        }
     }
 
     /// Whether putting `item` in place of `word` (starting at `start`) would do nothing: it is the word,

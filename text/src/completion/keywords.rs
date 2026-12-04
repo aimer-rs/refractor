@@ -27,6 +27,7 @@ pub fn rust_keywords() -> Vec<Item> {
                 range: None,
                 text: (*keyword).to_owned(),
                 extra: Vec::new(),
+                caret: None,
             },
             resolve: None,
             documentation: None,

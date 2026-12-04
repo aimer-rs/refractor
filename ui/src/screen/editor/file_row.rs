@@ -292,6 +292,8 @@ impl State<FileRow> for FileRowState {
     }
 }
 
+
+
 impl FileRow {
     /// The row itself, which takes what is dropped on it into `dest_dir`: the folder of a folder's
     /// row, and the folder that holds a file's. What the row shows is asked of its own path.
@@ -991,7 +993,13 @@ mod tests {
 
         // The tree begins 2 px down, and each row is `HEIGHT` tall.
         let row_of = |line: &str| {
-            let y = line.split_once(" y: ")?.1.split_once(',')?.0.parse::<f32>().ok()?;
+            let y = line
+                .split_once(" y: ")?
+                .1
+                .split_once(',')?
+                .0
+                .parse::<f32>()
+                .ok()?;
             Some(((y - 2.0) / HEIGHT as f32) as usize)
         };
         let mut marks = TreeMarks::default();

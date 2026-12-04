@@ -1,33 +1,23 @@
 use super::completion_caret::CompletionCaret;
 use super::context_menu::{EditorMenu, show_target_menu};
 use super::definition::{find_definition, go_to_definition_or_usages};
+use super::gutter_cache::{GutterCache, LineMark};
 use super::hover_card::HoverCard;
+use super::linked_error;
 use super::pointer_track::PointerTrack;
 use super::rename_card::RenameCard;
 use super::usages_card::UsagesCard;
-use refractor_text::auto_indent::AutoIndent;
-use refractor_text::auto_pair::AutoPair;
-use refractor_text::completion::Completer;
 use crate::components::marker::tinted;
 use crate::components::popup::Popup;
-use refractor_text::document::Document;
-use refractor_base::language::Language;
-use refractor_text::find::{highlight_occurrences, occurrence_query};
 use crate::fonts;
 use crate::hints::{HintColors, Hints};
 use crate::hover::{self, HoverCell};
 use crate::indent_guides::{Block, GuideStyle, IndentGuides};
-use refractor_text::line_comment::LineComment;
-use refractor_text::param_hint::ParamHintCell;
 use crate::problem_lines::{LineColors, ProblemLines};
 use crate::rename::RenamePrompt;
 use crate::semantic::Semantic;
-use refractor_base::settings::{Settings, ThemeMode};
-use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
-use refractor_cargo::highlight::TomlHighlighter;
 use crate::theme::CodeTheme;
 use crate::usages::{LinkColors, Taken, Usages};
-use refractor_workspace::workspace::{Workspace, notifier};
 use aimer::events::element::NamedKey;
 use aimer::input::input::{
     CaretMark, CaretMarks, GutterMarker, GutterMarkers, LineBar, LineBars, LineLabels,
@@ -36,13 +26,25 @@ use aimer::input::input::{
 use aimer::input::input::{FieldSpot, HoverSpot, TextSnapshot};
 use aimer::input::{ControllerListener, TextArea, TextEditingController};
 use aimer::style::{LayoutSpacing, TextStyle, Theme};
+use aimer::time::Duration;
 use aimer::{
     BuildContext, Color, Container, Icons, Key, NumberExt, ProviderContext, ProviderHandle,
     Shortcuts, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Widget,
 };
+use refractor_base::language::Language;
+use refractor_base::settings::{LinkedErrorVisual, Settings, ThemeMode};
+use refractor_cargo::highlight::TomlHighlighter;
+use refractor_text::auto_indent::AutoIndent;
+use refractor_text::auto_pair::AutoPair;
+use refractor_text::completion::Completer;
+use refractor_text::document::Document;
+use refractor_text::find::{highlight_occurrences, occurrence_query};
+use refractor_text::line_comment::LineComment;
+use refractor_text::param_hint::ParamHintCell;
+use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_workspace::workspace::{Workspace, notifier};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use aimer::time::Duration;
 
 /// How wide the column of buttons before the line numbers is.
 const MARKER_SIZE: u32 = 10;
@@ -87,6 +89,8 @@ struct EditorPaneState {
     guarded: Rc<Cell<bool>>,
     /// The text as one snapshot, shared by everything here that reads it line by line.
     snapshots: Rc<SnapshotCache>,
+    /// What the margin has beside each line of the text.
+    gutter: Rc<GutterCache>,
     /// Offers the keywords of the language as the text is typed. Made with the pane, so each
     /// document has its own menu, and none outlives its pane.
     completer: Rc<Completer>,
@@ -94,6 +98,8 @@ struct EditorPaneState {
     completion_listener: Option<ControllerListener>,
     /// Keeps Shift+Tab the editor's while there is a selection to outdent, for as long as the pane is on screen.
     tab_listener: Option<ControllerListener>,
+    /// Watches the caret for the problem about several places to show.
+    linked_listener: Option<ControllerListener>,
     /// The card of documentation for the name the pointer rests on. Made with the pane, as the menu is.
     hover: Rc<HoverCell>,
     /// The counts after the definitions, and the list of who uses a name. Made with the pane too.
@@ -120,8 +126,14 @@ struct EditorPaneState {
     toml_hl: Rc<TomlHighlighter>,
     /// Cached `Cargo.toml` version inlays keyed by `(snapshot, fg, bg)` so `Inlays::id()` stays
     /// stable across `EditorPane` rebuilds and never invalidates `TextArea`'s geometry cache.
-    cargo_inlays:
-        RefCell<Option<(TextSnapshot, Color, Color, Option<aimer::input::input::Inlays>)>>,
+    cargo_inlays: RefCell<
+        Option<(
+            TextSnapshot,
+            Color,
+            Color,
+            Option<aimer::input::input::Inlays>,
+        )>,
+    >,
 }
 
 impl State<EditorPane> for EditorPaneState {
@@ -138,8 +150,10 @@ impl State<EditorPane> for EditorPaneState {
             listener: None,
             guarded: Rc::default(),
             snapshots: Rc::default(),
+            gutter: Rc::default(),
             completion_listener: None,
             tab_listener: None,
+            linked_listener: None,
             hover: Rc::default(),
             usages: Rc::default(),
             usages_listener: None,
@@ -215,6 +229,14 @@ impl State<EditorPane> for EditorPaneState {
                 .on_change(Popup::redraw_watcher(updater.clone(), |state| {
                     state.toggles += 1
                 }));
+            if self.document.language == Language::Rust {
+                self.linked_listener = Some(linked_error::watch(
+                    &self.problem_lines,
+                    &self.hover,
+                    &self.document.controller,
+                    Popup::redraw_watcher(updater.clone(), |state| state.toggles += 1),
+                ));
+            }
             let (usages, watched) = (Rc::clone(&self.usages), self.document.controller.clone());
             let last = RefCell::new(watched.value());
             self.usages_listener = Some(watched.clone().listen(move |_| {
@@ -248,17 +270,29 @@ impl State<EditorPane> for EditorPaneState {
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
-        let (font_size, tab_spaces, mode) =
-            ctx.select::<Settings, (u32, usize, ThemeMode)>(|settings| {
+        let (font_size, tab_spaces, mode, linked_visual) =
+            ctx.select::<Settings, (u32, usize, ThemeMode, LinkedErrorVisual)>(|settings| {
                 (
                     settings.font_size(),
                     settings.tab_spaces(),
                     settings.theme(),
+                    settings.linked_error_visual(),
                 )
             });
+        // Said before anything of the problems is asked for: the lines, the notes and the margin all go by it.
+        this.problem_lines.set_visual(
+            if this.document.language == Language::Rust {
+                linked_visual
+            } else {
+                LinkedErrorVisual::Off
+            },
+            theme.marker,
+        );
         // The colors of the syntax follow the theme: nothing to do when they already do.
         this.document.set_theme(mode);
-        let find = ProviderHandle::<Workspace>::of(ctx).read().find_state();
+        let find = ProviderHandle::<Workspace>::of(ctx)
+            .read()
+            .find_state();
         if !this.find_watching.replace(true) {
             let weak_updater = Rc::downgrade(&this.updater);
             find.on_change(Rc::new(move || match weak_updater.upgrade() {
@@ -297,7 +331,9 @@ impl State<EditorPane> for EditorPaneState {
         if let Some(syntax) = &this.document.syntax {
             syntax.set_code_size(font_size as f32);
             // A long line of a doc comment wraps to a column that reads well, not to the whole window.
-            syntax.set_doc_max_width(Some(refractor_docs::doc_comments::DocRenderer::READABLE_WIDTH));
+            syntax.set_doc_max_width(Some(
+                refractor_docs::doc_comments::DocRenderer::READABLE_WIDTH,
+            ));
         }
         let mut area = TextArea::new()
             // The mark of the language server floats over the top-right of the text: the pointer is an arrow there.
@@ -330,7 +366,7 @@ impl State<EditorPane> for EditorPaneState {
             )
             .current_line(theme.current_line)
             .tab_spaces(tab_spaces)
-            .padding(LayoutSpacing::new().top(8).bottom(8).right(16))
+            .padding([8, 0])
             // The room above the first line and under the last is a margin of the text, which scrolls through it: clipped at the
             // padding it was a dead band of the view, and a rendered block was cut off a few pixels short of the bar below.
             .clip_to_padding(false)
@@ -508,8 +544,9 @@ impl State<EditorPane> for EditorPaneState {
                             current_bg,
                             current_border,
                         )
-                    } else if let Some(query) =
-                        context.selection().and_then(|sel| occurrence_query(text, sel))
+                    } else if let Some(query) = context
+                        .selection()
+                        .and_then(|sel| occurrence_query(text, sel))
                     {
                         highlight_occurrences(runs, text, &query, range, occ_fill, occ_border)
                     } else {
@@ -652,7 +689,8 @@ impl State<EditorPane> for EditorPaneState {
                 syntax.set_doc_on_link(move |link| {
                     let text = link_snapshots.of(&link_controller);
                     open_link(
-                        refractor_docs::doc_comments::line_bytes(&text, link.line).start + link.column,
+                        refractor_docs::doc_comments::line_bytes(&text, link.line).start
+                            + link.column,
                     );
                 });
                 area =
@@ -790,12 +828,18 @@ impl State<EditorPane> for EditorPaneState {
             area = area.underlines(this.problem_lines.underlines());
             // The notes of the server are drawn in the lines: what the text is typed in moves them, and the server is asked again.
             area = area.inlays(this.hints.inlays());
+            // The notes of a problem that is looked at are in place of the counts of the lines they are on.
             let labels = Rc::clone(&this.usages);
+            let notes = linked_error::Notes::of(&this.problem_lines, theme);
             area = area.line_labels(LineLabels::new(Usages::GAP, move |line| {
-                labels.label_of(line)
+                notes
+                    .of_line(line)
+                    .or_else(|| labels.label_of(line))
             }));
         }
-        if let Some(manifest_kind) = refractor_cargo::schema::ManifestKind::of_document(&this.document) {
+        if let Some(manifest_kind) =
+            refractor_cargo::schema::ManifestKind::of_document(&this.document)
+        {
             // A Cargo/Aimer/Rust config manifest has no server: the schema says what is wrong and what each key is, and the lines and the card are made of that.
             this.problem_lines.attach_manifest_kind(
                 manifest_kind,
@@ -816,7 +860,9 @@ impl State<EditorPane> for EditorPaneState {
                     let mut slot = this.cargo_inlays.borrow_mut();
                     let hit = slot
                         .as_ref()
-                        .is_some_and(|(kept, kfg, kbg, _)| kept.ptr_eq(&snap) && *kfg == fg && *kbg == bg);
+                        .is_some_and(|(kept, kfg, kbg, _)| {
+                            kept.ptr_eq(&snap) && *kfg == fg && *kbg == bg
+                        });
                     if !hit {
                         let items: Vec<aimer::input::input::Inlay> = this
                             .problem_lines
@@ -836,7 +882,8 @@ impl State<EditorPane> for EditorPaneState {
                         });
                         *slot = Some((snap, fg, bg, built));
                     }
-                    slot.as_ref().and_then(|(_, _, _, inlays)| inlays.clone())
+                    slot.as_ref()
+                        .and_then(|(_, _, _, inlays)| inlays.clone())
                 };
                 if let Some(inlays) = cached_inlays {
                     area = area.inlays(Some(inlays));
@@ -917,7 +964,9 @@ impl State<EditorPane> for EditorPaneState {
                     let notify = notifier(&store);
                     store.update(|space| {
                         let _ = match &jump.target {
-                            refractor_cargo::navigate::Target::File(file) => space.open(file, notify),
+                            refractor_cargo::navigate::Target::File(file) => {
+                                space.open(file, notify)
+                            }
                             refractor_cargo::navigate::Target::Here(at) => {
                                 space.go_to_bytes(&path, *at..*at, notify)
                             }
@@ -1005,10 +1054,18 @@ impl State<EditorPane> for EditorPaneState {
                                 current_bg,
                                 current_border,
                             )
-                        } else if let Some(query) =
-                            context.selection().and_then(|sel| occurrence_query(text, sel))
+                        } else if let Some(query) = context
+                            .selection()
+                            .and_then(|sel| occurrence_query(text, sel))
                         {
-                            highlight_occurrences(Vec::new(), text, &query, range, occ_fill, occ_border)
+                            highlight_occurrences(
+                                Vec::new(),
+                                text,
+                                &query,
+                                range,
+                                occ_fill,
+                                occ_border,
+                            )
                         } else {
                             Vec::new()
                         }
@@ -1166,43 +1223,51 @@ fn gutter_markers(
     let document = Rc::clone(&this.document);
     let updater = Rc::clone(&this.updater);
     let snapshots = Rc::clone(&this.snapshots);
+    let cache = Rc::clone(&this.gutter);
     let pointer = Rc::clone(&this.pointer);
-    let book_scene = tinted(Icons::BOOK_OPEN, theme.marker).scene().clone();
-    let pen_scene = tinted(Icons::PEN_LINE, theme.marker).scene().clone();
+    let book_scene = tinted(Icons::BOOK_OPEN, theme.marker)
+        .scene()
+        .clone();
+    let pen_scene = tinted(Icons::PEN_LINE, theme.marker)
+        .scene()
+        .clone();
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
-    Some(GutterMarkers::new(MARKER_SIZE, move |line| {
-        let text = snapshots.of(&document.controller);
-        if let Some((rendered, span)) = syntax.doc_block_span_at(&text, line) {
-            let scene = if rendered {
-                book_scene.clone()
-            } else {
-                pen_scene.clone()
-            };
-            let (syntax, updater) = (syntax.clone(), Rc::clone(&updater));
-            return Some(
-                GutterMarker::new(
-                    scene,
-                    move || {
-                        syntax.toggle_doc_block(line);
-                        if let Some(updater) = updater.borrow().as_ref() {
-                            updater.try_set_state(|state| state.toggles += 1);
-                        }
-                    },
-                )
-                .show_on_hover(span),
-            );
+    let problems = Rc::clone(&this.problem_lines);
+    let joined = Rc::clone(&this.problem_lines);
+    let markers = GutterMarkers::new(MARKER_SIZE, move |line| {
+        // A mark of the problem that is looked at takes the place of the button of its line.
+        if let Some(mark) = linked_error::mark(&problems, line, theme) {
+            return Some(mark);
         }
-        if let Some(scene) = &cpu_scene {
-            if refractor_lsp::cfg_target::is_target_cfg_at(&text, line) {
+        let text = snapshots.of(&document.controller);
+        let mark = cache.mark_of(&text, line, || {
+            LineMark::find(&syntax, is_rust, &text, line)
+        })?;
+        match mark {
+            LineMark::DocComment => {
+                let scene = if syntax.is_doc_block_rendered(line) {
+                    book_scene.clone()
+                } else {
+                    pen_scene.clone()
+                };
+                let (syntax, updater) = (syntax.clone(), Rc::clone(&updater));
+                Some(GutterMarker::new(scene, move || {
+                    syntax.toggle_doc_block(line);
+                    if let Some(updater) = updater.borrow().as_ref() {
+                        updater.try_set_state(|state| state.toggles += 1);
+                    }
+                }))
+            }
+            LineMark::TargetCfg => {
                 let pointer = Rc::clone(&pointer);
                 let store = store.clone();
-                return Some(GutterMarker::new(scene.clone(), move || {
+                Some(GutterMarker::new(cpu_scene.clone()?, move || {
                     show_target_menu(theme, pointer.get(), store.clone());
-                }));
+                }))
             }
         }
-        None
-    }))
+    });
+    Some(markers.rules(move |line| linked_error::rule(&joined, line, theme)))
 }
 
 /// The bars beside the lines: the one beside a rendered doc comment, down its whole height, at the comment's indent, and the

@@ -259,3 +259,33 @@ fn only_the_active_file_is_formatted_and_nothing_runs_when_settings_or_no_file_i
     space.report_format("second.rs", Ok(()));
     assert_eq!(space.notifications.items().len(), 1, "a format that went well says nothing");
 }
+
+/// What formatting the file `name` with `text` in the `formatter` way, with no language server for it, leaves in it and says.
+fn formatted_with(formatter: Formatter, name: &str, text: &str) -> (String, Result<(), String>) {
+    let venus = installed();
+    let scratch = Scratch::new("ws-format-toml");
+    let file = scratch.file(name, text);
+    let doc = Document::open(1, &file, notify()).unwrap();
+    let outcomes: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
+    let recorded = Rc::clone(&outcomes);
+    format_document(Rc::clone(&doc), lsp_with(&Fake::new()), formatter, 2, move |result| {
+        recorded.borrow_mut().push(result);
+    });
+    wait_all(&venus);
+    let outcome = outcomes.borrow()[0].clone();
+    (doc.controller.value().text().into_owned(), outcome)
+}
+
+#[test]
+fn a_toml_file_is_formatted_by_the_editor_itself() {
+    for formatter in [Formatter::Auto, Formatter::External] {
+        let (text, outcome) = formatted_with(formatter, "Cargo.toml", "[a]\nb=[\n1]\n");
+        assert_eq!((text.as_str(), outcome), ("[a]\nb = [\n  1,\n]\n", Ok(())), "{formatter:?}");
+    }
+    let (text, outcome) = formatted_with(Formatter::Auto, "broken.toml", "b=\n");
+    assert_eq!(text, "b=\n", "what cannot be read is left as it is");
+    assert!(outcome.unwrap_err().starts_with("invalid TOML at line 1"));
+    let (text, outcome) = formatted_with(Formatter::Lsp, "Cargo.toml", "a=1\n");
+    assert_eq!(text, "a=1\n", "only a server is asked");
+    assert!(outcome.is_err());
+}

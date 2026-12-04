@@ -183,6 +183,7 @@ mod tests {
             message: message.to_owned(),
             code: code.map(str::to_owned),
             unused: false,
+            related: Vec::new(),
         }
     }
 
@@ -344,6 +345,7 @@ mod tests {
             code: None,
             unused: false,
             rendered: None,
+            related: Vec::new(),
         };
 
         let a_path = Path::new("/project/src/a.rs");

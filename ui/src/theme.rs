@@ -55,6 +55,8 @@ pub struct CodeTheme {
     pub warning_line: Color,
     /// The line under what it says is worth saying and not worth worrying about, a weak warning: quieter than the others.
     pub weak_line: Color,
+    /// The mark of what the compiler advises about a problem: gold.
+    pub advice: Color,
     pub info: Color,
     pub no_problem: Color,
 }
@@ -110,6 +112,7 @@ impl CodeTheme {
             error_line: Color::Rgb(242, 78, 78),
             warning_line: Color::Rgb(244, 200, 60),
             weak_line: Color::Rgb(128, 146, 184),
+            advice: Color::Rgb(255, 196, 46),
             info: Color::Rgb(43, 134, 252),
             no_problem: Color::Rgb(0, 255, 0)
             
@@ -145,6 +148,7 @@ impl CodeTheme {
             error_line: Color::Rgb(214, 36, 36),
             warning_line: Color::Rgb(206, 150, 0),
             weak_line: Color::Rgb(104, 120, 160),
+            advice: Color::Rgb(184, 134, 11),
             info: Color::Rgb(35, 108, 204),
             no_problem: Color::Rgb(0, 168, 0)
         }

@@ -1,0 +1,160 @@
+//! What the margin has beside each line, kept for the text, so that a frame does not read the text
+//! again to find out what has not changed.
+
+use aimer::input::input::TextSnapshot;
+use refractor_lsp::cfg_target::is_target_cfg_at;
+use refractor_text::syntax::SyntaxHighlighter;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// The button a line has in the margin, as far as its text says. Whether a doc comment is shown
+/// rendered is not part of it, as that changes while the text does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LineMark {
+    /// The first line of a doc comment.
+    DocComment,
+    /// A `#[cfg(...)]` that names a target.
+    TargetCfg,
+}
+
+impl LineMark {
+    /// Reads the text to find what line `line` has. A line the text does not have has nothing.
+    pub(super) fn find(
+        syntax: &SyntaxHighlighter,
+        is_rust: bool,
+        text: &TextSnapshot,
+        line: usize,
+    ) -> Option<Self> {
+        if syntax.doc_block_span_at(text, line).is_some() {
+            return Some(Self::DocComment);
+        }
+        (is_rust && is_target_cfg_at(text, line)).then_some(Self::TargetCfg)
+    }
+}
+
+/// The marks of the lines of one text that have been asked about, the lines with none too: most
+/// lines have none, and finding that out costs as much as finding a mark. Another text, which an edit
+/// makes, forgets them all.
+#[derive(Default)]
+pub(super) struct GutterCache {
+    kept: RefCell<Kept>,
+}
+
+#[derive(Default)]
+struct Kept {
+    text: Option<TextSnapshot>,
+    lines: HashMap<usize, Option<LineMark>>,
+}
+
+impl GutterCache {
+    /// The most lines held at once, so that scrolling through a long file does not keep them all.
+    const MAX_LINES: usize = 4096;
+
+    /// The mark of line `line` of `text`, from `find` if it has not been asked about for this text.
+    /// `find` must answer from the text and the line alone.
+    pub(super) fn mark_of(
+        &self,
+        text: &TextSnapshot,
+        line: usize,
+        find: impl FnOnce() -> Option<LineMark>,
+    ) -> Option<LineMark> {
+        let mut kept = self.kept.borrow_mut();
+        // The text held here keeps its tree alive, so no other text can be taken for it.
+        if !kept.text.as_ref().is_some_and(|held| held.ptr_eq(text)) {
+            kept.text = Some(text.clone());
+            kept.lines.clear();
+        } else if let Some(&mark) = kept.lines.get(&line) {
+            return mark;
+        }
+        if kept.lines.len() >= Self::MAX_LINES {
+            kept.lines.clear();
+        }
+        let mark = find();
+        kept.lines.insert(line, mark);
+        mark
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use refractor_text::syntax::SyntaxPalette;
+    use std::cell::Cell;
+
+    /// Asks the cache about `line`, counting in `reads` the times the text had to be read.
+    fn ask(
+        cache: &GutterCache,
+        reads: &Cell<usize>,
+        text: &TextSnapshot,
+        line: usize,
+        mark: Option<LineMark>,
+    ) -> Option<LineMark> {
+        cache.mark_of(text, line, || {
+            reads.set(reads.get() + 1);
+            mark
+        })
+    }
+
+    #[test]
+    fn a_line_is_read_once_for_a_text_whether_or_not_it_has_a_mark() {
+        let (cache, reads) = (GutterCache::default(), Cell::new(0));
+        let text = TextSnapshot::from_text("/// doc\nfn x() {}\n");
+        let doc = Some(LineMark::DocComment);
+        assert_eq!(ask(&cache, &reads, &text, 0, doc), doc);
+        assert_eq!(ask(&cache, &reads, &text, 1, None), None);
+        assert_eq!(reads.get(), 2);
+        // A clone is the same text.
+        assert_eq!(ask(&cache, &reads, &text.clone(), 0, None), doc);
+        assert_eq!(ask(&cache, &reads, &text, 1, doc), None);
+        assert_eq!(reads.get(), 2, "neither is read again");
+    }
+
+    #[test]
+    fn an_edited_text_is_read_again() {
+        let (cache, reads) = (GutterCache::default(), Cell::new(0));
+        let text = TextSnapshot::from_text("/// doc\nfn x() {}\n");
+        ask(&cache, &reads, &text, 0, Some(LineMark::DocComment));
+        let edited = text.with_replaced(0..3, "//");
+        assert_eq!(ask(&cache, &reads, &edited, 0, None), None);
+        assert_eq!(reads.get(), 2);
+        assert_eq!(ask(&cache, &reads, &edited, 0, None), None);
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
+    fn no_more_lines_are_held_than_the_limit() {
+        let (cache, reads) = (GutterCache::default(), Cell::new(0));
+        let text = TextSnapshot::from_text("");
+        for line in 0..GutterCache::MAX_LINES * 2 + 1 {
+            ask(&cache, &reads, &text, line, None);
+            assert!(cache.kept.borrow().lines.len() <= GutterCache::MAX_LINES);
+        }
+    }
+
+    #[test]
+    fn the_first_line_of_a_doc_comment_and_a_target_cfg_have_a_mark() {
+        let syntax = SyntaxHighlighter::rust(SyntaxPalette::dark());
+        // CRLF, multi-byte text, and no final line break.
+        let text = TextSnapshot::from_text(
+            "/// héllo\r\n/// more\r\n#[cfg(unix)]\r\n#[cfg(test)]\r\nfn x() {}\r\n/// e\u{301}",
+        );
+        let found: Vec<_> = (0..7)
+            .map(|line| LineMark::find(&syntax, true, &text, line))
+            .collect();
+        let doc = Some(LineMark::DocComment);
+        assert_eq!(
+            found,
+            [doc, None, Some(LineMark::TargetCfg), None, None, doc, None]
+        );
+        let empty = TextSnapshot::from_text("");
+        assert_eq!(LineMark::find(&syntax, true, &empty, 0), None);
+    }
+
+    #[test]
+    fn a_language_that_is_not_rust_has_no_marks() {
+        let syntax = SyntaxHighlighter::toml(SyntaxPalette::dark());
+        let text = TextSnapshot::from_text("#[cfg(unix)]\n/// not a doc comment\n");
+        assert_eq!(LineMark::find(&syntax, false, &text, 0), None);
+        assert_eq!(LineMark::find(&syntax, false, &text, 1), None);
+    }
+}

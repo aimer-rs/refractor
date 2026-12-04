@@ -250,6 +250,17 @@ impl SyntaxHighlighter {
         doc_comments::is_block_start(text, line).then(|| docs.is_rendered(line))
     }
 
+    /// Whether the doc comment that starts on `first_line` is shown rendered. It says nothing of
+    /// whether one does start there, which is for the caller to know: this reads none of the text.
+    /// `false` for a language with no doc comments.
+    pub fn is_doc_block_rendered(&self, first_line: usize) -> bool {
+        self.engine
+            .borrow()
+            .docs
+            .as_ref()
+            .is_some_and(|docs| docs.is_rendered(first_line))
+    }
+
     /// Whether line `line` starts a doc comment, and if it does, whether the block is rendered
     /// together with the inclusive line span (`first_line..=last_line`) of that block.
     pub fn doc_block_span_at(

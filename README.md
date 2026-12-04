@@ -1,17 +1,33 @@
 # Refractor
 
-A code editor built with the  [Aimer](https://github.com/aimer-rs/aimer) framework. It's only contains the editor essential for Aimer's developers daily use. 
+A code editor built with the  [Aimer](https://github.com/aimer-rs/aimer) framework. It's only contains the editor essential for Aimer's developers daily use. **Refractor** is not rewrite of anything like some **project** does.
 
 ## Features
 
-- Editor essential like editor, syntax highlight, lsp, navigation....
-- Slim no any bloated feature
-- Some shortcuts that enough for daily using
-- Search everywhere
-- Markdown viewer and document command rendering
-- No Extensions plugin....
-- No any builtin AI 
-- Just a pure editor
+- Editor that using for text editing, not for useless rewrite or comparison with other tools.
+- No Extensions, no plugin, no everything
+- No any builtin AI tools because we just annoying with that.
+- Deep intergration with Rust-Analyzer
+- Just a pure editor with some lsp support
+- For human use unlike those slops.
+
+## Benchmark
+
+Refractor is faster than xxxx 100 Trillion times...... wait why Benchmark ? who need that ? We prefer build the real thing instead of making comparison with other tools like some **Project** does. 
+
+> Practice is the Sole Criterion for Testing Truth
+
+#### Why we mention this ?
+ 
+Because we saw some projects is making comparison with no any clue and regardless of user experiences. We need to improve the Refractor by using Refractor itself so we know where is the weakness and missing parts. Our's develop experience is reflect to the user's develop experience too. You'll only know once you've used it yourself. Comparing with other tools is not our style and it not worth for it.
+
+> **Some project in a nutshell**: We have rebuilt XXX in holy language Rust and received the N times faster with N times less memory usage.
+
+## AI usage
+
+We have using AI tools for assists not for brain replacement. 
+
+The quality of the product is review and using by human not review by AI like some **project** does.
 
 ## Who need it ?
 
@@ -20,24 +36,22 @@ A code editor built with the  [Aimer](https://github.com/aimer-rs/aimer) framewo
 - Need an editor that no any builtin AI tool
 - Smooth coding experience with low latency
 - Someone need the light and fancy code editor
+- For people is built for using not for useless rewrite for comparison
 
 ## Who is using right now ?
 
 [Aimer](https://github.com/aimer-rs/aimer) developer teams is using it for build the Aimer UI framework.
 
 
-## Open it from the terminal
-
-```sh
-scripts/install-cli.sh              # installs `refractor` and `refrac` into ~/.local/bin
-refractor .                         # the current folder
-refrac /path/to/project             # another folder (or a file)
-```
-
-Use `--bin-dir /usr/local/bin` to install somewhere else and `--uninstall` to remove it. It needs `Refractor.app` where
-macOS can find it (`/Applications`); set `REFRACTOR_APP=/path/to/Refractor.app` for any other build. macOS only for now.
-
 ## Screenshots
+
+#### Overview
 
 ![Rust Codes](assets/rust_code_screeenshot.png)
 
+#### Lifetime Error
+
+
+![Lifetime Error](assets/lifetime-error.png)
+
+> What is **Some Project** mean ? it mean **some project** or not count as a human project!!!

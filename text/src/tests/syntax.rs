@@ -420,6 +420,19 @@ fn a_block_toggled_to_written_reports_it_and_toggles_back() {
 }
 
 #[test]
+fn whether_a_block_is_rendered_is_told_from_its_first_line_alone() {
+    let highlighter = highlighter();
+    assert!(highlighter.is_doc_block_rendered(2));
+    highlighter.toggle_doc_block(2);
+    assert!(!highlighter.is_doc_block_rendered(2));
+    assert!(highlighter.is_doc_block_rendered(0), "the other block is untouched");
+    highlighter.toggle_all_doc_blocks();
+    assert!(!highlighter.is_doc_block_rendered(2), "all are shown as written");
+    let toml = SyntaxHighlighter::toml(SyntaxPalette::dark());
+    assert!(!toml.is_doc_block_rendered(0), "a language with no doc comments renders none");
+}
+
+#[test]
 fn a_block_shown_as_written_stays_with_its_lines_when_lines_are_added_above_it() {
     let text = TextSnapshot::from_text(DOCS);
     let highlighter = highlighter();
