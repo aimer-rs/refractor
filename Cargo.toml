@@ -23,12 +23,8 @@ path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
 
 [workspace.dependencies]
-# aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
-# Uncomment this to do local development. A crate says which features of it that it needs; the app turns on all.
-aimer = { path = "../aimer" }
-# Uncomment this to do local development
-saltty = { path = "../saltty", features = ["lib"] }
-# saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
+aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
+saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
 
 arborium = { version = "2.18.0", default-features = false, features = ["lang-toml", "lang-rust", "lang-regex"] }
 lsp-types = "=0.97.0"
@@ -53,7 +49,7 @@ refractor-workspace = { path = "workspace" }
 refractor-ui = { path = "ui" }
 
 [dependencies]
-aimer = { workspace = true, features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint", "haptics"] }
+aimer = { workspace = true, features = ["provider", "svg", "icons", "native", "markdown", "lottie", "file-picker", "device", "custom-paint", "haptics", "cupid"] }
 refractor-base.workspace = true
 refractor-docs.workspace = true
 refractor-workspace.workspace = true
