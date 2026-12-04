@@ -2,12 +2,19 @@ use super::*;
 use refractor_base::scratch::Scratch;
 use std::cell::RefCell;
 
-/// The string at the `|` of `marked`: whether it is code, its folders, and what is before the name being typed.
-fn at(marked: &str) -> Option<(bool, String, String)> {
+/// The string at the `|` of `marked`.
+fn found_at(marked: &str) -> Option<(Reads, PathFrom, String, String)> {
     let caret = marked.find('|').expect("a caret");
     let text = marked.replacen('|', "", 1);
     let found = IncludeString::at(&TextSnapshot::from_text(&text), caret)?;
-    Some((found.code, found.folders, text[found.start..caret].to_owned()))
+    Some((found.reads, found.from, found.folders, text[found.start..caret].to_owned()))
+}
+
+/// The string at the `|` of `marked`, for a macro with a path from the file: whether it is code, its folders and the name.
+fn at(marked: &str) -> Option<(bool, String, String)> {
+    let (reads, from, folders, name) = found_at(marked)?;
+    assert_eq!(from, PathFrom::File);
+    Some((reads == Reads::Code, folders, name))
 }
 
 #[test]
@@ -127,4 +134,84 @@ fn elsewhere_the_other_source_is_asked() {
     // With no other source, nothing is said, and the keywords are shown.
     let alone = IncludeSource::new(PathBuf::from("/nowhere/main.rs"), controller, None);
     assert!(asked(&alone).is_none());
+}
+
+#[test]
+fn a_path_joined_to_a_folder_of_the_package_is_found() {
+    let found = |reads, from, folders: &str, name: &str| Some((reads, from, folders.to_owned(), name.to_owned()));
+    assert_eq!(
+        found_at("include!(concat!(env!(\"OUT_DIR\"), \"/gen/b|\"));"),
+        found(Reads::Code, PathFrom::OutDir, "/gen/", "b")
+    );
+    assert_eq!(
+        found_at("include_str!(concat!(\r\n    env!(\"CARGO_MANIFEST_DIR\"),\r\n    \"|\"\r\n));"),
+        found(Reads::Data, PathFrom::Package, "", "")
+    );
+    assert_eq!(
+        found_at("include_bytes!( concat!( env!( \"OUT_DIR\" ) , r\"/a|"),
+        found(Reads::Data, PathFrom::OutDir, "/", "a")
+    );
+}
+
+#[test]
+fn the_path_of_a_module_is_found_in_its_attribute() {
+    let found = |folders: &str, name: &str| Some((Reads::Module, PathFrom::File, folders.to_owned(), name.to_owned()));
+    assert_eq!(found_at("#[path = \"|\"]\nmod a;"), found("", ""));
+    assert_eq!(found_at("    #[path=\"os/un|"), found("os/", "un"));
+    assert_eq!(found_at("#[cfg_attr(unix, path = \"u|\")]"), found("", "u"));
+    assert_eq!(
+        found_at("#[cfg_attr(\n    target_os = \"macos\",\n    path = \"m|\"\n)]"),
+        found("", "m")
+    );
+}
+
+#[test]
+fn a_raw_string_is_a_path_too() {
+    let data = |name: &str| Some((false, String::new(), name.to_owned()));
+    assert_eq!(at("include_str!(r\"a|\")"), data("a"));
+    assert_eq!(at("include_str!(r##\"é|\"##)"), data("é"));
+    assert_eq!(at("include_str!(er\"a|\")"), None);
+    assert_eq!(at("include_str!(#\"a|\")"), None);
+}
+
+#[test]
+fn other_strings_are_not_paths() {
+    for marked in [
+        "concat!(env!(\"OUT_DIR\"), \"a|\")",
+        "include!(concat!(env!(\"HOME\"), \"/a|\"))",
+        "include!(concat!(\"a\", \"b|\"))",
+        "include!(env!(\"OUT_DIR|\"))",
+        "include!(concat!(env!(\"OUT_DIR|\"), \"\"))",
+        "let path = \"a|\";",
+        "#[doc = \"a|\"]",
+        "#[some_path = \"a|\"]",
+        "// #[path = \"a|\"]",
+        "#[cfg_attr(unix, doc = \"x\")] foo(a, path = \"a|\")",
+        "call(a, path = \"a|\")",
+    ] {
+        assert_eq!(found_at(marked), None, "{marked:?}");
+    }
+}
+
+#[test]
+fn the_path_of_a_module_offers_folders_and_rust_files_but_not_the_file_itself() {
+    let scratch = project();
+    assert_eq!(offered(&scratch, "#[path = \""), ["table.rs", "data/", "../"]);
+}
+
+#[test]
+fn a_path_from_the_package_begins_with_a_slash_that_is_written_with_the_first_name() {
+    let scratch = project();
+    scratch.file("Cargo.toml", "[package]\nname = \"inc\"\n");
+    let text = "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"";
+    assert_eq!(offered(&scratch, text), ["assets/", "src/", "Cargo.toml", "../"]);
+    let controller = TextEditingController::with_text(text);
+    controller.select_bytes(text.len(), text.len());
+    let items = asked(&IncludeSource::new(scratch.0.join("src/main.rs"), controller, None)).expect("files").items;
+    let folder = items.iter().find(|item| item.label == "assets/").expect("offered");
+    assert_eq!((folder.edit.text.as_str(), folder.edit.caret, folder.filter.as_str()), ("/assets/", Some(8), "assets/"));
+    // After the slash it is the name alone, and from the package still.
+    assert_eq!(offered(&scratch, &format!("{text}/assets/")), ["logo.svg", "../"]);
+    // What is not begun with a slash would be glued to the folder's name.
+    assert_eq!(offered(&scratch, &format!("{text}assets/")), Vec::<String>::new());
 }

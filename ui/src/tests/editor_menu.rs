@@ -4,6 +4,8 @@ fn facts(name: bool, problem: bool) -> Facts {
     Facts {
         name: name.then_some(4..9),
         problem,
+        rust: false,
+        expandable: false,
     }
 }
 
@@ -132,6 +134,7 @@ fn each_row_has_an_icon_of_its_own() {
         Action::FindUsages,
         Action::GoToDefinition,
         Action::Rename,
+        Action::ExpandMacro,
     ]
     .iter()
     .map(|action| action.icon().source().as_ptr() as usize)
@@ -144,4 +147,27 @@ fn each_row_has_an_icon_of_its_own() {
         sources.len(),
         "no two rows are drawn with the same picture"
     );
+}
+
+#[test]
+fn a_rust_file_has_a_row_to_expand_a_macro_which_needs_one_there() {
+    for expandable in [true, false] {
+        let facts = Facts {
+            rust: true,
+            expandable,
+            ..facts(true, false)
+        };
+        assert_eq!(
+            layout(&facts).after.iter().map(|row| (row.action, row.enabled)).collect::<Vec<_>>(),
+            [
+                (Action::FindUsages, true),
+                (Action::GoToDefinition, true),
+                (Action::ExpandMacro, expandable),
+                (Action::Rename, true),
+            ]
+        );
+    }
+    assert_eq!(Action::ExpandMacro.label(), "Expand Macro");
+    assert_eq!(Action::ExpandMacro.hint(true), Some("\u{2318}\u{2325}E"));
+    assert_eq!(Action::ExpandMacro.hint(false), Some("Ctrl+Alt+E"));
 }

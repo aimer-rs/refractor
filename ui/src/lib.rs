@@ -3,6 +3,7 @@ pub(crate) mod components;
 pub(crate) mod editor_menu;
 pub(crate) mod file_icons;
 pub mod fonts;
+pub(crate) mod macro_expand;
 pub(crate) mod hints;
 pub(crate) mod hover;
 pub(crate) mod notifications;

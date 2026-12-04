@@ -485,3 +485,37 @@ fn a_cell_that_has_no_pane_asks_for_nothing() {
     );
     assert!(!semantic.server_idle());
 }
+
+/// `#[derive(Debug, Hello)]\n#[twice]\n`, with the standard names said to be of the library as the server says them.
+fn attributes() -> SemanticTokens {
+    SemanticTokens {
+        tokens: vec![
+            token(2..8, 0, 0b1),
+            token(9..14, 1, 0b1),
+            token(16..21, 1, 0),
+            token(26..31, 0, 0),
+        ],
+        legend: Rc::new(Legend {
+            types: vec!["decorator".into(), "derive".into(), "deriveHelper".into()],
+            modifiers: vec!["defaultLibrary".into()],
+        }),
+        text: TextSnapshot::from_text("#[derive(Debug, Hello)]\n#[twice]\n"),
+    }
+}
+
+#[test]
+fn a_macro_that_can_be_expanded_is_one_the_server_names_that_is_not_of_the_standard_library() {
+    let semantic = Semantic::default();
+    let text = attributes().text;
+    assert_eq!(semantic.macro_in(&text, 0..23), None, "nothing is said yet");
+    *semantic.loaded.borrow_mut() = Some(attributes());
+    assert_eq!(semantic.macro_in(&text, 0..23), Some(true), "Hello");
+    assert_eq!(semantic.macro_in(&text, 0..15), Some(false), "derive and Debug are the library's");
+    assert_eq!(semantic.macro_in(&text, 24..32), Some(true));
+    // What is typed before them moves them, and what is typed in one takes it away.
+    let moved = text.with_replaced(0..0, "// é\n");
+    assert_eq!(semantic.macro_in(&moved, 30..38), Some(true));
+    assert_eq!(semantic.macro_in(&moved, 0..6), Some(false));
+    let edited = text.with_replaced(28..28, "x");
+    assert_eq!(semantic.macro_in(&edited, 24..33), Some(false));
+}

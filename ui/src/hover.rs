@@ -250,6 +250,8 @@ pub struct HoverCell {
 }
 
 impl HoverCell {
+    /// How long the pointer rests on a name before the card of documentation for it is asked for.
+    pub const DELAY: Duration = Duration::from_millis(320);
     /// How long the card stays after the pointer has left the name, for the pointer to get to the card.
     pub const GRACE: Duration = Duration::from_millis(350);
 

@@ -4,6 +4,7 @@ use super::definition::{find_definition, go_to_definition_or_usages};
 use super::gutter_cache::{GutterCache, LineMark};
 use super::hover_card::HoverCard;
 use super::linked_error;
+use super::macro_marker::MacroMarkers;
 use super::pointer_track::PointerTrack;
 use super::rename_card::RenameCard;
 use super::usages_card::UsagesCard;
@@ -13,6 +14,7 @@ use crate::fonts;
 use crate::hints::{HintColors, Hints};
 use crate::hover::{self, HoverCell};
 use crate::indent_guides::{Block, GuideStyle, IndentGuides};
+use crate::macro_expand::{Links, MacroExpander};
 use crate::problem_lines::{LineColors, ProblemLines};
 use crate::rename::RenamePrompt;
 use crate::semantic::Semantic;
@@ -42,6 +44,7 @@ use refractor_text::find::{highlight_occurrences, occurrence_query};
 use refractor_text::line_comment::LineComment;
 use refractor_text::param_hint::ParamHintCell;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_workspace::notifications::Level;
 use refractor_workspace::workspace::{Workspace, notifier};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -61,11 +64,6 @@ pub struct EditorPane {
 }
 
 impl EditorPane {
-    /// How round the corners of the selection are, in logical pixels: the lines of a selection run into each other.
-    const SELECTION_RADIUS: f32 = 4.0;
-    /// How long the pointer rests on a name before the card of documentation for it is asked for.
-    const HOVER_DELAY: Duration = Duration::from_millis(320);
-
     pub fn new(document: Rc<Document>) -> Self {
         Self {
             key: Some(Key::from(("document", document.id))),
@@ -110,6 +108,8 @@ struct EditorPaneState {
     hints: Rc<Hints>,
     /// The colors of names that only the server knows, drawn over the grammar's. Made with the pane too.
     semantic: Rc<Semantic>,
+    /// The macros that are shown expanded. Made with the pane; which are open is kept in the document.
+    expander: Rc<MacroExpander>,
     /// The lines under what the server says is wrong. Made with the pane too.
     problem_lines: Rc<ProblemLines>,
     /// The question that a rename asks, which is over the text while it is open. Made with the pane too.
@@ -118,6 +118,8 @@ struct EditorPaneState {
     param_hint: Rc<ParamHintCell>,
     /// The latest pointer window coordinates over the pane, used to anchor gutter marker menus.
     pointer: Rc<Cell<Vec2d>>,
+    /// Where the pane is in the window, as of the latest pointer event over it.
+    frame: Rc<Cell<(Vec2d, Vec2d)>>,
     /// Whether this pane has registered its redraw hook with `Workspace`'s shared `FindState`.
     find_watching: Cell<bool>,
     /// Keeps in-editor find matches synced when the document is edited while Find is open.
@@ -159,10 +161,12 @@ impl State<EditorPane> for EditorPaneState {
             usages_listener: None,
             hints: Rc::default(),
             semantic: Rc::default(),
+            expander: Rc::default(),
             problem_lines: Rc::default(),
             rename: Rc::default(),
             param_hint: Rc::default(),
             pointer: Rc::default(),
+            frame: Rc::default(),
             find_watching: Cell::new(false),
             find_listener: RefCell::new(None),
             toml_hl: Rc::default(),
@@ -181,8 +185,9 @@ impl State<EditorPane> for EditorPaneState {
             let rebuild = updater.clone();
             let guarded = Rc::clone(&self.guarded);
             let snapshots = Rc::clone(&self.snapshots);
+            let document = Rc::clone(&self.document);
             self.listener = Some(controller.clone().listen(move |_| {
-                if guard_of(&syntax, &controller, &snapshots) != guarded.get() {
+                if guard_of(&document, &syntax, &snapshots) != guarded.get() {
                     rebuild.try_set_state(|state| state.toggles += 1);
                 }
             }));
@@ -224,6 +229,12 @@ impl State<EditorPane> for EditorPaneState {
                     state.toggles += 1
                 }));
             let semantic = Rc::clone(&self.semantic);
+            // And for the macros that are shown expanded, which are asked about again when the text has settled.
+            self.expander
+                .on_change(Popup::redraw_watcher(updater.clone(), |state| {
+                    state.toggles += 1
+                }));
+            let expander = Rc::clone(&self.expander);
             // And for the lines under the problems: the pane is built again, which draws them, when what the server says changes.
             self.problem_lines
                 .on_change(Popup::redraw_watcher(updater.clone(), |state| {
@@ -249,6 +260,7 @@ impl State<EditorPane> for EditorPaneState {
                 usages.schedule(Usages::EDIT_DELAY);
                 hints.schedule(Hints::EDIT_DELAY);
                 semantic.schedule(Semantic::EDIT_DELAY);
+                expander.schedule(MacroExpander::EDIT_DELAY);
             }));
             self.usages.schedule(Usages::SHOWN_DELAY);
             self.hints.schedule(Hints::SHOWN_DELAY);
@@ -353,7 +365,7 @@ impl State<EditorPane> for EditorPaneState {
                     .color(theme.code),
             )
             .selection_color(theme.selection.with_alpha(0.13))
-            .selection_radius(EditorPane::SELECTION_RADIUS)
+            .selection_radius(CodeTheme::SELECTION_RADIUS)
             // The mark that shows where a jump landed is in the color of the theme that marks what is current.
             .locate_color(theme.marker)
             .line_numbers(
@@ -398,7 +410,7 @@ impl State<EditorPane> for EditorPaneState {
             let controller = this.document.controller.clone();
             // The build is what the listener compares the caret with, so it is made from the same
             // answer: read-only where an edit would change a rendered comment.
-            let guarded = guard_of(syntax, &controller, &this.snapshots);
+            let guarded = guard_of(&this.document, syntax, &this.snapshots);
             this.guarded.set(guarded);
             area = area.read_only(guarded);
             // Prose is not code: a bracket or a quote typed in markdown is typed as it is, and so is a line made in it.
@@ -414,6 +426,7 @@ impl State<EditorPane> for EditorPaneState {
                 ProviderHandle::<Workspace>::of(ctx),
             );
             let fix_card = Rc::clone(&this.hover);
+            let expanded = Rc::clone(&this.document);
             area = area.on_key(move |key, modifiers| {
                 if modifiers.command() && !modifiers.shift && !modifiers.alt {
                     match key {
@@ -500,11 +513,12 @@ impl State<EditorPane> for EditorPaneState {
                 };
                 // Backspace and Delete at the edge of a comment join the code beside it to the comment,
                 // which the caret there does not say.
-                if guard.refuses_deletion(
-                    &snapshots.of(&controller),
-                    controller.value().selection().range(),
-                    backwards,
-                ) {
+                let (text, selection) = (snapshots.of(&controller), controller.value().selection().range());
+                if guard.refuses_deletion(&text, selection.clone(), backwards)
+                    || expanded
+                        .expansions
+                        .refuses_deletion(&text, &guard, selection, backwards)
+                {
                     return true;
                 }
                 // Backspace between an opener and the closer typed with it takes both, and in a line of only blanks
@@ -602,8 +616,14 @@ impl State<EditorPane> for EditorPaneState {
                         })
                 }));
             }
-            // A rendered doc comment is its markdown, as the viewer draws it, in place of its lines.
-            area = area.embedder(syntax.doc_embedder());
+            // A rendered doc comment is its markdown, as the viewer draws it, in place of its lines, and an expanded
+            // macro is what it expands to.
+            area = area.embedder(this.expander.embedder(
+                Rc::clone(&this.document),
+                syntax.clone(),
+                mode,
+                font_size,
+            ));
         }
         let has_lsp = ProviderHandle::<Workspace>::of(ctx)
             .read()
@@ -624,6 +644,24 @@ impl State<EditorPane> for EditorPaneState {
             });
         }
         if has_lsp {
+            let toasts = ProviderHandle::<Workspace>::of(ctx);
+            this.expander.attach(
+                Rc::clone(&this.document),
+                store_lsp(ctx),
+                Rc::new(move |message| toasts.update(|space| space.notify(Level::Info, message))),
+            );
+            let places = ProviderHandle::<Workspace>::of(ctx);
+            let (pointer, frame) = (Rc::clone(&this.pointer), Rc::clone(&this.frame));
+            this.expander.link(Links {
+                go: Rc::new(move |place| {
+                    let notify = notifier(&places);
+                    places.update(|space| {
+                        let _ = space.go_to_place(&place, notify);
+                    });
+                }),
+                card: Rc::clone(&this.hover),
+                place: Rc::new(move |spot| PointerTrack::beside(pointer.get(), frame.get(), spot)),
+            });
             // A force click or a command click on a name goes to where it is defined. The server is asked, and the answer is gone to when it
             // comes, which is not inside this: the workspace is only changed from an update of it.
             let store = ProviderHandle::<Workspace>::of(ctx);
@@ -726,7 +764,7 @@ impl State<EditorPane> for EditorPaneState {
                 // The card is let stay a moment when the pointer leaves the name, to be got to; a press, a key or a wheel in the text is
                 // not on its way anywhere, and takes it at once.
                 area = area.on_hover(
-                    TextHover::new(EditorPane::HOVER_DELAY, follow)
+                    TextHover::new(HoverCell::DELAY, follow)
                         .range_at(move |byte| {
                             if let Some(found) = problem_lines.at(byte).first() {
                                 // On the line the pointer is on: a problem that is on many lines has a card at each, and not one as tall
@@ -757,6 +795,9 @@ impl State<EditorPane> for EditorPaneState {
                     source: menu_source,
                     usages: Rc::clone(&this.usages),
                     prompt: Rc::clone(&this.rename),
+                    rust: this.document.language == Language::Rust,
+                    expander: Rc::clone(&this.expander),
+                    semantic: Rc::clone(&this.semantic),
                     go: menu_go,
                 });
 
@@ -983,7 +1024,7 @@ impl State<EditorPane> for EditorPaneState {
                 .on_command_click_at(move |byte, spot| on_command(byte, spot))
                 .on_force_click_at(move |byte, spot| go(byte, spot));
             area = area.on_hover(
-                TextHover::new(EditorPane::HOVER_DELAY, follow)
+                TextHover::new(HoverCell::DELAY, follow)
                     .range_at(move |byte| {
                         let text = snapshots.of(&controller);
                         if let Some(found) = lines.at(byte).first() {
@@ -1094,11 +1135,11 @@ impl State<EditorPane> for EditorPaneState {
                     this.document.focus.clone(),
                 ))
                 .add_child(
-                    PointerTrack::new(Rc::clone(&this.pointer)).on_modifiers(Rc::new(
-                        move |mods| {
+                    PointerTrack::new(Rc::clone(&this.pointer))
+                        .frame(Rc::clone(&this.frame))
+                        .on_modifiers(Rc::new(move |mods| {
                             docs_completer.set_show_docs(mods.alt);
-                        },
-                    )),
+                        })),
                 )
                 .boxed()
         };
@@ -1121,6 +1162,14 @@ impl State<EditorPane> for EditorPaneState {
                 });
             }
             if let Some(syntax) = syntax {
+                if this.document.language == Language::Rust {
+                    // Expands the macro at the caret, or shows it as written again.
+                    let (expander, controller) =
+                        (Rc::clone(&this.expander), this.document.controller.clone());
+                    shortcuts = shortcuts.bind_str(MacroExpander::SHORTCUT, move || {
+                        expander.toggle_at(controller.value().selection().range().end);
+                    });
+                }
                 let (controller, snapshots, updater, single_syntax) = (
                     this.document.controller.clone(),
                     Rc::clone(&this.snapshots),
@@ -1198,17 +1247,13 @@ impl SnapshotCache {
     }
 }
 
-/// Whether an edit made now would change a rendered doc comment, which cannot be edited while it is
-/// rendered: the caret or the selection is on one, or next to it where a line break would be deleted.
-fn guard_of(
-    syntax: &SyntaxHighlighter,
-    controller: &TextEditingController,
-    snapshots: &SnapshotCache,
-) -> bool {
-    syntax.protects(
-        &snapshots.of(controller),
-        controller.value().selection().range(),
-    )
+/// Whether an edit made now would change a rendered doc comment or an expanded macro, which cannot be edited while it
+/// is shown so: the caret or the selection is on one, or next to it where a line break would be deleted.
+fn guard_of(document: &Document, syntax: &SyntaxHighlighter, snapshots: &SnapshotCache) -> bool {
+    let text = snapshots.of(&document.controller);
+    let selection = document.controller.value().selection().range();
+    syntax.protects(&text, selection.clone())
+        || document.expansions.protects(&text, syntax, selection)
 }
 
 /// The buttons before the line numbers: a book/pen on the first line of each doc comment to toggle
@@ -1225,13 +1270,22 @@ fn gutter_markers(
     let snapshots = Rc::clone(&this.snapshots);
     let cache = Rc::clone(&this.gutter);
     let pointer = Rc::clone(&this.pointer);
-    let book_scene = tinted(Icons::BOOK_OPEN, theme.marker)
+    let book_scene = tinted(Icons::EYE, theme.marker)
         .scene()
         .clone();
     let pen_scene = tinted(Icons::PEN_LINE, theme.marker)
         .scene()
         .clone();
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
+    let macros = is_rust.then(|| {
+        MacroMarkers::new(
+            Rc::clone(&this.document),
+            syntax.clone(),
+            Rc::clone(&this.expander),
+            Rc::clone(&this.semantic),
+            theme,
+        )
+    });
     let problems = Rc::clone(&this.problem_lines);
     let joined = Rc::clone(&this.problem_lines);
     let markers = GutterMarkers::new(MARKER_SIZE, move |line| {
@@ -1240,6 +1294,10 @@ fn gutter_markers(
             return Some(mark);
         }
         let text = snapshots.of(&document.controller);
+        // The first line of an expanded macro has the way back to it as written.
+        if let Some(button) = macros.as_ref().and_then(|macros| macros.expanded(&text, line)) {
+            return Some(button);
+        }
         let mark = cache.mark_of(&text, line, || {
             LineMark::find(&syntax, is_rust, &text, line)
         })?;
@@ -1258,6 +1316,7 @@ fn gutter_markers(
                     }
                 }))
             }
+            LineMark::Attribute { start, end } => macros.as_ref()?.unexpanded(&text, start..end),
             LineMark::TargetCfg => {
                 let pointer = Rc::clone(&pointer);
                 let store = store.clone();
@@ -1282,6 +1341,7 @@ fn line_bars(
     let document = Rc::clone(&this.document);
     let snapshots = Rc::clone(&this.snapshots);
     let doc_color = refractor_docs::markdown::doc_color(mode).with_alpha(0.7);
+    let macro_color = CodeTheme::for_mode(mode).marker.with_alpha(0.7);
     // Prose has no indents to guide.
     let guided = this.document.language != Language::Markdown;
     let style = GuideStyle {
@@ -1320,6 +1380,10 @@ fn line_bars(
                     .and_then(|(_, block)| block.clone())
             });
             IndentGuides::bars(&text, line, block.as_ref(), &style, bars);
+        }
+        // Beside the line numbers, whatever the indent of the macro is.
+        if document.expansions.starting_on(&text, &syntax, line).is_some() {
+            bars.push(LineBar::new(macro_color, 0));
         }
         if let Some(indent) = syntax.doc_bar(&text, line) {
             bars.push(LineBar::new(

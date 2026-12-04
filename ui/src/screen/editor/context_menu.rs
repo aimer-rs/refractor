@@ -2,14 +2,16 @@
 //! name, going to where it is defined and renaming it, after them. Which rows there are is [`crate::editor_menu`]'s to say; this does what
 //! each of them is for.
 
-use refractor_text::syntax::SyntaxHighlighter;
+use refractor_text::syntax::{MacroKind, SyntaxHighlighter};
 use crate::components::marker::tinted;
 use crate::components::popup::Popup;
 use crate::editor_menu::{Action, Facts, Layout, Row, layout, name_of};
 use crate::fonts;
 use crate::hover::{CardSource, HoverCell};
+use crate::macro_expand::MacroExpander;
 use crate::problem_lines::ProblemLines;
 use crate::rename::RenamePrompt;
+use crate::semantic::Semantic;
 use crate::theme::CodeTheme;
 use crate::usages::Usages;
 use aimer::input::TextEditingController;
@@ -259,6 +261,11 @@ pub struct EditorMenu {
     pub source: Rc<CardSource>,
     pub usages: Rc<Usages>,
     pub prompt: Rc<RenamePrompt>,
+    /// Whether the file is Rust, in which there may be macros.
+    pub rust: bool,
+    pub expander: Rc<MacroExpander>,
+    /// What the server says of the names, which tells the macros it can expand.
+    pub semantic: Rc<Semantic>,
     /// What a click on a name does: goes to where it is defined, or lists who uses it where it is the definition.
     pub go: Rc<dyn Fn(usize, FieldSpot)>,
 }
@@ -281,9 +288,25 @@ impl EditorMenu {
         .into_iter()
         .flatten()
         .find(|byte| !self.problems.at(*byte).is_empty());
+        // A macro that may be expanded: any call, and an attribute or a derive that is not said to be of the standard
+        // library. Until the server has said, it is asked.
+        let site = self
+            .rust
+            .then(|| {
+                self.syntax
+                    .macro_at(&text, request.byte.unwrap_or(request.selection.start))
+            })
+            .flatten()
+            .filter(|site| {
+                site.kind == MacroKind::Call
+                    || self.semantic.macro_in(&text, site.head.clone()) != Some(false)
+            })
+            .map(|site| site.head.start);
         let Layout { before, after } = layout(&Facts {
             name: name.clone(),
             problem: problem.is_some(),
+            rust: self.rust,
+            expandable: site.is_some(),
         });
         let item = |row: Row| {
             let (menu, name, spot) = (Rc::clone(self), name.clone(), request.spot.clone());
@@ -300,6 +323,13 @@ impl EditorMenu {
                 .enabled(row.enabled)
                 .icon(tinted(row.action.icon(), color).scene().clone())
                 .on_select(move || {
+                    // A macro is not a name, and is expanded by where it starts.
+                    if row.action == Action::ExpandMacro {
+                        if let Some(start) = site {
+                            menu.expander.toggle_at(start);
+                        }
+                        return;
+                    }
                     menu.run(
                         row.action,
                         name.clone(),
@@ -344,6 +374,8 @@ impl EditorMenu {
                 self.prompt
                     .open(name.start, word.unwrap_or_default(), spot)
             }
+            // Done where the row is chosen, with the place of the macro.
+            (Action::ExpandMacro, _) => {}
             (_, None) => {}
         }
     }

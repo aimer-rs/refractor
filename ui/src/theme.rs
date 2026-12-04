@@ -62,6 +62,8 @@ pub struct CodeTheme {
 }
 
 impl CodeTheme {
+    /// How round the corners of a selection in code are, in logical pixels: the lines of a selection run into each other.
+    pub const SELECTION_RADIUS: f32 = 4.0;
     /// The colors for `mode`.
     pub fn for_mode(mode: ThemeMode) -> Self {
         match mode {

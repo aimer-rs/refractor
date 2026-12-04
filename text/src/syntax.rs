@@ -9,6 +9,7 @@
 mod brackets;
 mod cache;
 mod grammar;
+mod macros;
 mod palette;
 
 use refractor_base::language::Language as AppLanguage;
@@ -25,13 +26,14 @@ use self::grammar::CompiledGrammar;
 
 use aimer::MarkdownTheme;
 use aimer::input::input::{
-    HighlightContext, SpanStyle, StyledRange, TextEmbedder, TextHighlighter, TextSnapshot,
+    HighlightContext, SpanStyle, StyledRange, TextEmbed, TextEmbedder, TextHighlighter, TextSnapshot,
 };
 use arborium::tree_sitter::{
     InputEdit, Node, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
 };
 
 pub use self::brackets::Pair;
+pub use self::macros::{MacroKind, MacroSite};
 pub use self::palette::SyntaxPalette;
 
 /// The longest text that is highlighted, in bytes. A file past it is shown plain: parsing it whole
@@ -288,6 +290,16 @@ impl SyntaxHighlighter {
             .and_then(|docs| docs.bar_indent(text, line))
     }
 
+    /// The rendered doc comments that have a line in `window`, as [`doc_embedder`](Self::doc_embedder) draws them, for
+    /// what draws other blocks beside them.
+    pub fn doc_embeds(&self, text: &TextSnapshot, window: Range<usize>) -> Vec<TextEmbed> {
+        self.engine
+            .borrow()
+            .docs
+            .as_ref()
+            .map_or_else(Vec::new, |docs| docs.embeds(text, window))
+    }
+
     /// The embedder that draws the rendered doc comments: each block as its markdown.
     pub fn doc_embedder(&self) -> TextEmbedder {
         let engine = Rc::clone(&self.engine);
@@ -380,6 +392,13 @@ impl SyntaxHighlighter {
     /// beside the name. It is what the jump key shows as a link.
     pub fn link_at(&self, text: &TextSnapshot, at: usize) -> Option<Range<usize>> {
         self.engine.borrow_mut().link_at(text, at)
+    }
+
+    /// The use of a macro that the byte `at` of `text` is in. `None` where it is in none, or where the text is not parsed.
+    pub fn macro_at(&self, text: &TextSnapshot, at: usize) -> Option<MacroSite> {
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| MacroSite::find(tree, text, at))
     }
 
     /// The pair of brackets that the caret at `at` is beside, as the parse of `text` has it: a bracket before it, or else

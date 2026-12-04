@@ -37,13 +37,13 @@ pub(self) enum SettingsSection {
 
 impl SettingsSection {
     /// The sections, in the order the navigation rail lists them.
-    pub const ALL: [SettingsSection; 6] = [
+    pub const ALL: &[SettingsSection] = &[
         SettingsSection::Editor,
         SettingsSection::Saving,
         SettingsSection::Rust,
         SettingsSection::Cargo,
         SettingsSection::Appearance,
-        SettingsSection::LanguageServers,
+        // SettingsSection::LanguageServers,
     ];
 
     pub fn label(self) -> &'static str {

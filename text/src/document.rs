@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use crate::completion::Source;
+use crate::expansion::Expansions;
 use aimer::FocusNode;
 use aimer::input::{ControllerListener, TextEditingController, TextEditingValue};
 
@@ -87,6 +88,8 @@ pub struct Document {
     /// Made once: a new highlighter on every rebuild would parse the file again. `None` for a
     /// language with no syntax colors.
     pub syntax: Option<SyntaxHighlighter>,
+    /// The macros of the text that are shown expanded.
+    pub expansions: Expansions,
     /// The live preview of a markdown file, made once for the same reason: it keeps the parse. It is made
     /// again when the theme changes, since a preview is made with its colors.
     markdown: RefCell<Option<MarkdownLivePreview>>,
@@ -249,6 +252,7 @@ impl Document {
             focus: FocusNode::new(),
             completions: RefCell::new(None),
             syntax,
+            expansions: Expansions::default(),
             markdown: RefCell::new(markdown),
             theme: Cell::new(ThemeMode::Dark),
             saved,

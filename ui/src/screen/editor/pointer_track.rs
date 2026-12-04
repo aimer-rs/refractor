@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use aimer::events::element::{ElementEvent, Modifiers};
+use aimer::input::input::HoverSpot;
 use aimer::{
     AnyElement, BuildContext, Dimension, Drawable, Element, EventElement, EventResult,
     EventTreeRole, InteractionBounds, InteractionDisagreement, InteractionSource, LayoutElement,
@@ -16,6 +17,7 @@ use aimer::{
 /// position of every pointer event into `pointer`, and optionally observes modifier key changes.
 pub struct PointerTrack {
     pointer: Rc<Cell<Vec2d>>,
+    frame: Option<Rc<Cell<(Vec2d, Vec2d)>>>,
     on_modifiers: Option<Rc<dyn Fn(Modifiers)>>,
 }
 
@@ -24,7 +26,26 @@ impl PointerTrack {
     pub fn new(pointer: Rc<Cell<Vec2d>>) -> Self {
         Self {
             pointer,
+            frame: None,
             on_modifiers: None,
+        }
+    }
+
+    /// Also writes where the tracker is in the window, its two far corners, into `frame` at each pointer event.
+    pub fn frame(mut self, frame: Rc<Cell<(Vec2d, Vec2d)>>) -> Self {
+        self.frame = Some(frame);
+        self
+    }
+
+    /// The place of a name that the pointer rests on, in the terms of the pane that `frame` bounds, for a name of a
+    /// text within the pane whose own place in it is not known: the box of `spot`, centered on the pointer.
+    pub fn beside(pointer: Vec2d, frame: (Vec2d, Vec2d), spot: HoverSpot) -> HoverSpot {
+        let (start, end) = frame;
+        HoverSpot {
+            x: pointer.x - start.x - spot.width / 2.0,
+            y: pointer.y - start.y - spot.height / 2.0,
+            extent: Some((end.x - start.x, end.y - start.y)),
+            ..spot
         }
     }
 
@@ -43,6 +64,7 @@ impl Widget for PointerTrack {
             .to_element(ctx);
         AnyElement::new(RawPointerTrack {
             pointer: self.pointer,
+            frame: self.frame,
             on_modifiers: self.on_modifiers,
             child,
             bounds: InteractionBounds::new(),
@@ -52,6 +74,7 @@ impl Widget for PointerTrack {
 
 struct RawPointerTrack {
     pointer: Rc<Cell<Vec2d>>,
+    frame: Option<Rc<Cell<(Vec2d, Vec2d)>>>,
     on_modifiers: Option<Rc<dyn Fn(Modifiers)>>,
     child: AnyElement,
     bounds: InteractionBounds,
@@ -88,6 +111,9 @@ impl EventElement for RawPointerTrack {
             _ => {
                 if let Some(pos) = event.get_pointer_pos() {
                     self.pointer.set(pos);
+                    if let (Some(frame), Some(bounds)) = (&self.frame, self.bounds.pos_start_end()) {
+                        frame.set(bounds);
+                    }
                 }
             }
         }

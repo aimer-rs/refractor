@@ -9,6 +9,7 @@ pub mod auto_save;
 pub mod completion;
 pub mod diff;
 pub mod document;
+pub mod expansion;
 pub mod file_sync;
 pub mod find;
 pub mod go_to_line;

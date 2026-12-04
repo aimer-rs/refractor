@@ -10,6 +10,7 @@ mod client;
 mod config;
 mod core;
 mod diagnostics;
+mod expand;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fake;
 mod fix;
@@ -32,6 +33,7 @@ mod transport;
 pub use self::client::Lsp;
 pub use self::config::ServerConfig;
 pub use self::core::Summary;
+pub use self::expand::Expanded;
 pub use self::fix::CodeFix;
 pub use self::format::{FormatEdit, format_external};
 pub use self::inlay::Hint;

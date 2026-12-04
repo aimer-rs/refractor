@@ -10,6 +10,10 @@ pub struct Facts {
     pub name: Option<Range<usize>>,
     /// Whether the server says something is wrong at the place, which it may have a fix for.
     pub problem: bool,
+    /// Whether the file is Rust, in which there may be macros.
+    pub rust: bool,
+    /// Whether the click was on a macro that may be expanded.
+    pub expandable: bool,
 }
 
 /// What a row does.
@@ -23,6 +27,8 @@ pub enum Action {
     GoToDefinition,
     /// Asks what the name is to be called, and calls it that everywhere.
     Rename,
+    /// Shows the macro at the place as what it expands to.
+    ExpandMacro,
 }
 
 impl Action {
@@ -33,6 +39,7 @@ impl Action {
             Self::FindUsages => "Find Usages",
             Self::GoToDefinition => "Go to Definition",
             Self::Rename => "Rename\u{2026}",
+            Self::ExpandMacro => "Expand Macro",
         }
     }
 }
@@ -44,6 +51,8 @@ impl Action {
         match (self, mac) {
             (Self::GoToDefinition, true) => Some("\u{2318}Click"),
             (Self::GoToDefinition, false) => Some("Ctrl+Click"),
+            (Self::ExpandMacro, true) => Some("\u{2318}\u{2325}E"),
+            (Self::ExpandMacro, false) => Some("Ctrl+Alt+E"),
             _ => None,
         }
     }
@@ -55,6 +64,7 @@ impl Action {
             Self::FindUsages => aimer::Icons::SEARCH,
             Self::GoToDefinition => aimer::Icons::ARROW_UP_RIGHT,
             Self::Rename => aimer::Icons::PENCIL,
+            Self::ExpandMacro => aimer::Icons::BOOK_OPEN,
         }
     }
 }
@@ -77,18 +87,19 @@ pub struct Layout {
 /// came and went with where the pointer was would be read again every time.
 pub fn layout(facts: &Facts) -> Layout {
     let named = facts.name.is_some();
+    let row = |action, enabled| Row { action, enabled };
+    let mut after = vec![
+        row(Action::FindUsages, named),
+        row(Action::GoToDefinition, named),
+    ];
+    // Only Rust has macros to expand.
+    if facts.rust {
+        after.push(row(Action::ExpandMacro, facts.expandable));
+    }
+    after.push(row(Action::Rename, named));
     Layout {
-        before: vec![Row {
-            action: Action::ShowContextActions,
-            enabled: facts.problem,
-        }],
-        after: [Action::FindUsages, Action::GoToDefinition, Action::Rename]
-            .into_iter()
-            .map(|action| Row {
-                action,
-                enabled: named,
-            })
-            .collect(),
+        before: vec![row(Action::ShowContextActions, facts.problem)],
+        after,
     }
 }
 

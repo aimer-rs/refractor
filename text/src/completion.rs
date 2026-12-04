@@ -9,6 +9,7 @@ mod keywords;
 mod label;
 mod lsp_source;
 mod menu;
+mod package;
 mod rank;
 mod word;
 

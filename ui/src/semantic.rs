@@ -321,6 +321,48 @@ impl Semantic {
         self.request.set(id);
     }
 
+    /// Whether the server names, in `range` of `text`, an attribute macro or a derive that is not of the standard
+    /// library, which are the ones it can expand. `None` until it has said any tokens.
+    pub fn macro_in(&self, text: &TextSnapshot, range: Range<usize>) -> Option<bool> {
+        let loaded = self.loaded.borrow();
+        let found = loaded.as_ref()?;
+        // The range as it is in the text the tokens are of: what an edit replaced is taken for all that it replaced.
+        let edit = found.text.diff(text);
+        let (start, end) = match &edit {
+            Some((old, new)) => {
+                let back = |at: usize, inside: usize| {
+                    if at >= new.end {
+                        at + old.len() - new.len()
+                    } else if at <= old.start {
+                        at
+                    } else {
+                        inside
+                    }
+                };
+                (back(range.start, old.start), back(range.end, old.end))
+            }
+            None => (range.start, range.end),
+        };
+        let first = found.tokens.partition_point(|token| token.range.start < start);
+        Some(
+            found.tokens[first..]
+                .iter()
+                .take_while(|token| token.range.end <= end)
+                // A token that was typed in says nothing.
+                .filter(|token| {
+                    edit.as_ref()
+                        .is_none_or(|(old, _)| token.range.end <= old.start || token.range.start >= old.end)
+                })
+                .any(|token| {
+                    matches!(found.legend.type_name(token.kind), Some("decorator" | "derive"))
+                        && !found
+                            .legend
+                            .modifier_names(token.modifiers)
+                            .any(|modifier| modifier == "defaultLibrary")
+                }),
+        )
+    }
+
     /// The tokens as they are in `text`, with the styles they are drawn in, or none until the server has said some.
     fn tokens_in(&self, text: &TextSnapshot) -> Option<(Rc<Vec<Styled>>, Rc<Resolved>)> {
         let mode = self.context.borrow().as_ref()?.mode;

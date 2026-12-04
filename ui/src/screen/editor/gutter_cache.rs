@@ -3,7 +3,7 @@
 
 use aimer::input::input::TextSnapshot;
 use refractor_lsp::cfg_target::is_target_cfg_at;
-use refractor_text::syntax::SyntaxHighlighter;
+use refractor_text::syntax::{MacroKind, SyntaxHighlighter};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -15,6 +15,8 @@ pub(super) enum LineMark {
     DocComment,
     /// A `#[cfg(...)]` that names a target.
     TargetCfg,
+    /// A line that begins an attribute, which may be of a macro that can be expanded: the bytes of the attribute.
+    Attribute { start: usize, end: usize },
 }
 
 impl LineMark {
@@ -28,7 +30,33 @@ impl LineMark {
         if syntax.doc_block_span_at(text, line).is_some() {
             return Some(Self::DocComment);
         }
-        (is_rust && is_target_cfg_at(text, line)).then_some(Self::TargetCfg)
+        if !is_rust {
+            return None;
+        }
+        if is_target_cfg_at(text, line) {
+            return Some(Self::TargetCfg);
+        }
+        Self::attribute(syntax, text, line)
+    }
+
+    fn attribute(syntax: &SyntaxHighlighter, text: &TextSnapshot, line: usize) -> Option<Self> {
+        if line >= text.line_count() {
+            return None;
+        }
+        let bytes = refractor_docs::doc_comments::line_bytes(text, line);
+        let written = text.slice(bytes.clone());
+        let rest = written.trim_start();
+        if !rest.starts_with("#[") {
+            return None;
+        }
+        let at = bytes.start + written.len() - rest.len();
+        let site = syntax
+            .macro_at(text, at)
+            .filter(|site| site.head.start == at && site.kind != MacroKind::Call)?;
+        Some(Self::Attribute {
+            start: site.head.start,
+            end: site.head.end,
+        })
     }
 }
 
@@ -148,6 +176,18 @@ mod tests {
         );
         let empty = TextSnapshot::from_text("");
         assert_eq!(LineMark::find(&syntax, true, &empty, 0), None);
+    }
+
+    #[test]
+    fn a_line_that_begins_an_attribute_may_be_of_a_macro() {
+        let syntax = SyntaxHighlighter::rust(SyntaxPalette::dark());
+        let text = TextSnapshot::from_text(
+            "#[derive(A)]\r\n    #[é::twice]\n#[cfg_attr(unix, x)]\n#![allow(a)]\nlet a = \"#[\";",
+        );
+        let found: Vec<_> = (0..5).map(|line| LineMark::find(&syntax, true, &text, line)).collect();
+        let derive = Some(LineMark::Attribute { start: 0, end: 12 });
+        let twice = Some(LineMark::Attribute { start: 18, end: 30 });
+        assert_eq!(found, [derive, twice, None, None, None]);
     }
 
     #[test]
