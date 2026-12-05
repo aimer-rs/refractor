@@ -1,4 +1,4 @@
-//! The parentheses of a call, which completing a function puts after its name: `push` becomes `push()`, with the caret
+//! The brackets of a call, which completing a function puts after its name: `push` becomes `push()`, with the caret
 //! inside where there is something to put there and after it where there is not.
 
 use refractor_lsp::{Item, ItemKind};
@@ -12,6 +12,15 @@ pub struct Signature<'a> {
     pub returns: Option<&'a str>,
 }
 
+/// The brackets that completing a call puts after the name: see [`Call::brackets`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Brackets {
+    /// The opening and the closing bracket, each of one byte.
+    pub pair: &'static str,
+    /// Whether the caret goes between them, and not after.
+    pub caret_inside: bool,
+}
+
 /// The rules of completing a call.
 pub struct Call;
 
@@ -19,31 +28,51 @@ impl Call {
     /// How many bytes of the line before the word are looked at to tell that it is an import.
     pub const IMPORT_LOOKBEHIND: usize = 64;
 
-    /// Whether completing `item` adds `()`, and if it does, whether the caret goes between them: `None` where it is not a
-    /// call to make. `next` is the byte after the word, and `before_word` the start of the line before it.
+    /// The macros that are written with square brackets. Any other is written with parentheses.
+    const SQUARE_MACROS: [&str; 1] = ["vec!"];
+
+    /// How the server begins what it says of a macro, in place of a signature: `macro_rules!`, `macro` 2.0 and procedural.
+    const MACRO_DETAILS: [&str; 3] = ["macro_rules! ", "macro ", "proc_macro "];
+
+    /// The brackets that completing `item` adds, or `None` where it is not a call to make. `next` is the byte after the
+    /// word, and `before_word` the start of the line before it.
     ///
     /// A function that is named in an import, or that is already followed by its arguments, or whose text has them, is not
-    /// given any. A macro is called with the caret in its brackets. For any other function the caret goes inside when the
-    /// server says it takes arguments other than `self`, and after the brackets when it takes none, so that what is typed
-    /// next is what follows the call.
-    pub fn parentheses(item: &Item, next: Option<u8>, before_word: &str) -> Option<bool> {
+    /// given any. A macro that is called with a `!` has the caret in its brackets, which are those it is usually written
+    /// with. A macro without one is a derive or an attribute, which has none, and nor has a name in an attribute. For any
+    /// other function the caret goes inside when the server says it takes arguments other than `self`, and after the
+    /// brackets when it takes none, so that what is typed next is what follows the call.
+    pub fn brackets(item: &Item, next: Option<u8>, before_word: &str) -> Option<Brackets> {
         if !matches!(item.kind, ItemKind::Function | ItemKind::Method)
             || item.edit.text.contains('(')
             || next == Some(b'(')
+            || Self::is_import(before_word)
         {
             return None;
         }
-        if Self::is_import(before_word) {
+        if item.label.ends_with('!') {
+            if matches!(next, Some(b'[' | b'{')) {
+                return None;
+            }
+            let square = Self::SQUARE_MACROS.contains(&item.label.as_str());
+            return Some(Brackets {
+                pair: if square { "[]" } else { "()" },
+                caret_inside: true,
+            });
+        }
+        let detail = item.detail.as_deref();
+        let is_macro = detail.is_some_and(|detail| {
+            Self::MACRO_DETAILS
+                .iter()
+                .any(|start| detail.starts_with(start))
+        });
+        if is_macro || Self::is_in_attribute(before_word) {
             return None;
         }
-        if item.label.ends_with('!') {
-            return Some(true);
-        }
-        Some(
-            item.detail
-                .as_deref()
-                .is_none_or(Self::takes_arguments),
-        )
+        Some(Brackets {
+            pair: "()",
+            caret_inside: detail.is_none_or(Self::takes_arguments),
+        })
     }
 
     /// The signature that `detail` is, as the server writes one, `fn(a: u8) -> String`, split into the parameters in their
@@ -95,6 +124,27 @@ impl Call {
             }
         });
         line.trim_start().starts_with("use ")
+    }
+
+    /// Whether `before_word` ends inside the brackets of an attribute, `#[` or `#![`.
+    fn is_in_attribute(before_word: &str) -> bool {
+        let Some(open) = before_word.rfind("#[").max(before_word.rfind("#![")) else {
+            return false;
+        };
+        let mut depth = 0usize;
+        for byte in before_word[open..].bytes() {
+            match byte {
+                b'[' => depth += 1,
+                b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
     }
 
     /// Whether the signature `detail`, such as `fn(&self, key: K) -> bool`, has an argument other than `self`.
@@ -167,10 +217,15 @@ mod tests {
         }
     }
 
+    /// Where the caret goes in the call that is made, if one is.
+    fn caret_inside(item: &Item, next: Option<u8>, before_word: &str) -> Option<bool> {
+        Call::brackets(item, next, before_word).map(|brackets| brackets.caret_inside)
+    }
+
     #[test]
     fn a_function_that_takes_arguments_is_called_with_the_caret_inside_and_one_that_takes_none_with_it_after()
      {
-        let call = |detail: Option<&str>| Call::parentheses(&function("f", detail), None, "");
+        let call = |detail: Option<&str>| caret_inside(&function("f", detail), None, "");
         assert_eq!(call(Some("fn(x: u32)")), Some(true));
         assert_eq!(call(Some("fn(&mut self, x: i32) -> bool")), Some(true));
         assert_eq!(
@@ -260,7 +315,7 @@ mod tests {
     #[test]
     fn a_macro_is_called_with_the_caret_in_its_brackets() {
         assert_eq!(
-            Call::parentheses(
+            caret_inside(
                 &function("println!", Some("macro_rules! println")),
                 None,
                 ""
@@ -281,26 +336,26 @@ mod tests {
         ] {
             let mut item = function("f", Some("fn()"));
             item.kind = kind;
-            assert_eq!(Call::parentheses(&item, None, ""), None, "{kind:?}");
+            assert_eq!(caret_inside(&item, None, ""), None, "{kind:?}");
         }
         let mut method = function("push", Some("fn(&mut self, value: T)"));
         method.kind = ItemKind::Method;
-        assert_eq!(Call::parentheses(&method, None, ""), Some(true));
+        assert_eq!(caret_inside(&method, None, ""), Some(true));
     }
 
     #[test]
     fn a_function_that_is_called_already_or_is_imported_or_has_its_arguments_is_left_as_it_is() {
         let item = function("f", Some("fn(x: u32)"));
         assert_eq!(
-            Call::parentheses(&item, Some(b'('), ""),
+            caret_inside(&item, Some(b'('), ""),
             None,
             "already called: `f|(1)`"
         );
-        assert_eq!(Call::parentheses(&item, Some(b')'), ""), Some(true));
+        assert_eq!(caret_inside(&item, Some(b')'), ""), Some(true));
         let mut with_arguments = function("f", Some("fn(x: u32)"));
         with_arguments.edit.text = "f(${1:x})".to_owned();
         assert_eq!(
-            Call::parentheses(&with_arguments, None, ""),
+            caret_inside(&with_arguments, None, ""),
             None,
             "the server made the call"
         );
@@ -311,10 +366,10 @@ mod tests {
             "pub(crate) use a::",
             "pub(in a::b) use c::",
         ] {
-            assert_eq!(Call::parentheses(&item, None, line), None, "{line:?}");
+            assert_eq!(caret_inside(&item, None, line), None, "{line:?}");
         }
         for line in ["let used = ", "    users::", "x.", "pub fn f() { "] {
-            assert_eq!(Call::parentheses(&item, None, line), Some(true), "{line:?}");
+            assert_eq!(caret_inside(&item, None, line), Some(true), "{line:?}");
         }
     }
 }

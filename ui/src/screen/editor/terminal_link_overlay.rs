@@ -475,20 +475,18 @@ impl Drawable for RawTerminalLinkOverlay {
     fn paint(&self, ctx: &BuildContext) {
         self.sync_visible_links();
         let hovered = self.hovered_span.get();
+        // The generation that was scanned, not the current one: output that arrived
+        // since the scan has to be scanned and painted too.
         self.painted_state
-            .set(Some((self.session.generation(), hovered)));
+            .set(Some((self.scanned_gen.get(), hovered)));
 
         let links = self.visible_links.borrow();
-        if links.is_empty() {
-            return;
-        }
         let (cell_w, cell_h, baseline) = self.resolve_cell_metrics(ctx);
-        if cell_w <= 0.0 || cell_h <= 0.0 {
-            return;
-        }
 
         let (bg_r, bg_g, bg_b, bg_a) = self.bg_color.to_rgba();
         let bg = [bg_r, bg_g, bg_b, bg_a];
+        // Committed even with no link to draw: a paint that commits nothing keeps
+        // the previous list on screen.
         let canvas = Canvas::of(ctx);
 
         for item in links.iter() {
@@ -546,3 +544,59 @@ impl Drawable for RawTerminalLinkOverlay {
 }
 
 impl Rebuildable for RawTerminalLinkOverlay {}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use aimer::AimerApp;
+    use aimer::cupid::draw_cmd::{DrawCommand, RenderOp};
+    use refractor_base::scratch::Scratch;
+    use saltty::pty::PtyConfig;
+
+    use super::*;
+
+    /// How many pieces of text the whole frame draws.
+    fn drawn_texts<W: Widget + 'static>(app: &aimer::HeadlessAimerApp<W>) -> usize {
+        app.render_ops()
+            .iter()
+            .filter_map(|op| match op {
+                RenderOp::Draw(item) => Some(item.snapshot()),
+                _ => None,
+            })
+            .flat_map(|list| list.commands.to_vec())
+            .filter(|command| matches!(command, DrawCommand::DrawText { .. }))
+            .count()
+    }
+
+    #[test]
+    fn erases_the_decoration_once_the_last_link_scrolls_away() {
+        let root = Scratch::new("terminal-link-overlay");
+        std::fs::write(root.0.join("notes.txt"), "notes\n").expect("write notes.txt");
+        // A shell that prints nothing, so only the test feeds the terminal.
+        let mut config = PtyConfig::new(5, 40);
+        config.program = Some("/bin/sh".to_string());
+        config.args = vec!["-c".to_string(), "true".to_string()];
+        let session = Arc::new(TerminalSession::spawn(config, None).expect("spawn /bin/sh"));
+
+        let mut app = AimerApp::start_headless(TerminalLinkOverlay::new(
+            Arc::clone(&session),
+            root.0.clone(),
+            FontFamily::MONOSPACE,
+            14.0,
+            8.0,
+            Color::BLACK,
+            Color::RED,
+            Color::BLUE,
+            |_| {},
+        ));
+        let mut show = |output: &str| {
+            session.with_terminal_mut(|term| term.feed(output.as_bytes()));
+            session.mark_dirty();
+            app.render_frame();
+            drawn_texts(&app)
+        };
+
+        let cwd = format!("\x1b]7;{}\x07", root.0.display());
+        assert_eq!(show(&format!("{cwd}notes.txt\r\n")), 1, "the link is decorated");
+        assert_eq!(show("\x1b[2J\x1b[H"), 0, "no link is left to decorate");
+    }
+}

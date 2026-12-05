@@ -12,6 +12,9 @@ const UNFORMATTED: &str = "fn main(){let x=1;}\n";
 const FORMATTED_4: &str = "fn main() {\n    let x = 1;\n}\n";
 const FORMATTED_2: &str = "fn main() {\n  let x = 1;\n}\n";
 
+const STYLE_2: FormatStyle = FormatStyle { tab_spaces: 2, line_width: 20 };
+const STYLE_4: FormatStyle = FormatStyle { tab_spaces: 4, line_width: 20 };
+
 fn notify() -> Rc<dyn Fn()> {
     Rc::new(|| {})
 }
@@ -46,7 +49,7 @@ fn auto_mode_uses_the_language_server_when_it_answers() {
 
     let outcomes: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
     let recorded = Rc::clone(&outcomes);
-    format_document(Rc::clone(&doc), lsp, Formatter::Auto, 4, move |result| {
+    format_document(Rc::clone(&doc), lsp, Formatter::Auto, STYLE_4, move |result| {
         recorded.borrow_mut().push(result);
     });
 
@@ -92,7 +95,7 @@ fn auto_mode_falls_back_to_the_external_formatter_when_the_server_fails_or_is_no
 
     let outcomes: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
     let recorded = Rc::clone(&outcomes);
-    format_document(Rc::clone(&doc), lsp, Formatter::Auto, 2, move |result| {
+    format_document(Rc::clone(&doc), lsp, Formatter::Auto, STYLE_2, move |result| {
         recorded.borrow_mut().push(result);
     });
 
@@ -127,7 +130,7 @@ fn lsp_only_mode_formats_with_the_server_and_does_not_fall_back_when_it_fails() 
 
     let outcomes: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
     let recorded = Rc::clone(&outcomes);
-    format_document(Rc::clone(&doc), lsp, Formatter::Lsp, 2, move |result| {
+    format_document(Rc::clone(&doc), lsp, Formatter::Lsp, STYLE_2, move |result| {
         recorded.borrow_mut().push(result);
     });
 
@@ -168,7 +171,7 @@ fn external_only_mode_runs_the_external_formatter_without_asking_the_server() {
         Rc::clone(&doc),
         lsp,
         Formatter::External,
-        4,
+        STYLE_4,
         move |result| {
             recorded.borrow_mut().push(result);
         },
@@ -225,7 +228,7 @@ fn only_the_active_file_is_formatted_and_nothing_runs_when_settings_or_no_file_i
         active_doc,
         active_lsp,
         Formatter::External,
-        4,
+        STYLE_4,
         move |result| {
             recorded.borrow_mut().push(result);
         },
@@ -268,7 +271,7 @@ fn formatted_with(formatter: Formatter, name: &str, text: &str) -> (String, Resu
     let doc = Document::open(1, &file, notify()).unwrap();
     let outcomes: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
     let recorded = Rc::clone(&outcomes);
-    format_document(Rc::clone(&doc), lsp_with(&Fake::new()), formatter, 2, move |result| {
+    format_document(Rc::clone(&doc), lsp_with(&Fake::new()), formatter, STYLE_2, move |result| {
         recorded.borrow_mut().push(result);
     });
     wait_all(&venus);
@@ -288,4 +291,19 @@ fn a_toml_file_is_formatted_by_the_editor_itself() {
     let (text, outcome) = formatted_with(Formatter::Lsp, "Cargo.toml", "a=1\n");
     assert_eq!(text, "a=1\n", "only a server is asked");
     assert!(outcome.is_err());
+}
+
+#[test]
+fn a_markdown_file_is_formatted_by_the_editor_itself_at_the_line_width() {
+    for formatter in [Formatter::Auto, Formatter::External] {
+        let (text, outcome) = formatted_with(formatter, "a.md", "*  one two three four five\n");
+        assert_eq!((text.as_str(), outcome), ("- one two three four\n  five\n", Ok(())), "{formatter:?}");
+    }
+    let unreadable = "<script></script>\n\n*  a\n";
+    let (text, outcome) = formatted_with(Formatter::Auto, "b.md", unreadable);
+    assert_eq!(text, unreadable, "what cannot be checked is left as it is");
+    assert!(outcome.unwrap_err().starts_with("it cannot be checked"));
+    let (text, outcome) = formatted_with(Formatter::Auto, "c.mdx", "*  a\n");
+    assert_eq!(text, "*  a\n");
+    assert_eq!(outcome.unwrap_err(), "MDX is not formatted");
 }

@@ -69,7 +69,7 @@ pub enum Formatter {
     Auto,
     /// Ask the language server only.
     Lsp,
-    /// Run the external formatter (`rustfmt`) directly, or for TOML the editor's own.
+    /// Run the external formatter (`rustfmt`) directly, or for TOML and Markdown the editor's own.
     External,
 }
 
@@ -163,6 +163,7 @@ pub struct Settings {
     auto_save: AutoSave,
     auto_save_delay_ms: u64,
     formatter: Formatter,
+    line_width: usize,
     cargo_auto_navigate_first_error: bool,
     linked_error_visual: LinkedErrorVisual,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -180,6 +181,7 @@ impl Default for Settings {
             auto_save: AutoSave::default(),
             auto_save_delay_ms: Self::DEFAULT_AUTO_SAVE_DELAY_MS,
             formatter: Formatter::default(),
+            line_width: Self::DEFAULT_LINE_WIDTH,
             cargo_auto_navigate_first_error: true,
             linked_error_visual: LinkedErrorVisual::default(),
             lsp_servers: Vec::new(),
@@ -197,6 +199,10 @@ impl Settings {
     pub const DEFAULT_TAB_SPACES: usize = 4;
     /// The widths of a tab the editor offers.
     pub const TAB_SPACES: RangeInclusive<usize> = 1..=8;
+    /// The column that formatting Markdown wraps text at, when the user has not said.
+    pub const DEFAULT_LINE_WIDTH: usize = 100;
+    /// The line widths the editor offers.
+    pub const LINE_WIDTHS: RangeInclusive<usize> = 40..=200;
     /// How long after the last change a file is saved, in milliseconds, when it is saved after a delay and the user has not said.
     pub const DEFAULT_AUTO_SAVE_DELAY_MS: u64 = 1000;
     /// The delays the editor offers: shorter is a save on every few keys, and longer is the work of a minute that may be lost.
@@ -215,6 +221,11 @@ impl Settings {
     /// How many spaces a tab key makes.
     pub fn tab_spaces(&self) -> usize {
         self.tab_spaces
+    }
+
+    /// The column that formatting Markdown wraps text at.
+    pub fn line_width(&self) -> usize {
+        self.line_width
     }
 
     pub fn theme(&self) -> ThemeMode {
@@ -256,6 +267,11 @@ impl Settings {
     /// Sets how many spaces a tab key makes, brought into [`Self::TAB_SPACES`].
     pub fn set_tab_spaces(&mut self, spaces: usize) {
         self.tab_spaces = spaces.clamp(*Self::TAB_SPACES.start(), *Self::TAB_SPACES.end());
+    }
+
+    /// Sets the column that text is wrapped at, brought into [`Self::LINE_WIDTHS`].
+    pub fn set_line_width(&mut self, width: usize) {
+        self.line_width = width.clamp(*Self::LINE_WIDTHS.start(), *Self::LINE_WIDTHS.end());
     }
 
     pub fn set_theme(&mut self, theme: ThemeMode) {
@@ -359,6 +375,7 @@ impl Settings {
         let mut settings: Self = toml::from_str(text)?;
         settings.set_font_size(settings.font_size);
         settings.set_tab_spaces(settings.tab_spaces);
+        settings.set_line_width(settings.line_width);
         settings.set_auto_save_delay_ms(settings.auto_save_delay_ms);
         Ok(settings)
     }
@@ -739,6 +756,20 @@ mod tests {
             None,
             "with nothing to go on there is no file"
         );
+    }
+
+    #[test]
+    fn the_line_width_is_100_columns_until_it_is_changed_and_stays_in_its_range() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.line_width(), 100);
+        settings.set_line_width(1);
+        assert_eq!(settings.line_width(), 40);
+        settings.set_line_width(10_000);
+        assert_eq!(settings.line_width(), 200);
+        settings.set_line_width(80);
+        assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap().line_width(), 80);
+        assert_eq!(Settings::from_toml("line_width = 3").unwrap().line_width(), 40);
+        assert_eq!(Settings::from_toml("font_size = 12").unwrap().line_width(), 100);
     }
 
     #[test]

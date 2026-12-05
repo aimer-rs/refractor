@@ -146,11 +146,12 @@ fn editor_rows(
     store: ProviderHandle<Settings>,
     theme: CodeTheme,
 ) -> Vec<AnyWidget> {
-    let (font_size, tab_spaces, formatter) =
-        ctx.select::<Settings, (u32, usize, Formatter)>(|settings| {
+    let (font_size, tab_spaces, line_width, formatter) =
+        ctx.select::<Settings, (u32, usize, usize, Formatter)>(|settings| {
             (
                 settings.font_size(),
                 settings.tab_spaces(),
+                settings.line_width(),
                 settings.formatter(),
             )
         });
@@ -174,6 +175,19 @@ fn editor_rows(
             })
         }),
     );
+
+    let width_store = store.clone();
+    let width = Stepper::new(
+        line_width as i64,
+        *Settings::LINE_WIDTHS.start() as i64..=*Settings::LINE_WIDTHS.end() as i64,
+        "cols",
+        Rc::new(move |width| {
+            change(&width_store, |settings| {
+                settings.set_line_width(width as usize)
+            })
+        }),
+    )
+    .step(10);
 
     let formatter_way = Choice::new(
         Formatter::ALL.iter().map(|way| way.label()).collect(),
@@ -200,6 +214,13 @@ fn editor_rows(
             "Tab width",
             "How many spaces the Tab key types.",
             tab,
+            theme,
+        )
+        .boxed(),
+        setting_row(
+            "Line width",
+            "The column that Reformat Code wraps the text of a Markdown file at.",
+            width,
             theme,
         )
         .boxed(),

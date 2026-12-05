@@ -126,7 +126,26 @@ pub fn rank(items: &[Item], within: Option<&[u32]>, word: &str, fuzzy: bool) -> 
             .then_with(|| a.0.cmp(&b.0))
             .then_with(|| first.sort.cmp(&second.sort))
     });
-    fitting.into_iter().map(|(_, at)| at).collect()
+    let mut found: Vec<u32> = fitting.into_iter().map(|(_, at)| at).collect();
+    put_vec_macro_before_its_module(items, &mut found);
+    found
+}
+
+/// Moves `vec!` to just before the module `vec`, where it is after it. The macro is what is meant far more often, though
+/// the module is the word itself once all of it is typed.
+fn put_vec_macro_before_its_module(items: &[Item], found: &mut [u32]) {
+    let Some(module) = found.iter().position(|&at| {
+        let item = &items[at as usize];
+        item.kind == ItemKind::Module && item.filter == "vec"
+    }) else {
+        return;
+    };
+    if let Some(after) = found[module..]
+        .iter()
+        .position(|&at| items[at as usize].label == "vec!")
+    {
+        found[module..=module + after].rotate_right(1);
+    }
 }
 
 #[cfg(test)]
@@ -223,6 +242,33 @@ mod tests {
         // The word as it is, though the server likes the others better; then case that is the same; then case that is not; then
         // the letters of the word, each beginning a word of the name. AnyElement has an l, an e and a t but none begins a word.
         assert_eq!(ranked(&items, "let"), ["let", "letm", "Letter", "l_e_t"]);
+    }
+
+    #[test]
+    fn the_vec_macro_comes_before_the_module_of_its_name_and_no_other_macro_does() {
+        // As the server says a module: its name to fit the word with, and a label that has the `::` that follows it.
+        let module = |name: &str, sort: &str| Item {
+            kind: ItemKind::Module,
+            label: format!("{name}::"),
+            ..item(name, sort)
+        };
+        let items = [
+            module("vec", "1"),
+            module("vec_deque", "2"),
+            item("vec!", "3"),
+            module("env", "4"),
+            item("env!", "5"),
+        ];
+        // The module is the word itself, which would put it first.
+        assert_eq!(ranked(&items, "vec"), ["vec!", "vec::", "vec_deque::"]);
+        assert_eq!(ranked(&items, "ve"), ["vec!", "vec::", "vec_deque::"]);
+        assert_eq!(ranked(&items, "env"), ["env::", "env!"]);
+        // It is moved to the module and no further: what is before the module stays there.
+        let behind = [item("vault", "1"), module("vec", "2"), item("vec!", "3")];
+        assert_eq!(ranked(&behind, "v"), ["vault", "vec!", "vec::"]);
+        // Where either is not there, there is nothing to move.
+        assert_eq!(ranked(&[item("vec!", "1")], "vec"), ["vec!"]);
+        assert_eq!(ranked(&[module("vec", "1")], "vec"), ["vec::"]);
     }
 
     #[test]

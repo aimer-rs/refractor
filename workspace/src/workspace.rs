@@ -1830,7 +1830,7 @@ mod preview;
 mod rename;
 mod tabs;
 mod tree_actions;
-pub use self::format::format_active_document;
+pub use self::format::{FormatStyle, format_active_document};
 pub use self::rename::Renamed;
 pub use self::tree_actions::run_tree_action;
 

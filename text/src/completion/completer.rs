@@ -566,9 +566,9 @@ impl Completer {
             .collect();
         // A function is called: its brackets are put after it, and the caret goes into them where there is an argument to type.
         let snapshot = self.controller.snapshot();
-        let call = Call::parentheses(item, snapshot.byte_at(caret), &line_start(&snapshot, start));
+        let call = Call::brackets(item, snapshot.byte_at(caret), &line_start(&snapshot, start));
         let text: Cow<str> = match call {
-            Some(_) => Cow::Owned(format!("{}()", item.edit.text)),
+            Some(brackets) => Cow::Owned(format!("{}{}", item.edit.text, brackets.pair)),
             None => Cow::Borrowed(item.edit.text.as_str()),
         };
         // Those begin where the word does or before it, so the word's is the last of them in the text.
@@ -580,7 +580,7 @@ impl Completer {
             self.controller
                 .replace_range(start..caret, &text);
         }
-        if call == Some(true) {
+        if call.is_some_and(|brackets| brackets.caret_inside) {
             // Between the brackets: the edit left the caret after them, which are the last two bytes of the word.
             let end = self.controller.value().selection().range().end;
             self.controller.select_bytes(end - 1, end - 1);
@@ -605,14 +605,14 @@ impl Completer {
     }
 
     /// Whether putting `item` in place of `word` (starting at `start`) would do nothing: it is the word,
-    /// has no extra or unresolved edits, and would not add call parentheses.
+    /// has no extra or unresolved edits, and would not add the brackets of a call.
     fn changes_nothing(&self, item: &Item, word: &str, start: usize) -> bool {
         if item.edit.text != word || !item.edit.extra.is_empty() || item.resolve.is_some() {
             return false;
         }
         let caret = self.controller.value().selection().range().end;
         let snapshot = self.controller.snapshot();
-        Call::parentheses(item, snapshot.byte_at(caret), &line_start(&snapshot, start)).is_none()
+        Call::brackets(item, snapshot.byte_at(caret), &line_start(&snapshot, start)).is_none()
     }
 }
 

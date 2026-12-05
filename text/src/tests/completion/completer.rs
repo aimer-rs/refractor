@@ -667,6 +667,55 @@ fn a_macro_is_completed_with_the_caret_in_its_brackets() {
 }
 
 #[test]
+fn a_derive_is_completed_without_brackets() {
+    // As rust-analyzer says it: a derive is of the kind of a function, and what it is stands where a signature would.
+    for detail in ["macro Debug", "proc_macro Debug"] {
+        let (text, caret, _) = completed("#[derive(Deb", |at| function_at("Debug", at, Some(detail)));
+        assert_eq!(text, "#[derive(Debug", "{detail}");
+        assert_eq!(caret, 14..14, "{detail}");
+    }
+    let (text, _, _) = completed("    Clo", |at| function_at("Clone", at, Some("macro Clone")));
+    assert_eq!(text, "    Clone", "on a line of its own in a derive of several lines");
+}
+
+#[test]
+fn a_built_in_attribute_is_completed_without_brackets() {
+    // It has no detail at all.
+    for before in ["#[must_u", "#![must_u", "    #[must_u", "struct A { #[must_u"] {
+        let (text, _, _) = completed(before, |at| function_at("must_use", at, None));
+        assert_eq!(text, format!("{before}se"), "{before}");
+    }
+    let (text, _, _) = completed("#[test] fn f() { ru", |at| function_at("run", at, None));
+    assert_eq!(text, "#[test] fn f() { run()", "an attribute that is closed is behind");
+}
+
+#[test]
+fn the_vec_macro_is_completed_with_square_brackets() {
+    let (text, caret, controller) = completed("let v = ve", |at| {
+        function_at("vec!", at, Some("macro_rules! vec"))
+    });
+    assert_eq!(text, "let v = vec![]");
+    assert_eq!(caret, 13..13, "between the brackets");
+    assert!(controller.undo());
+    assert_eq!(controller.value().text(), "let v = ve");
+}
+
+#[test]
+fn a_macro_that_is_followed_by_its_brackets_is_not_given_them_again() {
+    for rest in ["[1]", "(1)", "{1}"] {
+        let (completer, controller, _listener, fake) = served(&format!("v{rest}"));
+        controller.select(1, 1);
+        controller.replace_range(1..1, "e");
+        fake.answer(Some(Answer {
+            items: vec![function_at("vec!", 0, Some("macro_rules! vec"))],
+            incomplete: false,
+        }));
+        completer.accept();
+        assert_eq!(controller.value().text(), format!("vec!{rest}"));
+    }
+}
+
+#[test]
 fn what_is_not_called_is_not_given_brackets() {
     let (text, _, _) = completed("let n = Ve", |at| Item {
         kind: ItemKind::Struct,

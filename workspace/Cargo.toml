@@ -14,6 +14,7 @@ notify.workspace = true
 saltty.workspace = true
 refractor-base.workspace = true
 refractor-cargo.workspace = true
+refractor-docs.workspace = true
 refractor-git.workspace = true
 refractor-lsp.workspace = true
 refractor-search.workspace = true

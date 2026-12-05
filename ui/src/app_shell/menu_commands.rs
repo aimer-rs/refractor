@@ -541,14 +541,18 @@ impl State<MenuCommands> for MenuCommandsState {
             }),
             Rc::new(move |action| match action {
                 CodeAction::ReformatCode => {
-                    let (formatter, tab_spaces) = {
+                    let (formatter, style) = {
                         let settings = settings.read();
-                        (settings.formatter(), settings.tab_spaces())
+                        let style = refractor_workspace::workspace::FormatStyle {
+                            tab_spaces: settings.tab_spaces(),
+                            line_width: settings.line_width(),
+                        };
+                        (settings.formatter(), style)
                     };
                     refractor_workspace::workspace::format_active_document(
                         &format_store,
                         formatter,
-                        tab_spaces,
+                        style,
                     );
                 }
                 CodeAction::ToggleDocRender => {

@@ -1,7 +1,7 @@
 //! Formatting the active document of the workspace according to the user's [`Formatter`] setting:
 //! trying the language server first and falling back to the external formatter (`Auto`), asking the
-//! language server only (`Lsp`), or running the external formatter (`External`). The formatter of
-//! TOML is not a program that is run: the editor has its own.
+//! language server only (`Lsp`), or running the external formatter (`External`). The formatters of
+//! TOML and Markdown are not programs that are run: the editor has its own.
 //!
 //! As with saving and renaming, the edits are applied to the document's controller outside of an
 //! update of the workspace: changing a document's text notifies the workspace, which is an update
@@ -17,8 +17,18 @@ use super::Workspace;
 use refractor_base::language::Language;
 use refractor_base::settings::Formatter;
 use refractor_cargo::format::format_toml;
+use refractor_docs::markdown_format::format_markdown;
 use refractor_lsp::{FormatEdit, Lsp, format_external};
 use refractor_text::document::Document;
+
+/// The shape that the user wants formatted text to have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatStyle {
+    /// How many spaces an indent is, in code.
+    pub tab_spaces: usize,
+    /// The column that Markdown is wrapped at.
+    pub line_width: usize,
+}
 
 impl Workspace {
     /// The document that `Code > Reformat Code` acts on, and the workspace's language server: `None`
@@ -40,13 +50,13 @@ impl Workspace {
     }
 }
 
-/// Formats `document` according to `formatter` (`Auto`, `Lsp`, or `External`) with `tab_spaces` spaces per indent,
+/// Formats `document` according to `formatter` (`Auto`, `Lsp`, or `External`) in the shape of `style`,
 /// and calls `report` with `Ok(())` when it succeeded or `Err(why)` when it could not be formatted.
 pub fn format_document(
     document: Rc<Document>,
     lsp: Lsp,
     formatter: Formatter,
-    tab_spaces: usize,
+    style: FormatStyle,
     report: impl FnOnce(Result<(), String>) + 'static,
 ) {
     match formatter {
@@ -59,7 +69,7 @@ pub fn format_document(
                 return;
             }
             let path = document.path.clone();
-            lsp.format(&path, tab_spaces, move |edit| match edit {
+            lsp.format(&path, style.tab_spaces, move |edit| match edit {
                 Some(edit) => {
                     let _ = edit.apply(&document.controller);
                     report(Ok(()));
@@ -70,20 +80,20 @@ pub fn format_document(
             });
         }
         Formatter::External => {
-            run_formatter(document, tab_spaces, report);
+            run_formatter(document, style, report);
         }
         Formatter::Auto => {
             if !lsp.supports(&document.path) {
-                run_formatter(document, tab_spaces, report);
+                run_formatter(document, style, report);
                 return;
             }
             let path = document.path.clone();
-            lsp.format(&path, tab_spaces, move |edit| match edit {
+            lsp.format(&path, style.tab_spaces, move |edit| match edit {
                 Some(edit) => {
                     let _ = edit.apply(&document.controller);
                     report(Ok(()));
                 }
-                None => run_formatter(document, tab_spaces, report),
+                None => run_formatter(document, style, report),
             });
         }
     }
@@ -91,7 +101,7 @@ pub fn format_document(
 
 fn run_formatter(
     document: Rc<Document>,
-    tab_spaces: usize,
+    style: FormatStyle,
     report: impl FnOnce(Result<(), String>) + 'static,
 ) {
     let language = document.language;
@@ -102,7 +112,7 @@ fn run_formatter(
             let blocking = venus.clone();
             venus.spawn(async move {
                 let result = blocking
-                    .spawn_blocking(move || format_without_server(language, &path, text, tab_spaces))
+                    .spawn_blocking(move || format_without_server(language, &path, text, style))
                     .await;
                 match result {
                     Ok(edit) => {
@@ -113,7 +123,7 @@ fn run_formatter(
                 }
             });
         }
-        None => match format_without_server(language, &path, text, tab_spaces) {
+        None => match format_without_server(language, &path, text, style) {
             Ok(edit) => {
                 let _ = edit.apply(&document.controller);
                 report(Ok(()));
@@ -123,18 +133,23 @@ fn run_formatter(
     }
 }
 
-/// The edits that format `text`, the file `path`, without a language server: the editor's own formatter for TOML, and
-/// else the external one. It reads the whole text, so it is for a thread that nothing waits on.
+/// The edits that format `text`, the file `path`, without a language server: the editor's own formatter for TOML and
+/// Markdown, and else the external one. It reads the whole text, so it is for a thread that nothing waits on.
 fn format_without_server(
     language: Language,
     path: &Path,
     text: TextSnapshot,
-    tab_spaces: usize,
+    style: FormatStyle,
 ) -> Result<FormatEdit, String> {
-    if language != Language::Toml {
-        return format_external(language, path, text, tab_spaces);
-    }
-    let formatted = format_toml(&text.slice(0..text.len()), tab_spaces)?;
+    let formatted = match language {
+        Language::Toml => format_toml(&text.slice(0..text.len()), style.tab_spaces)?,
+        // What is between the tags and the imports of MDX is not prose to be wrapped.
+        Language::Markdown if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mdx")) => {
+            return Err("MDX is not formatted".to_owned());
+        }
+        Language::Markdown => format_markdown(&text.slice(0..text.len()), style.line_width)?,
+        _ => return format_external(language, path, text, style.tab_spaces),
+    };
     Ok(FormatEdit::from_formatted(text, &formatted))
 }
 
@@ -142,14 +157,14 @@ fn format_without_server(
 pub fn format_active_document(
     store: &ProviderHandle<Workspace>,
     formatter: Formatter,
-    tab_spaces: usize,
+    style: FormatStyle,
 ) {
     let Some((document, lsp)) = store.read().active_document_for_format() else {
         return;
     };
     let store = store.clone();
     let name = document.name.clone();
-    format_document(document, lsp, formatter, tab_spaces, move |result| {
+    format_document(document, lsp, formatter, style, move |result| {
         store.update(|space| space.report_format(&name, result));
     });
 }

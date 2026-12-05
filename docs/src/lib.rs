@@ -4,3 +4,4 @@
 pub mod doc_comments;
 pub mod fonts;
 pub mod markdown;
+pub mod markdown_format;
