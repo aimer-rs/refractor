@@ -5,7 +5,7 @@ edition.workspace = true
 description = "A code editor built with the Aimer framework"
 
 [patch."https://github.com/aimer-rs/aimer.git"]
-aimer = { path = "../aimer" }
+# aimer = { path = "../aimer" }
 
 # The app is this package: it owns `main.rs`, the registration of its fonts, and what the native builds in `builds/` link
 # (`librefractor`). Everything else lives in the crates of the folders beside `src/`, one for each responsibility; the
