@@ -1,5 +1,7 @@
-mod fonts;
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+
+mod fonts;
 use std::borrow::Cow;
 
 use aimer::console::info;
@@ -21,7 +23,9 @@ fn main() {
     let mut window_attr = WindowAttr::new()
         .title("Refractor")
         .inner_size(1100, 720)
-        .min_inner_size(640, 400);
+        .min_inner_size(640, 400)
+        .extend_into_titlebar(cfg!(target_os = "windows"))
+        .titlebar_drag_height(AppShell::TITLEBAR_HEIGHT);
 
     if !workspace_path.is_empty() {
         let remember_key = format!(

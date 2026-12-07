@@ -10,3 +10,4 @@ pub mod progress_bar;
 pub mod progress_text;
 pub mod rule;
 pub mod spinner;
+pub mod window_caption_buttons;
