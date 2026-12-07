@@ -8,8 +8,8 @@ input = "8ea197a2e8d86cb8876184906b88cfca3db9ee701b7af10dc9aadf411a4ac415"
 output = "5b9a2dc3c40ab7379c7bc007ee6312ae076a82638a7bc839b08b855ac14b05c7"
 
 [steps."icons:windows"]
-input = "fba4501803ac66e5669af7b25a14204407afd1caf42f38674c974fa21ec6f819"
-output = "4cb2fdecf9aec374c307f230228c9be5c66fe33a6b4b6ae061966485d0eee9e1"
+input = "c3a7aca38b70b9cd995c70a696fd2b3aedf13f0950ec138cb2aa9185e6db44ef"
+output = "569e36aa23c95b8de54d7e9edb75fe222783b3cc7c2c211a0f8ebf313117fa33"
 
 [steps."sync:builds/macos/annote/Info.plist"]
 input = "8cf25d96fa45af5d6b2bcb09af1c846256435c5593cd964d1d7c382f1af31ca5"

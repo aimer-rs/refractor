@@ -19,9 +19,9 @@ use refractor_workspace::workspace::{SidePanelTab, Workspace, toggle_git_panel};
 
 /// How tall the header is: the same as the row of tabs beside it, so the two line up.
 pub const HEADER_HEIGHT: u32 = 42;
-/// The window's buttons (close, minimise, zoom) are drawn over the left of the header; the name
-/// starts after them.
-const WINDOW_BUTTONS: u32 = 84;
+/// On macOS, the window's traffic-light buttons sit on the left of the header; on other platforms
+/// (such as Windows, where caption controls live at the top-right), the header uses a regular inset.
+const HEADER_LEFT_INSET: u32 = if cfg!(target_os = "macos") { 84 } else { 10 };
 
 /// The left side: switches between the file tree (`CmdOrCtrl+1`) and the Git panel (`CmdOrCtrl+2`).
 #[derive(Clone, StatelessWidget)]
@@ -39,7 +39,7 @@ impl StatelessWidget for SidePanel {
                 Container::new()
                     .width(Dimension::Percent(100.0))
                     .height(Tab::HEIGHT_WITH_PADDING)
-                    .padding(pad(6, 10, 6, WINDOW_BUTTONS))
+                    .padding(pad(6, 10, 6, HEADER_LEFT_INSET))
                     .decoration(
                         BoxBorder::new().bottom(
                             BorderSlice::new()
