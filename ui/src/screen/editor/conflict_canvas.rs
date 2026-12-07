@@ -14,9 +14,10 @@ use crate::screen::editor::diff_canvas::{
 };
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_paint::{
-    append_colored_path, draw_line_number, draw_svg_paths, paint_code_line,
-    paint_inline_highlights, pt, span_y, sz, tpt,
+    SelectionRow, append_colored_path, draw_line_number, draw_svg_paths, paint_code_line,
+    paint_inline_highlights, paint_selection_row, pt, span_y, sz, tpt,
 };
+use crate::screen::editor::diff_selection::{DiffSelection, DiffSide};
 use crate::theme::CodeTheme;
 use refractor_base::settings::ThemeMode;
 use refractor_text::merge::{MergeModel, MergeRegion, MergeRegionKind, ResolutionState};
@@ -74,6 +75,58 @@ pub enum GutterAction {
     Revert,
 }
 
+impl GutterAction {
+    /// What pressing it in the `side` pane does, as its tooltip says.
+    pub fn tooltip(self, side: GutterSide) -> &'static str {
+        match (self, side) {
+            (Self::Accept, GutterSide::Left) => "Accept Ours",
+            (Self::Accept, GutterSide::Right) => "Accept Theirs",
+            (Self::AcceptBoth, GutterSide::Left) => "Accept Both, Ours First",
+            (Self::AcceptBoth, GutterSide::Right) => "Accept Both, Theirs First",
+            (Self::Revert, _) => "Revert to Base",
+        }
+    }
+}
+
+/// The chip the action glyphs of a change sit on.
+struct ActionChip;
+
+impl ActionChip {
+    /// Room left of the first glyph and right of the last.
+    const PAD: f32 = 2.0;
+    const RADIUS: f32 = 4.0;
+}
+
+/// The tooltip of a hovered action glyph: the look of the diff view's toolbar tooltips, painted by
+/// the pane so that it stays beside its glyph while the pane scrolls.
+struct GlyphTooltip;
+
+impl GlyphTooltip {
+    const FONT_SIZE: f32 = 11.0;
+    const HEIGHT: f32 = 22.0;
+    const PAD_X: f32 = 8.0;
+    /// The average advance of a character of the tooltip's font.
+    const CHAR_WIDTH: f32 = 6.0;
+    /// Between the glyph and the tooltip, and between the tooltip and the pane's edges.
+    const GAP: f32 = 4.0;
+    const RADIUS: f32 = 6.0;
+
+    /// Where a tooltip `width` wide goes for the glyph at `glyph`, in a pane `pane_width` wide:
+    /// above the glyph with its right edge on the glyph's, below the glyph when there is no room
+    /// above, and moved in from the left edge when it is wider than the room before the glyph.
+    fn place(glyph: Rect, width: f32, pane_width: f32) -> Rect {
+        let right = (glyph.x + glyph.width).min(pane_width - Self::GAP);
+        let x = (right - width).max(Self::GAP);
+        let above = glyph.y - Self::GAP - Self::HEIGHT;
+        let y = if above >= 0.0 {
+            above
+        } else {
+            glyph.y + glyph.height + Self::GAP
+        };
+        Rect::new(x, y, width, Self::HEIGHT)
+    }
+}
+
 /// Theme-aware surface colors for the 3-pane conflict resolver, sharing the exact palette of
 /// [`DiffColors`] so diff and conflict highlights look identical across both views.
 #[derive(Clone, Copy)]
@@ -129,6 +182,19 @@ impl MergeColors {
             MergeRegionKind::RightOnly => Some(self.diff.added_inline),
             MergeRegionKind::BothSame => Some(self.diff.added_inline),
         }
+    }
+
+    /// The opaque chip the action glyphs of `region` sit on in a side pane: the band as it is seen
+    /// over `editor`, with the band's word-highlight tint on top, so it is the band's own hue, a
+    /// step stronger, and hides the code under it. `None` for a run with no band.
+    pub fn chip_bg(&self, region: &MergeRegion, editor: Color) -> Option<Color> {
+        let over = |base: Color, tint: Color| {
+            let (_, _, _, alpha) = tint.to_rgba();
+            base.blend(tint.with_alpha(1.0), alpha as f32 / 255.0)
+        };
+        let line = self.line_bg(region)?;
+        let inline = self.inline_bg(region).unwrap_or(line);
+        Some(over(over(editor.with_alpha(1.0), line), inline))
     }
 
     pub fn band_bg(&self, region: &MergeRegion) -> Option<Color> {
@@ -240,8 +306,8 @@ pub fn hit_test_pane_actions(
 ///
 /// Code starts directly at [`CODE_PAD_LEFT`] (line numbers live inside the adjacent bridge
 /// gutters), with full-width colored highlight bands, horizontally-scrollable syntax-highlighted
-/// code + inline word-level diff highlights, and borderless action glyphs floating on top of the
-/// colored highlight (low opacity at rest, full opacity on hover).
+/// code + inline word-level diff highlights, the selected text, and the action glyphs of each change
+/// on a chip over the code (with the tooltip of the one under the pointer).
 pub struct MergeSidePanePainter {
     /// The `Result` pane's scroller, read when painting; see [`result_scroll_y`].
     pub scroll_live: ScrollController,
@@ -257,6 +323,8 @@ pub struct MergeSidePanePainter {
     /// The `Result` pane's sideways scroller, read when painting; see [`result_scroll_x`].
     pub scroll_x_live: ScrollController,
     pub hovered: Option<(GutterSide, usize, GutterAction)>,
+    /// The text selected, painted when it is in this pane.
+    pub selection: Option<DiffSelection>,
 }
 
 impl CanvasPainter for MergeSidePanePainter {
@@ -336,7 +404,36 @@ impl CanvasPainter for MergeSidePanePainter {
             }
         }
 
-        // 2. Horizontally-scrollable syntax-highlighted code.
+        // 2. The selection, on the lines in view, under the code as the diff view paints it.
+        let side = match self.side {
+            GutterSide::Left => DiffSide::Left,
+            GutterSide::Right => DiffSide::Right,
+        };
+        if let Some(selection) = self.selection.filter(|selection| selection.side == side) {
+            let (start, end) = selection.ordered();
+            for line_idx in start.row.max(first)..=end.row.min(last.saturating_sub(1)) {
+                let Some(line) = lines.get(line_idx) else {
+                    break;
+                };
+                paint_selection_row(
+                    canvas,
+                    &self.theme,
+                    line_h,
+                    char_w,
+                    (start, end),
+                    SelectionRow {
+                        row: line_idx,
+                        line,
+                        prev: line_idx.checked_sub(1).and_then(|prev| lines.get(prev)).map(String::as_str),
+                        next: lines.get(line_idx + 1).map(String::as_str),
+                        base_x: code_x,
+                        y: ((line_idx as f32 - top_row) * line_h).round(),
+                    },
+                );
+            }
+        }
+
+        // 3. Horizontally-scrollable syntax-highlighted code.
         for line_idx in first..last {
             let line = &lines[line_idx];
             if line.is_empty() {
@@ -362,22 +459,40 @@ impl CanvasPainter for MergeSidePanePainter {
             );
         }
 
-        // 3. Borderless inline action glyphs (`»` / `«`, `+`, `×`) floating on top of the colored
-        // highlight at lower resting opacity (0.38) and full opacity (1.0) on hover.
+        // 4. The action glyphs (`»` / `«`, `+`, `×`) of each change, on a chip of the band's own
+        // hue, a step stronger, that hides the code under them: found at a glance on any line.
         let ui_family = fonts::ui_family();
         let vh = size.height;
+        let mut hovered_glyph = None;
         for region in &model.regions {
             if !region.is_change() {
                 continue;
             }
-            for (action, rect) in
-                pane_action_rects(self.side, region, size.width, top_row, line_h)
-            {
-                if rect.y + rect.height < -4.0 || rect.y > vh + 4.0 {
-                    continue;
-                }
+            let rects = pane_action_rects(self.side, region, size.width, top_row, line_h);
+            let (Some((_, first)), Some((_, last))) = (rects.first(), rects.last()) else {
+                continue;
+            };
+            if first.y + first.height < -4.0 || first.y > vh + 4.0 {
+                continue;
+            }
+            if let Some(chip) = self.colors.chip_bg(region, self.theme.editor) {
+                canvas.fill_rect_with_border(
+                    Rect::new(
+                        first.x - ActionChip::PAD,
+                        first.y + 1.0,
+                        last.x + last.width - first.x + 2.0 * ActionChip::PAD,
+                        (first.height - 2.0).max(2.0),
+                    ),
+                    chip.into(),
+                    [ActionChip::RADIUS; 4],
+                    0.0,
+                    chip.into(),
+                );
+            }
+            for (action, rect) in rects {
                 let is_hovered = self.hovered == Some((self.side, region.id, action));
                 if is_hovered {
+                    hovered_glyph = Some((action, rect));
                     canvas.fill_color_rect(
                         pt(rect.x, rect.y + 1.0),
                         sz(rect.width, (rect.height - 2.0).max(2.0)),
@@ -387,9 +502,9 @@ impl CanvasPainter for MergeSidePanePainter {
                 let fg = if is_hovered {
                     Color::WHITE
                 } else if region.is_unresolved_conflict() && action == GutterAction::Accept {
-                    self.theme.marker.with_alpha(0.55)
+                    self.theme.marker
                 } else {
-                    self.theme.text.with_alpha(0.38)
+                    self.theme.text
                 };
                 let glyph = match (self.side, action) {
                     (GutterSide::Left, GutterAction::Accept) => "\u{00BB}",  // »
@@ -417,7 +532,46 @@ impl CanvasPainter for MergeSidePanePainter {
             }
         }
 
+        // 5. The hovered glyph's tooltip, last, over the code.
+        if let Some((action, glyph)) = hovered_glyph {
+            self.paint_tooltip(canvas, action.tooltip(self.side), glyph, size.width);
+        }
+
         canvas.pop_clip();
+    }
+}
+
+impl MergeSidePanePainter {
+    fn paint_tooltip(&self, canvas: &Canvas, label: &str, glyph: Rect, pane_width: f32) {
+        let family = fonts::ui_family();
+        // A painter's canvas cannot measure text, so the width is the diff toolbar's estimate for its
+        // tooltips (6 per character at this size); the label is centered, so the padding absorbs
+        // what the estimate misses.
+        let text_width = label.chars().count() as f32 * GlyphTooltip::CHAR_WIDTH;
+        let pill = GlyphTooltip::place(glyph, text_width + 2.0 * GlyphTooltip::PAD_X, pane_width);
+        canvas.fill_rect_with_border(
+            pill,
+            self.theme.bar.into(),
+            [GlyphTooltip::RADIUS; 4],
+            1.0,
+            self.theme.divider.into(),
+        );
+        let baseline = pill.y + (pill.height + GlyphTooltip::FONT_SIZE * 0.72) * 0.5;
+        canvas.draw_text_styled(
+            label.to_owned(),
+            tpt(pill.x, baseline),
+            GlyphTooltip::FONT_SIZE,
+            self.theme.text.into(),
+            Some(pill.width),
+            Some(pill.height),
+            TextOverflowMode::Clip,
+            TextHorizontalAlign::Center,
+            family,
+            FontStyle::Normal,
+            400,
+            None,
+            true,
+        );
     }
 }
 
@@ -689,5 +843,61 @@ mod tests {
             hit_test_pane_actions(&model, GutterSide::Left, pane_w, 0.0, line_h, 100.0, 28.0),
             None
         );
+    }
+
+    #[test]
+    fn the_chip_under_the_glyphs_is_an_opaque_stronger_shade_of_its_band() {
+        let theme = CodeTheme::dark();
+        let colors = MergeColors::for_theme(ThemeMode::Dark, &theme);
+        let model = MergeModel::compute(Some("a\nbase\nc\n"), "a\nours\nc\n", "a\ntheirs\nc\n");
+        let channels = |color: Color| color.to_rgba();
+        for region in &model.regions {
+            let Some(line) = colors.line_bg(region) else {
+                assert_eq!(colors.chip_bg(region, theme.editor), None, "an unchanged run has no chip");
+                continue;
+            };
+            let chip = colors.chip_bg(region, theme.editor).expect("a change has a chip");
+            let (r, g, b, a) = channels(chip);
+            assert_eq!(a, 255, "opaque, so the code under it does not show through");
+            // The band as it is seen: its tint over the editor.
+            let (er, eg, eb, _) = channels(theme.editor);
+            let (lr, lg, lb, la) = channels(line);
+            let seen = |e: u8, l: u8| e as f32 + (l as f32 - e as f32) * la as f32 / 255.0;
+            let distance = |x: (f32, f32, f32)| {
+                (x.0 - er as f32).abs() + (x.1 - eg as f32).abs() + (x.2 - eb as f32).abs()
+            };
+            let band = (seen(er, lr), seen(eg, lg), seen(eb, lb));
+            assert!(
+                distance((r as f32, g as f32, b as f32)) > distance(band),
+                "a step stronger than the band, so the chip is seen on it"
+            );
+        }
+        // An open conflict is red: the chip keeps the band's hue.
+        let conflict = model.regions.iter().find(|r| r.is_unresolved_conflict()).expect("a conflict");
+        let (r, g, b, _) = channels(colors.chip_bg(conflict, theme.editor).expect("a chip"));
+        assert!(r > g && r > b, "red, as its band: {r} {g} {b}");
+    }
+
+    #[test]
+    fn each_glyph_says_what_it_takes_from_its_own_side() {
+        assert_eq!(GutterAction::Accept.tooltip(GutterSide::Left), "Accept Ours");
+        assert_eq!(GutterAction::Accept.tooltip(GutterSide::Right), "Accept Theirs");
+        assert_eq!(GutterAction::AcceptBoth.tooltip(GutterSide::Left), "Accept Both, Ours First");
+        assert_eq!(GutterAction::AcceptBoth.tooltip(GutterSide::Right), "Accept Both, Theirs First");
+        assert_eq!(GutterAction::Revert.tooltip(GutterSide::Right), "Revert to Base");
+    }
+
+    #[test]
+    fn a_glyph_tooltip_sits_above_its_glyph_and_stays_inside_the_pane() {
+        let glyph = Rect::new(256.0, 100.0, 18.0, 20.0);
+        let above = GlyphTooltip::place(glyph, 120.0, 300.0);
+        assert_eq!((above.x, above.y), (154.0, 74.0), "right edge on the glyph's, 4 above it");
+        assert_eq!((above.width, above.height), (120.0, GlyphTooltip::HEIGHT));
+
+        let at_top = GlyphTooltip::place(Rect::new(256.0, 10.0, 18.0, 20.0), 120.0, 300.0);
+        assert_eq!(at_top.y, 34.0, "no room above the first line: below it");
+
+        let narrow = GlyphTooltip::place(Rect::new(60.0, 100.0, 18.0, 20.0), 120.0, 100.0);
+        assert_eq!(narrow.x, 4.0, "wider than the room before the glyph: from the pane's left edge");
     }
 }

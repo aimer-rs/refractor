@@ -60,11 +60,17 @@ impl DiffSelection {
 
     /// Extracts the selected UTF-8 text from `data`, joining lines with `\n`.
     pub fn extract_text(self, data: &DiffRenderData) -> String {
+        self.text_of(pane_row_count(data, self.side), |row| row_text(data, self.side, row))
+    }
+
+    /// Extracts the selected text of a pane of `row_count` rows whose row `row` reads
+    /// `row_text(row)` (`None` for a row with no text, which is skipped), joining lines with `\n`.
+    /// Only the selected rows are read.
+    pub fn text_of<'a>(self, row_count: usize, row_text: impl Fn(usize) -> Option<&'a str>) -> String {
         if self.is_empty() {
             return String::new();
         }
         let (start, end) = self.ordered();
-        let row_count = pane_row_count(data, self.side);
         if row_count == 0 || start.row >= row_count {
             return String::new();
         }
@@ -73,7 +79,7 @@ impl DiffSelection {
         let mut first_emitted = true;
 
         for row in start.row..=last_row {
-            let Some(line) = row_text(data, self.side, row) else {
+            let Some(line) = row_text(row) else {
                 continue;
             };
             if !first_emitted {
@@ -100,11 +106,17 @@ impl DiffSelection {
     /// Creates a selection spanning the entire active pane.
     pub fn select_all(side: DiffSide, data: &DiffRenderData) -> Option<Self> {
         let count = pane_row_count(data, side);
-        if count == 0 {
-            return None;
-        }
-        let last_row = count - 1;
-        let last_len = row_text(data, side, last_row).map(str::len).unwrap_or(0);
+        let last_len = count
+            .checked_sub(1)
+            .and_then(|last| row_text(data, side, last))
+            .map_or(0, str::len);
+        Self::all_of(side, count, last_len)
+    }
+
+    /// A selection of the whole of a pane of `row_count` rows whose last is `last_len` bytes long,
+    /// or `None` for a pane with no rows.
+    pub fn all_of(side: DiffSide, row_count: usize, last_len: usize) -> Option<Self> {
+        let last_row = row_count.checked_sub(1)?;
         Some(Self {
             side,
             anchor: DiffPos { row: 0, byte: 0 },
@@ -113,6 +125,71 @@ impl DiffSelection {
                 byte: last_len,
             },
         })
+    }
+}
+
+impl DiffSelection {
+    /// The selection a press at `pos` of `side` makes, `click_count` times in a row: a caret for one
+    /// (or, with `shift`, `prev` stretched to `pos` when it is on the same side), the word at `pos`
+    /// for two, and the whole of the row for three. `line` is the text of the pressed row.
+    pub fn pressed(
+        side: DiffSide,
+        pos: DiffPos,
+        click_count: u8,
+        shift: bool,
+        prev: Option<Self>,
+        line: &str,
+    ) -> Self {
+        let on_row = |range: Range<usize>| Self {
+            side,
+            anchor: DiffPos {
+                row: pos.row,
+                byte: range.start,
+            },
+            focus: DiffPos {
+                row: pos.row,
+                byte: range.end,
+            },
+        };
+        match click_count {
+            2 => on_row(word_range_at(line, pos.byte)),
+            3 => on_row(0..line.len()),
+            _ => match prev {
+                Some(prev) if shift && prev.side == side => Self {
+                    side,
+                    anchor: prev.anchor,
+                    focus: pos,
+                },
+                _ => Self {
+                    side,
+                    anchor: pos,
+                    focus: pos,
+                },
+            },
+        }
+    }
+
+    /// The selection a drag to `pos` of `side` makes of this one, or `None` when the drag is on the
+    /// other side (it started in another pane).
+    pub fn dragged(self, side: DiffSide, pos: DiffPos) -> Option<Self> {
+        (self.side == side).then_some(Self {
+            side,
+            anchor: self.anchor,
+            focus: pos,
+        })
+    }
+}
+
+/// What a [`DiffPointerLayer`] asks of the pane under it: what is at a point.
+pub trait PointerHit {
+    /// Hit-tests viewport-local `local` in a viewport `viewport` large. When `constrain_side` is
+    /// `Some(side)`, the point is taken in that side's code (used while drag-selecting).
+    fn hit_test(&self, local: Vec2d, viewport: ResolvedSize, constrain_side: Option<DiffSide>) -> HitTarget;
+}
+
+impl PointerHit for HitContext {
+    fn hit_test(&self, local: Vec2d, viewport: ResolvedSize, constrain_side: Option<DiffSide>) -> HitTarget {
+        HitContext::hit_test(self, local, viewport, constrain_side)
     }
 }
 
@@ -399,14 +476,14 @@ pub struct DiffPointerState {
 /// word selection, triple-click line selection, collapsed-banner expansion, and right-click
 /// context menu — while letting all scroll events pass through untouched.
 pub struct DiffPointerLayer {
-    hit: Rc<HitContext>,
+    hit: Rc<dyn PointerHit>,
     state: Rc<DiffPointerState>,
     on_action: Rc<dyn Fn(DiffPointerAction)>,
 }
 
 impl DiffPointerLayer {
     pub fn new(
-        hit: Rc<HitContext>,
+        hit: Rc<dyn PointerHit>,
         state: Rc<DiffPointerState>,
         on_action: impl Fn(DiffPointerAction) + 'static,
     ) -> Self {
@@ -441,7 +518,7 @@ struct ClickMemory {
 }
 
 struct RawDiffPointerLayer {
-    hit: Rc<HitContext>,
+    hit: Rc<dyn PointerHit>,
     state: Rc<DiffPointerState>,
     on_action: Rc<dyn Fn(DiffPointerAction)>,
     child: AnyElement,
@@ -682,6 +759,53 @@ mod tests {
     use super::*;
     use refractor_text::diff::FileDiff;
     use std::collections::HashSet;
+
+    fn at(row: usize, byte: usize) -> DiffPos {
+        DiffPos { row, byte }
+    }
+
+    #[test]
+    fn a_press_makes_a_caret_a_word_or_a_row_and_shift_stretches_on_its_own_side() {
+        let line = "let value_25 = compute(25);";
+        let caret = DiffSelection::pressed(DiffSide::Left, at(3, 6), 1, false, None, line);
+        assert_eq!((caret.anchor, caret.focus), (at(3, 6), at(3, 6)));
+
+        let word = DiffSelection::pressed(DiffSide::Left, at(3, 6), 2, false, None, line);
+        assert_eq!((word.anchor, word.focus), (at(3, 4), at(3, 12)), "value_25");
+
+        let row = DiffSelection::pressed(DiffSide::Left, at(3, 6), 3, false, None, line);
+        assert_eq!((row.anchor, row.focus), (at(3, 0), at(3, line.len())));
+
+        let stretched = DiffSelection::pressed(DiffSide::Left, at(5, 2), 1, true, Some(caret), "x");
+        assert_eq!((stretched.anchor, stretched.focus), (at(3, 6), at(5, 2)));
+
+        let elsewhere = DiffSelection::pressed(DiffSide::Right, at(5, 2), 1, true, Some(caret), "x");
+        assert_eq!((elsewhere.anchor, elsewhere.focus), (at(5, 2), at(5, 2)), "shift on the other side starts anew");
+    }
+
+    #[test]
+    fn a_drag_moves_the_focus_on_its_own_side_only() {
+        let caret = DiffSelection::pressed(DiffSide::Left, at(1, 2), 1, false, None, "abcd");
+        let dragged = caret.dragged(DiffSide::Left, at(4, 0)).expect("same side");
+        assert_eq!((dragged.anchor, dragged.focus), (at(1, 2), at(4, 0)));
+        assert_eq!(caret.dragged(DiffSide::Right, at(4, 0)), None);
+    }
+
+    #[test]
+    fn the_text_of_a_selection_reads_only_its_rows_and_skips_those_with_none() {
+        let rows = ["zero", "one", "two", "three"];
+        let read = std::cell::RefCell::new(Vec::new());
+        let row_text = |row: usize| {
+            read.borrow_mut().push(row);
+            (row != 2).then(|| rows[row])
+        };
+        let sel = DiffSelection { side: DiffSide::Left, anchor: at(3, 3), focus: at(1, 1) };
+        assert_eq!(sel.text_of(rows.len(), row_text), "ne\nthr");
+        assert_eq!(*read.borrow(), vec![1, 2, 3]);
+        assert_eq!(DiffSelection::all_of(DiffSide::Left, 0, 0), None);
+        let all = DiffSelection::all_of(DiffSide::Right, 4, 5).expect("rows");
+        assert_eq!((all.anchor, all.focus), (at(0, 0), at(3, 5)));
+    }
 
     fn sample_render() -> DiffRenderData {
         let diff = FileDiff::compute("fn alpha() {\n    let x = 1;\n}\n", "fn beta() {\n    let x = 2;\n}\n");

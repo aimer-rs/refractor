@@ -19,7 +19,8 @@ use refractor_base::settings::ThemeMode;
 use crate::fonts;
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_paint::{
-    append_colored_path, draw_svg_paths, measure_prefix, paint_code_line, paint_inline_highlights,
+    SelectionRow, append_colored_path, draw_svg_paths, paint_code_line,
+    paint_inline_highlights, paint_selection_row,
     pt, span_y, sz, tpt,
 };
 use crate::screen::editor::diff_selection::{DiffSelection, DiffSide};
@@ -34,8 +35,6 @@ pub const UNIFIED_GUTTER_WIDTH: f32 = 96.0;
 pub(crate) const CODE_PAD_LEFT: f32 = 10.0;
 /// JetBrains Mono advance width per em (600 / 1000).
 pub(crate) const MONO_ADVANCE_RATIO: f32 = 0.6;
-/// Corner radius for text selection rectangles, matching [`super::pane::EditorPane`].
-const SELECTION_RADIUS: f32 = 4.0;
 
 /// Diff-specific surface tints for dark and light themes.
 #[derive(Clone, Copy)]
@@ -774,8 +773,7 @@ impl DiffCanvasPainter {
         canvas.pop_clip();
     }
 
-    /// Paints the active text selection rectangle with rounded outer corners (matching
-    /// `EditorPane::SELECTION_RADIUS`), or a collapsed caret bar on single click.
+    /// Paints the active text selection on `row_idx` of `side`, as [`paint_selection_row`] does.
     #[allow(clippy::too_many_arguments)]
     fn paint_row_selection(
         &self,
@@ -787,105 +785,25 @@ impl DiffCanvasPainter {
         y: f32,
         char_w: f32,
     ) {
-        let Some(sel) = self.selection else {
+        let Some(sel) = self.selection.filter(|sel| sel.side == side) else {
             return;
         };
-        if sel.side != side {
-            return;
-        }
-        let (start, end) = sel.ordered();
-        if row_idx < start.row || row_idx > end.row {
-            return;
-        }
-        if sel.is_empty() {
-            let byte = start.byte.min(line.len());
-            let x = base_x + measure_prefix(line, byte, char_w);
-            canvas.fill_color_rect(
-                pt(x, y + 2.0),
-                sz(1.5, (self.line_height - 4.0).max(2.0)),
-                self.theme.marker,
-            );
-            return;
-        }
-        let Some((x0, x1)) = self.selection_span_x(side, row_idx, line, base_x, char_w, start, end)
-        else {
-            return;
-        };
-
-        let r = SELECTION_RADIUS;
-        let prev_span = row_idx.checked_sub(1).and_then(|prev| {
-            let prev_line = crate::screen::editor::diff_selection::row_text(&self.data, side, prev)?;
-            self.selection_span_x(side, prev, prev_line, base_x, char_w, start, end)
-        });
-        let next_span = crate::screen::editor::diff_selection::row_text(&self.data, side, row_idx + 1)
-            .and_then(|next_line| {
-                self.selection_span_x(side, row_idx + 1, next_line, base_x, char_w, start, end)
-            });
-
-        let tl = match prev_span {
-            None => r,
-            Some((px0, _)) if x0 < px0 - 0.5 => r,
-            _ => 0.0,
-        };
-        let tr = match prev_span {
-            None => r,
-            Some((_, px1)) if x1 > px1 + 0.5 => r,
-            _ => 0.0,
-        };
-        let bl = match next_span {
-            None => r,
-            Some((nx0, _)) if x0 < nx0 - 0.5 => r,
-            _ => 0.0,
-        };
-        let br = match next_span {
-            None => r,
-            Some((_, nx1)) if x1 > nx1 + 0.5 => r,
-            _ => 0.0,
-        };
-
-        let y0 = y.round();
-        let y1 = (y + self.line_height).round();
-        canvas.fill_rect_styled(
-            Rect::new(x0, y0, x1 - x0, (y1 - y0).max(1.0)),
-            self.theme.selection.with_alpha(0.13).into(),
-            [tl, tr, br, bl],
-            [0.0; 4],
-            Color::Transparent.into(),
-            [0.0; 4],
-            Color::Transparent.into(),
+        let row_text = crate::screen::editor::diff_selection::row_text;
+        paint_selection_row(
+            canvas,
+            &self.theme,
+            self.line_height,
+            char_w,
+            sel.ordered(),
+            SelectionRow {
+                row: row_idx,
+                line,
+                prev: row_idx.checked_sub(1).and_then(|prev| row_text(&self.data, side, prev)),
+                next: row_text(&self.data, side, row_idx + 1),
+                base_x,
+                y,
+            },
         );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn selection_span_x(
-        &self,
-        _side: DiffSide,
-        row_idx: usize,
-        line: &str,
-        base_x: f32,
-        char_w: f32,
-        start: crate::screen::editor::diff_selection::DiffPos,
-        end: crate::screen::editor::diff_selection::DiffPos,
-    ) -> Option<(f32, f32)> {
-        if row_idx < start.row || row_idx > end.row {
-            return None;
-        }
-        let s_byte = if row_idx == start.row {
-            start.byte.min(line.len())
-        } else {
-            0
-        };
-        let e_byte = if row_idx == end.row {
-            end.byte.min(line.len())
-        } else {
-            line.len()
-        };
-        let x0 = base_x + measure_prefix(line, s_byte, char_w);
-        let mut x1 = base_x + measure_prefix(line, e_byte, char_w);
-        if row_idx < end.row {
-            x1 += char_w;
-        }
-        (x1 > x0).then_some((x0, x1))
     }
 
     #[allow(clippy::too_many_arguments)]

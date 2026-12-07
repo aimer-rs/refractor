@@ -16,11 +16,15 @@ use aimer::canvas::FontStyle;
 use aimer::style::Theme;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BuildContext, Column, Container, CustomPaint, Dimension, Expanded, FocusNode,
+    AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
+    CustomPaint, Dimension, Expanded, FocusNode, Focusable,
     ProviderContext, ProviderHandle, Row, ScrollAxis, ScrollController,
-    Shortcuts, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Widget,
+    Shortcuts, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d,
+    Widget, ZeroSizedBox,
 };
 
+use crate::components::frame_watch::{Frame, FrameWatch};
+use crate::components::pad::pad;
 use crate::fonts;
 use crate::screen::editor::conflict_canvas::{
     GutterAction, GutterSide, MERGE_LEFT_GUTTER_WIDTH, MERGE_RIGHT_GUTTER_WIDTH, MergeColors,
@@ -28,13 +32,20 @@ use crate::screen::editor::conflict_canvas::{
 };
 use crate::screen::editor::conflict_feed::{Follow, Follower, Metrics, ViewFeed};
 use crate::screen::editor::conflict_panes::{
-    ResultPane, build_interactive_side_pane, build_result_pane, vertical_scroll_layer,
+    PaneSelecting, ResultPane, build_interactive_side_pane, build_result_pane, edit_as_text_item,
+    vertical_scroll_layer,
+};
+use crate::screen::editor::conflict_selection::{diff_side, pane_lines, select_all, selected_text};
+use crate::screen::editor::context_menu;
+use crate::screen::editor::diff_selection::{
+    DiffPointerAction, DiffPointerState, DiffSelection, DiffSide,
 };
 use crate::screen::editor::conflict_scroll::attach_scroll_sync;
 use crate::screen::editor::conflict_toolbar::{
     ConflictToolbarActions, conflict_subheader, conflict_toolbar,
 };
 use crate::screen::editor::diff_canvas::{DiffRenderData, MONO_ADVANCE_RATIO};
+use crate::screen::editor::diff_toolbar::{TOOLBAR_HEIGHT, tooltip_pill};
 use crate::screen::editor::diff_highlight::{LineToken, highlight_lines};
 use crate::screen::editor::diff_view::pulse_intensity;
 use crate::theme::CodeTheme;
@@ -42,7 +53,8 @@ use refractor_base::language::Language;
 use refractor_base::settings::{Settings, ThemeMode};
 use refractor_text::merge::MergeModel;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
-use refractor_workspace::workspace::{Workspace, notifier, refresh_status};
+use refractor_git as git;
+use refractor_workspace::workspace::{Workspace, notifier, open_git_commit, refresh_status};
 
 /// Line height multiplier of JetBrains Mono, used until [`LineHeightProbe`] has measured the real one.
 const MERGE_LINE_HEIGHT_RATIO: f32 = 1.32;
@@ -90,6 +102,12 @@ struct ConflictViewState {
     pulse_controller: AnimationController,
     left_ptr: Rc<Cell<Vec2d>>,
     left_frame: Rc<Cell<(Vec2d, Vec2d)>>,
+    /// The drag and click memory of the selection in `Ours` and in `Theirs`, kept across rebuilds.
+    left_pointer: Rc<DiffPointerState>,
+    right_pointer: Rc<DiffPointerState>,
+    /// The focus of the `Ours` and `Theirs` panes, which their Copy and Select All keys follow: a
+    /// press in either takes it from the `Result` text.
+    panes_focus: FocusNode,
     right_ptr: Rc<Cell<Vec2d>>,
     right_frame: Rc<Cell<(Vec2d, Vec2d)>>,
     ours_tokens: Rc<Vec<Vec<LineToken>>>,
@@ -144,6 +162,9 @@ impl State<ConflictView> for ConflictViewState {
             pulse_controller: AnimationController::new(CONFLICT_PULSE_DURATION, curves::LINEAR),
             left_ptr: Rc::new(Cell::new(Vec2d::ZERO)),
             left_frame: Rc::new(Cell::new((Vec2d::ZERO, Vec2d::ZERO))),
+            left_pointer: Rc::default(),
+            right_pointer: Rc::default(),
+            panes_focus: FocusNode::new(),
             right_ptr: Rc::new(Cell::new(Vec2d::ZERO)),
             right_frame: Rc::new(Cell::new((Vec2d::ZERO, Vec2d::ZERO))),
             ours_tokens: Rc::new(Vec::new()),
@@ -412,7 +433,14 @@ impl State<ConflictView> for ConflictViewState {
                     res = space.apply_conflict_resolution(&rel_path, &abs_path, &final_text);
                 });
                 match res {
-                    Ok(()) => refresh_status(&store),
+                    Ok(()) => {
+                        refresh_status(&store);
+                        // The last conflict of a merge is staged: what is left is its commit, in the Git panel.
+                        let root = store.read().root.clone();
+                        if git::merge_in_progress(&root).is_some_and(|merge| merge.unresolved == 0) {
+                            open_git_commit(&store);
+                        }
+                    }
                     Err(err) => {
                         store.update(|space| space.notify_error(err));
                     }
@@ -420,28 +448,42 @@ impl State<ConflictView> for ConflictViewState {
             })
         };
 
-        // The toolbar shows how many conflicts are left, so it follows the counts: not every key.
+        // The toolbar shows how many conflicts are left, so it follows the counts (not every key), and
+        // words itself by its width.
         let toolbar = {
+            let step_file = |delta: isize| -> Rc<dyn Fn()> {
+                let store = store.clone();
+                Rc::new(move || store.update(|space| space.diff_step_file(delta)))
+            };
             let actions = ConflictToolbarActions {
                 on_prev_conflict: Rc::clone(&on_prev_conflict),
                 on_next_conflict: Rc::clone(&on_next_conflict),
                 on_accept_non_conflicting,
                 on_accept_all_left,
                 on_accept_all_right,
-                on_jump_to_source,
+                on_jump_to_source: Rc::clone(&on_jump_to_source),
+                on_prev_file: step_file(-1),
+                on_next_file: step_file(1),
                 on_apply,
+                on_width: {
+                    let feed = Rc::clone(&feed);
+                    Rc::new(move |width| feed.set_toolbar_width(width))
+                },
+                on_hover: {
+                    let feed = Rc::clone(&feed);
+                    Rc::new(move |tool, x| feed.hover_tool(tool, x))
+                },
             };
-            let store = store.clone();
             let (file_index, file_count) = (this.file_index, this.file_count);
-            Follower::new(&feed, Follow::COUNTS, move |view| {
+            Follower::new(&feed, Follow::COUNTS | Follow::LABELS, move |view| {
                 let (unresolved, total) = view.counts;
                 conflict_toolbar(
                     theme,
-                    store.clone(),
                     file_index,
                     file_count,
                     unresolved,
                     total,
+                    view.labels,
                     actions.clone(),
                 )
                 .boxed()
@@ -468,6 +510,88 @@ impl State<ConflictView> for ConflictViewState {
         //
         // Left pane (Ours - read-only CustomPaint with V+H scroll, and floating inline action
         // glyphs that brighten to full opacity on hover) and right pane (Theirs).
+        // The text of `Ours` and `Theirs` is selected as in the diff view, one pane at a time; Copy,
+        // Select All and Edit as Text are in its menu, and Copy and Select All on its keys.
+        let copy_selection: Rc<dyn Fn()> = {
+            let (feed, model) = (Rc::clone(&feed), Rc::clone(&this.model));
+            Rc::new(move || {
+                let Some(selection) = feed.view().selection else {
+                    return;
+                };
+                let text = selected_text(selection, &model.borrow());
+                if !text.is_empty() {
+                    let _ = aimer::native::clipboard::set_text(&text);
+                }
+            })
+        };
+        let select_all_in: Rc<dyn Fn(GutterSide)> = {
+            let (feed, model, focus) = (Rc::clone(&feed), Rc::clone(&this.model), this.panes_focus.clone());
+            Rc::new(move |side| {
+                focus.request_focus();
+                feed.set_selection(select_all(side, &model.borrow()));
+            })
+        };
+        let show_menu: Rc<dyn Fn(GutterSide, Vec2d)> = {
+            let feed = Rc::clone(&feed);
+            let focus = this.panes_focus.clone();
+            let (copy, all, edit) = (
+                Rc::clone(&copy_selection),
+                Rc::clone(&select_all_in),
+                Rc::clone(&on_jump_to_source),
+            );
+            Rc::new(move |side, pos| {
+                focus.request_focus();
+                let has_selection = feed
+                    .view()
+                    .selection
+                    .is_some_and(|selection| !selection.is_empty() && selection.side == diff_side(side));
+                let (copy, all) = (Rc::clone(&copy), Rc::clone(&all));
+                let items = vec![
+                    ContextMenuItem::new("Copy")
+                        .enabled(has_selection)
+                        .hint(if cfg!(target_os = "macos") { "\u{2318}C" } else { "Ctrl+C" })
+                        .on_select(move || copy()),
+                    ContextMenuItem::new("Select All")
+                        .hint(if cfg!(target_os = "macos") { "\u{2318}A" } else { "Ctrl+A" })
+                        .on_select(move || all(side)),
+                    edit_as_text_item(&edit),
+                ];
+                let _ = ContextMenu::new()
+                    .shape(ContextMenuShape::List)
+                    .style(context_menu::style(theme))
+                    .at(pos)
+                    .items(items)
+                    .show();
+            })
+        };
+        let on_pane_action: Rc<dyn Fn(GutterSide, DiffPointerAction)> = {
+            let (feed, model, focus) = (Rc::clone(&feed), Rc::clone(&this.model), this.panes_focus.clone());
+            Rc::new(move |pane, action| match action {
+                DiffPointerAction::Press {
+                    side,
+                    pos,
+                    click_count,
+                    shift,
+                } => {
+                    focus.request_focus();
+                    let selection = {
+                        let model = model.borrow();
+                        let line = pane_lines(&model, pane).get(pos.row).map_or("", String::as_str);
+                        DiffSelection::pressed(side, pos, click_count, shift, feed.view().selection, line)
+                    };
+                    feed.set_selection(Some(selection));
+                }
+                DiffPointerAction::Drag { side, pos } => {
+                    if let Some(dragged) = feed.view().selection.and_then(|cur| cur.dragged(side, pos)) {
+                        feed.set_selection(Some(dragged));
+                    }
+                }
+                DiffPointerAction::ContextMenu(pos) => show_menu(pane, pos),
+                // A press on a glyph is the glyph's, and keeps the selection; there is nothing folded.
+                DiffPointerAction::Clear | DiffPointerAction::ExpandBlock(_) => {}
+            })
+        };
+
         let side_pane = |side: GutterSide,
                          tokens: Rc<Vec<Vec<LineToken>>>,
                          scroll_y: ScrollController,
@@ -479,7 +603,12 @@ impl State<ConflictView> for ConflictViewState {
             let live_x = this.scroll_center_x.clone();
             let set_hovered = Rc::clone(&set_hovered);
             let apply_model_edit = Rc::clone(&apply_model_edit);
-            let follow = Follow::SCROLL | Follow::hover(side) | Follow::LAYOUT;
+            let on_action = Rc::clone(&on_pane_action);
+            let pointer = Rc::clone(match side {
+                GutterSide::Left => &this.left_pointer,
+                GutterSide::Right => &this.right_pointer,
+            });
+            let follow = Follow::SCROLL | Follow::hover(side) | Follow::LAYOUT | Follow::SELECTION;
             Follower::new(&feed, follow, move |view| {
                 build_interactive_side_pane(
                     side,
@@ -502,6 +631,11 @@ impl State<ConflictView> for ConflictViewState {
                     Rc::clone(&frame),
                     Rc::clone(&set_hovered),
                     Rc::clone(&apply_model_edit),
+                    PaneSelecting {
+                        selection: view.selection,
+                        pointer: Rc::clone(&pointer),
+                        on_action: Rc::clone(&on_action),
+                    },
                 )
             })
         };
@@ -579,6 +713,7 @@ impl State<ConflictView> for ConflictViewState {
             let scroll_y = this.scroll_y.clone();
             let feed_for_focus = Rc::clone(&feed);
             let follow_feed = Rc::clone(&feed);
+            let edit_as_text = Rc::clone(&on_jump_to_source);
             Follower::new(&feed, Follow::SIZE | Follow::FOCUS, move |view| {
                 build_result_pane(
                     &ResultPane {
@@ -594,6 +729,7 @@ impl State<ConflictView> for ConflictViewState {
                         font_size,
                         tab_spaces,
                         line_height,
+                        edit_as_text: Rc::clone(&edit_as_text),
                     },
                     &follow_feed,
                     view,
@@ -646,9 +782,51 @@ impl State<ConflictView> for ConflictViewState {
             .add_child(pulse_layer)
             .boxed();
 
+        // Copy and Select All of `Ours` and `Theirs`, while they have the focus: bound beside the
+        // `Result` text and not around it, which has its own.
+        let pane_keys = {
+            let (feed, copy, all) = (Rc::clone(&feed), Rc::clone(&copy_selection), Rc::clone(&select_all_in));
+            Shortcuts::new()
+                .bind_str("CmdOrCtrl+C", move || copy())
+                .bind_str("CmdOrCtrl+A", move || {
+                    let side = match feed.view().selection.map(|selection| selection.side) {
+                        Some(DiffSide::Right) => GutterSide::Right,
+                        _ => GutterSide::Left,
+                    };
+                    all(side)
+                })
+                .child(Focusable::new().node(this.panes_focus.clone()).child(ZeroSizedBox::new()))
+        };
+        // Zero-sized, at the top of the column: laid over the view, the focusable took every press
+        // and the `Result` text could not be focused.
+        let pane_keys = SizedBox::new().width(0.0).height(0.0).box_child(pane_keys);
+
+        // The hovered toolbar icon's tooltip, under it: the icon says where it is in the window, and
+        // the view where it is, so the tooltip lines up however wide the status before the icon is.
+        let view_frame: Frame = Rc::default();
+        let tooltip = {
+            let view_frame = Rc::clone(&view_frame);
+            Follower::new(&feed, Follow::TOOL, move |view| {
+                let Some((tool, icon_x)) = view.tool else {
+                    return ZeroSizedBox::new().boxed();
+                };
+                let left = view_frame.get().map_or(icon_x, |(start, _)| icon_x - start.x);
+                // Padding and not `Positioned`: the follower is the stack's child, and a
+                // `Positioned` below it is not placed by the stack.
+                Container::new()
+                    .padding(pad(TOOLBAR_HEIGHT + 4, 0, 0, left.max(4.0).round() as u32))
+                    .child(tooltip_pill(tool.tooltip(), tool.shortcut_hint(), theme))
+                    .boxed()
+            })
+        };
+
         let prev_file_store = store.clone();
         let next_file_store = store;
+        // F4 is the diff view's Jump to source key too. It is not CmdOrCtrl+Down, as the diff view
+        // also has: that moves the caret to the end of the file in the Result pane.
+        let edit_as_text = Rc::clone(&on_jump_to_source);
         Shortcuts::new()
+            .bind_str("F4", move || edit_as_text())
             .bind_str("Alt+Up", move || on_prev_conflict())
             .bind_str("Alt+Down", move || on_next_conflict())
             .bind_str("Alt+Left", move || {
@@ -657,15 +835,21 @@ impl State<ConflictView> for ConflictViewState {
             .bind_str("Alt+Right", move || {
                 next_file_store.update(|s| s.diff_step_file(1));
             })
-            .child(
-                Container::new().color(theme.editor).child(
-                    Column::new().children([
-                        toolbar.boxed(),
-                        subheader,
-                        Expanded::new().child(body).boxed(),
-                    ]),
-                ),
-            )
+            .child(FrameWatch::new(
+                view_frame,
+                Stack::new()
+                    .add_child(
+                        Container::new().color(theme.editor).child(
+                            Column::new().children([
+                                pane_keys.boxed(),
+                                toolbar.boxed(),
+                                subheader,
+                                Expanded::new().child(body).boxed(),
+                            ]),
+                        ),
+                    )
+                    .add_child(tooltip),
+            ))
     }
 }
 

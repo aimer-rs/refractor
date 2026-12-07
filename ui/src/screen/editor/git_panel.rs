@@ -1,6 +1,6 @@
 //! The Git tool panel in the left sidebar (`CmdOrCtrl+2`), modeled after IntelliJ IDEA's Commit & Push tool window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use aimer::events::element::NamedKey;
@@ -82,6 +82,7 @@ impl State<GitPanel> for GitPanelState {
         let unpushed = prompt.unpushed();
         let busy = prompt.is_busy();
         let error = prompt.error();
+        let merge = prompt.merge();
         let total = entries.len();
         let selected_count = entries.iter().filter(|e| e.selected).count();
         let all_selected = total > 0 && selected_count == total;
@@ -252,7 +253,11 @@ impl State<GitPanel> for GitPanelState {
         let commit_btn = {
             let (prompt, store) = (Rc::clone(&prompt), store.clone());
             sidebar_button(
-                if busy { "Working\u{2026}" } else { "Commit" },
+                match (busy, merge.is_some()) {
+                    (true, _) => "Working\u{2026}",
+                    (false, true) => "Commit Merge",
+                    (false, false) => "Commit",
+                },
                 theme.marker.darken(0.22),
                 theme.marker.darken(0.12),
                 None,
@@ -269,7 +274,11 @@ impl State<GitPanel> for GitPanelState {
         let commit_push_btn = {
             let (prompt, store) = (Rc::clone(&prompt), store.clone());
             sidebar_button(
-                "Commit & Push",
+                if merge.is_some() {
+                    "Commit Merge & Push"
+                } else {
+                    "Commit & Push"
+                },
                 Color::Transparent,
                 theme.hover,
                 Some(theme.divider),
@@ -283,14 +292,17 @@ impl State<GitPanel> for GitPanelState {
             )
         };
 
-        let mut commit_box: Vec<AnyWidget> = vec![
-            branch_bar.notype(),
+        let mut commit_box: Vec<AnyWidget> = vec![branch_bar.notype()];
+        if let Some(merge) = &merge {
+            commit_box.push(merge_line(merge.unresolved, theme).notype());
+        }
+        commit_box.push(
             SizedBox::new()
                 .width(Dimension::Percent(100.0))
                 .height(FIELD_HEIGHT)
                 .box_child(field)
                 .notype(),
-        ];
+        );
 
         commit_box.push(
             Padding::new()
@@ -332,6 +344,33 @@ impl State<GitPanel> for GitPanelState {
             commit_section.boxed(),
         ])
     }
+}
+
+/// What the commit section says while a merge waits for its commit: what is left, or that the commit ends it.
+fn merge_line(unresolved: usize, theme: CodeTheme) -> impl Widget {
+    let (label, color) = match unresolved {
+        0 => ("Merging: the commit records both parents".to_owned(), theme.marker),
+        1 => ("Merging: 1 file still has conflicts".to_owned(), theme.warning),
+        n => (format!("Merging: {n} files still have conflicts"), theme.warning),
+    };
+    Padding::new()
+        .padding(LayoutSpacing::horizontal(2))
+        .box_child(
+            Row::new()
+                .vertical_alignment(BoxAlignment::Center)
+                .gaps(LayoutSpacing::all(6))
+                .children(list![
+                    icon(Icons::GIT_MERGE, 13, color),
+                    Expanded::new().child(
+                        Text::new(label).text_style(
+                            fonts::ui()
+                                .font_size(11)
+                                .color(color)
+                                .text_overflow(TextOverflow::Ellipsis),
+                        ),
+                    ),
+                ]),
+        )
 }
 
 fn branch_transfer_count(glyph: &'static StaticSvg, count: usize, color: Color) -> impl Widget {
@@ -413,8 +452,13 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
         save_document(store, doc);
     }
 
+    // A merge is committed as a merge: the index as the merge left it, with both parents. The files
+    // selected are added to it, so none need be.
+    let merging = prompt.merge().is_some();
+    let commit: fn(&Path, &[PathBuf], &str) -> Result<String, String> =
+        if merging { git::commit_merge } else { git::commit };
     let files: Vec<PathBuf> = prompt.selected_files();
-    if files.is_empty() {
+    if files.is_empty() && !merging {
         prompt.set_error(Some("Select at least one file".to_owned()));
         return;
     }
@@ -437,7 +481,7 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
     );
 
     let Some(venus) = Venus::current() else {
-        match git::commit(&root, &files, &message) {
+        match commit(&root, &files, &message) {
             Ok(oid) => {
                 let short = oid[..7.min(oid.len())].to_owned();
                 prompt.clear_message();
@@ -462,7 +506,7 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
     venus.spawn(async move {
         let commit_root = root.clone();
         let res = blocking
-            .spawn_blocking(move || git::commit(&commit_root, &files, &message))
+            .spawn_blocking(move || commit(&commit_root, &files, &message))
             .await;
         match res {
             Ok(oid) => {
@@ -528,6 +572,8 @@ fn commit_failed(
     );
     prompt.set_busy(false);
     prompt.set_error(Some(err));
+    // The panel may have been behind the repository (a merge begun or ended outside the editor).
+    refresh_status(store);
 }
 
 fn submit_push(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>) {

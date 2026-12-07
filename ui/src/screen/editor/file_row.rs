@@ -499,7 +499,7 @@ impl FileRow {
                         // The reason a file could not be opened is in the workspace's message.
                         store.update(|space| {
                             space.select_entry(row.path.clone(), false);
-                            let _ = space.open(&row.path, notify);
+                            let _ = space.open_or_resolve(&row.path, notify);
                         });
                     }
                 }

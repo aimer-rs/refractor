@@ -36,6 +36,7 @@ use crate::theme::CodeTheme;
 use refractor_base::settings::Settings;
 use refractor_search::Match;
 use refractor_workspace::actions::{Action, ActionId};
+use refractor_workspace::git_command;
 use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
 use refractor_workspace::shell_complete::{self, Candidate, Word};
 use refractor_workspace::workspace::Workspace;
@@ -623,7 +624,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                             on_close();
                             run_action::run(&store, &settings, action);
                         } else if let Some(cmd) = state.chosen_command() {
-                            store.update(|space| space.run_command_in_terminal(&cmd));
+                            git_command::run_line(&store, &cmd);
                             on_close();
                         }
                     });
@@ -806,7 +807,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         true,
                         theme,
                         move || {
-                            run_store.update(|space| space.run_command_in_terminal(&cmd));
+                            git_command::run_line(&run_store, &cmd);
                             run_close();
                         },
                     ))
@@ -830,7 +831,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         this.selected == Some(idx),
                         theme,
                         move || {
-                            run_store.update(|space| space.run_command_in_terminal(&cmd));
+                            git_command::run_line(&run_store, &cmd);
                             run_close();
                         },
                     )

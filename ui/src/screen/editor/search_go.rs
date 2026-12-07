@@ -9,7 +9,7 @@ use std::rc::Rc;
 pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) {
     match &hit.target {
         Target::File { path, at: None } => {
-            let _ = space.open(path, notify);
+            let _ = space.open_or_resolve(path, notify);
         }
         Target::File {
             path,

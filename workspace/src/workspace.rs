@@ -1064,6 +1064,11 @@ impl Workspace {
         self.recent_commands = commands;
     }
 
+    /// Records `command` (trimmed) first among the recent Run Anything commands of this workspace.
+    pub fn remember_command(&mut self, command: &str) {
+        run_anything::record_recent(&mut self.recent_commands, command.trim(), MAX_RECENT_COMMANDS);
+    }
+
     /// Records `command` in the workspace's recent history, opens a new terminal tab rooted at the
     /// workspace directory, focuses the terminal panel, and executes `command`.
     pub fn run_command_in_terminal(&mut self, command: &str) {
@@ -1071,7 +1076,7 @@ impl Workspace {
         if trimmed.is_empty() {
             return;
         }
-        run_anything::record_recent(&mut self.recent_commands, trimmed, MAX_RECENT_COMMANDS);
+        self.remember_command(trimmed);
         self.terminal_open = true;
         match self.terminals.spawn(&self.root) {
             Ok(id) => {
@@ -1659,12 +1664,13 @@ pub fn refresh_status(handle: &ProviderHandle<Workspace>) {
     let blocking = venus.clone();
     venus.spawn(async move {
         let asked = root.clone();
-        let (status, changed, unpushed) = blocking
+        let (status, changed, unpushed, merge) = blocking
             .spawn_blocking(move || {
                 (
                     git::status_of(&asked),
                     git::changed_files(&asked).ok(),
                     git::unpushed_info(&asked).ok(),
+                    git::merge_in_progress(&asked),
                 )
             })
             .await;
@@ -1672,7 +1678,7 @@ pub fn refresh_status(handle: &ProviderHandle<Workspace>) {
             handle.update(|space| space.set_status(&root, status));
         }
         if let Some(changed) = changed {
-            prompt.set_snapshot(changed, unpushed);
+            prompt.set_snapshot(changed, unpushed, merge);
         }
     });
 }
@@ -1687,7 +1693,7 @@ pub fn refresh_git_panel(handle: &ProviderHandle<Workspace>) {
         match git::changed_files(&root) {
             Ok(files) => {
                 let unpushed = git::unpushed_info(&root).ok();
-                prompt.set_snapshot(files, unpushed);
+                prompt.set_snapshot(files, unpushed, git::merge_in_progress(&root));
                 prompt.set_error(None);
             }
             Err(err) => prompt.set_error(Some(err)),
@@ -1696,12 +1702,18 @@ pub fn refresh_git_panel(handle: &ProviderHandle<Workspace>) {
     };
     let blocking = venus.clone();
     venus.spawn(async move {
-        let (files_res, unpushed) = blocking
-            .spawn_blocking(move || (git::changed_files(&root), git::unpushed_info(&root).ok()))
+        let (files_res, unpushed, merge) = blocking
+            .spawn_blocking(move || {
+                (
+                    git::changed_files(&root),
+                    git::unpushed_info(&root).ok(),
+                    git::merge_in_progress(&root),
+                )
+            })
             .await;
         match files_res {
             Ok(files) => {
-                prompt.set_snapshot(files, unpushed);
+                prompt.set_snapshot(files, unpushed, merge);
                 prompt.set_error(None);
             }
             Err(err) => prompt.set_error(Some(err)),

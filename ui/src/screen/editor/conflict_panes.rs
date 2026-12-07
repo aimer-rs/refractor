@@ -6,12 +6,12 @@ use std::rc::Rc;
 use aimer::events::pointer::PointerButton;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
-use aimer::input::input::TextHighlighter;
+use aimer::input::input::{ContextMenuExtras, TextHighlighter};
 use aimer::input::mouse_region::MouseRegion;
 use aimer::input::{TextArea, TextEditingController};
 use aimer::style::TextStyle;
 use aimer::{
-    AnyWidget, Color, CustomPaint, Dimension, FocusNode, ScrollAxis, ScrollBehavior,
+    AnyWidget, Color, ContextMenuItem, CustomPaint, Dimension, FocusNode, ScrollAxis, ScrollBehavior,
     ScrollController, Scrollable, SizedBox, Stack, Vec2d, Widget,
 };
 
@@ -21,6 +21,13 @@ use crate::screen::editor::conflict_canvas::{
     hit_test_pane_actions, result_scroll_y,
 };
 use crate::screen::editor::conflict_feed::{Follow, Follower, View, ViewFeed};
+use crate::screen::editor::conflict_selection::PaneHit;
+use crate::screen::editor::conflict_toolbar::ConflictTool;
+use crate::screen::editor::context_menu;
+use crate::screen::editor::diff_canvas::MONO_ADVANCE_RATIO;
+use crate::screen::editor::diff_selection::{
+    DiffPointerAction, DiffPointerLayer, DiffPointerState, DiffSelection,
+};
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::pointer_track::PointerTrack;
 use crate::theme::CodeTheme;
@@ -40,6 +47,8 @@ pub(super) struct ResultPane {
     pub(super) font_size: f32,
     pub(super) tab_spaces: usize,
     pub(super) line_height: f32,
+    /// What the menu's Edit as Text does: opens the file's text, markers and all.
+    pub(super) edit_as_text: Rc<dyn Fn()>,
 }
 
 pub(super) fn build_result_pane(pane: &ResultPane, feed: &Rc<ViewFeed>, view: View) -> AnyWidget {
@@ -66,7 +75,15 @@ pub(super) fn build_result_pane(pane: &ResultPane, feed: &Rc<ViewFeed>, view: Vi
         .on_focus(move |_: String| focus_feed.set_focused(true))
         .on_blur(move |_: String| blur_feed.set_focused(false))
         .tab_spaces(pane.tab_spaces)
-        .padding([0, 10]);
+        .padding([0, 10])
+        .context_menu_items({
+            let edit_as_text = Rc::clone(&pane.edit_as_text);
+            move |_| ContextMenuExtras {
+                before: Vec::new(),
+                after: vec![edit_as_text_item(&edit_as_text)],
+            }
+        })
+        .context_menu_style(context_menu::style(theme));
     if let Some(highlighter) = &pane.syntax {
         area = area.highlighter(highlighter.clone());
     }
@@ -123,6 +140,23 @@ pub(super) fn build_result_pane(pane: &ResultPane, feed: &Rc<ViewFeed>, view: Vi
         .boxed()
 }
 
+/// The menu row that opens the file's text, as the diff view's Jump to Source does, with its key.
+pub(super) fn edit_as_text_item(edit_as_text: &Rc<dyn Fn()>) -> ContextMenuItem {
+    let edit_as_text = Rc::clone(edit_as_text);
+    ContextMenuItem::new("Edit as Text")
+        .hint(ConflictTool::EditAsText.shortcut_hint())
+        .separated()
+        .on_select(move || edit_as_text())
+}
+
+/// What a side pane selects with: the selection shown, the pointer layer's drag and click memory
+/// (kept across rebuilds), and what is told of a press, a drag and a right-click in the pane.
+pub(super) struct PaneSelecting {
+    pub(super) selection: Option<DiffSelection>,
+    pub(super) pointer: Rc<DiffPointerState>,
+    pub(super) on_action: Rc<dyn Fn(GutterSide, DiffPointerAction)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_interactive_side_pane(
     side: GutterSide,
@@ -145,7 +179,24 @@ pub(super) fn build_interactive_side_pane(
     frame: Rc<Cell<(Vec2d, Vec2d)>>,
     set_hovered: Rc<dyn Fn(Option<(GutterSide, usize, GutterAction)>)>,
     apply_model_edit: Rc<dyn Fn(Box<dyn FnOnce(&mut MergeModel) -> bool>)>,
+    selecting: PaneSelecting,
 ) -> AnyWidget {
+    // Over the pane, the diff view's pointer layer selects its text; a press on a glyph it leaves to
+    // the tap below, and a move that is not a drag to the tracker that finds the glyph under it.
+    let select_layer = {
+        let hit = PaneHit {
+            side,
+            model: Rc::clone(&model),
+            line_height,
+            char_width: font_size * MONO_ADVANCE_RATIO,
+            scroll_live: scroll_live.clone(),
+            scroll_result_y,
+            scroll_x_live: scroll_x_live.clone(),
+            scroll_x,
+        };
+        let on_action = selecting.on_action;
+        DiffPointerLayer::new(Rc::new(hit), selecting.pointer, move |action| on_action(side, action))
+    };
     let painter = MergeSidePanePainter {
         model: Rc::clone(&model),
         tokens,
@@ -159,6 +210,7 @@ pub(super) fn build_interactive_side_pane(
         scroll_x_live,
         scroll_live: scroll_live.clone(),
         hovered,
+        selection: selecting.selection,
     };
 
     let click_live = scroll_live.clone();
@@ -253,7 +305,8 @@ pub(super) fn build_interactive_side_pane(
                             GestureDetector::new().on_gesture(on_tap).child(
                                 PointerTrack::new(ptr).frame(frame).on_move(on_move),
                             ),
-                        ),
+                        )
+                        .add_child(select_layer),
                 ),
         )
         .boxed()

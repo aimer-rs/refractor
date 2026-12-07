@@ -284,7 +284,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                     }
                     let notify = notifier(&store);
                     store.update(|space| {
-                        let _ = space.open(&file, notify);
+                        let _ = space.open_or_resolve(&file, notify);
                     });
                 }
             });

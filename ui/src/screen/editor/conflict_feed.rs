@@ -17,7 +17,9 @@ use aimer::{
 use refractor_text::merge::MergeModel;
 
 use crate::screen::editor::conflict_canvas::{GutterAction, GutterSide};
+use crate::screen::editor::conflict_toolbar::{ConflictTool, ToolbarLabels};
 use crate::screen::editor::diff_canvas::DiffRenderData;
+use crate::screen::editor::diff_selection::DiffSelection;
 
 /// Offsets closer than this are the same position: scroll offsets are snapped to pixels.
 const SAME_POSITION: f32 = 0.25;
@@ -56,6 +58,12 @@ impl Follow {
     pub const COUNTS: Self = Self(1 << 6);
     /// The glyph under the pointer changed, in the `Theirs` pane.
     pub const HOVER_RIGHT: Self = Self(1 << 7);
+    /// The toolbar's width moved across the one that decides its [`ToolbarLabels`].
+    pub const LABELS: Self = Self(1 << 8);
+    /// The toolbar icon under the pointer changed, whose tooltip is shown.
+    pub const TOOL: Self = Self(1 << 9);
+    /// The text selected in the `Ours` or `Theirs` pane changed.
+    pub const SELECTION: Self = Self(1 << 10);
 
     /// The follow of a side pane's glyph.
     pub const fn hover(side: GutterSide) -> Self {
@@ -91,6 +99,12 @@ pub struct View {
     pub size: Vec2d,
     /// Conflicts left, and all of them.
     pub counts: (usize, usize),
+    /// How the toolbar words itself, for the width it was last laid out at.
+    pub labels: ToolbarLabels,
+    /// The toolbar icon under the pointer, and the left edge of it in the window.
+    pub tool: Option<(ConflictTool, f32)>,
+    /// The text selected in the `Ours` (left) or `Theirs` (right) pane; one at a time.
+    pub selection: Option<DiffSelection>,
 }
 
 /// What turns a model into a size: the metrics of the font and the width of the other two files.
@@ -125,6 +139,9 @@ impl ViewFeed {
                 focused: false,
                 size: Vec2d::ZERO,
                 counts: (0, 0),
+                labels: ToolbarLabels::Full,
+                tool: None,
+                selection: None,
             }),
             metrics: Cell::new(Metrics::default()),
             result_cols: Cell::new(0),
@@ -188,6 +205,47 @@ impl ViewFeed {
         }
     }
 
+    /// Records the width the toolbar was laid out at, and wakes the toolbar if that changes its labels:
+    /// a window dragged wider rebuilds it twice at most, not on every pixel. It survives
+    /// [`begin_file`](Self::begin_file), so the next file's toolbar starts with the right labels.
+    pub fn set_toolbar_width(&self, width: f32) {
+        let mut view = self.view.get();
+        let labels = ToolbarLabels::for_width(width);
+        if view.labels != labels {
+            view.labels = labels;
+            self.view.set(view);
+            self.notify(Follow::LABELS);
+        }
+    }
+
+    /// Records the text selected in a side pane, and wakes the side panes if it changed.
+    pub fn set_selection(&self, selection: Option<DiffSelection>) {
+        let mut view = self.view.get();
+        if view.selection != selection {
+            view.selection = selection;
+            self.view.set(view);
+            self.notify(Follow::SELECTION);
+        }
+    }
+
+    /// Records that the pointer moved onto the toolbar icon `tool`, whose left edge in the window is
+    /// at `x`, or off it (`None`), and wakes the tooltip if it changed. Leaving an icon that is no
+    /// longer the one recorded changes nothing: the pointer went straight to the next one, and that
+    /// may be told first.
+    pub fn hover_tool(&self, tool: ConflictTool, x: Option<f32>) {
+        let mut view = self.view.get();
+        let tool = match x {
+            Some(x) => Some((tool, x)),
+            None if view.tool.is_some_and(|(shown, _)| shown == tool) => None,
+            None => return,
+        };
+        if view.tool != tool {
+            view.tool = tool;
+            self.view.set(view);
+            self.notify(Follow::TOOL);
+        }
+    }
+
     /// The text of the result changed in `changed`, the lines of the model that are new, or in an
     /// unknown part of it (`None`). `layout_changed` says whether what is drawn from the regions
     /// has to be drawn again; see [`ResultEdit`](refractor_text::merge::ResultEdit).
@@ -229,6 +287,7 @@ impl ViewFeed {
         let mut view = self.measured(self.view.get(), model);
         view.offset = Vec2d::ZERO;
         view.hovered = None;
+        view.selection = None;
         view.current = current;
         self.view.set(view);
     }
@@ -418,6 +477,53 @@ mod tests {
         assert!(!Follow::hover(GutterSide::Left).intersects(Follow::HOVER_RIGHT));
         assert!(Follow::hover(GutterSide::Right).intersects(Follow::HOVER_RIGHT));
         assert!(!(Follow::SCROLL | Follow::LAYOUT).intersects(Follow::HOVER_LEFT | Follow::HOVER_RIGHT));
+    }
+
+    #[test]
+    fn the_toolbar_width_sets_its_labels_and_a_new_file_keeps_them() {
+        let (feed, model) = fed(30);
+        assert_eq!(feed.view().labels, ToolbarLabels::Full);
+        feed.set_toolbar_width(ToolbarLabels::FULL_WIDTH - 100.0);
+        assert_eq!(feed.view().labels, ToolbarLabels::Short);
+        feed.begin_file(&model, None);
+        assert_eq!(feed.view().labels, ToolbarLabels::Short, "the pane is as narrow as it was");
+        feed.set_toolbar_width(ToolbarLabels::FULL_WIDTH + 100.0);
+        assert_eq!(feed.view().labels, ToolbarLabels::Full);
+        assert!(!Follow::LABELS.intersects(Follow::COUNTS | Follow::SCROLL | Follow::LAYOUT));
+    }
+
+    #[test]
+    fn the_hovered_icon_is_kept_and_wakes_only_its_tooltip() {
+        let (feed, _) = fed(30);
+        assert_eq!(feed.view().tool, None);
+        feed.hover_tool(ConflictTool::EditAsText, Some(120.0));
+        assert_eq!(feed.view().tool, Some((ConflictTool::EditAsText, 120.0)));
+        feed.hover_tool(ConflictTool::EditAsText, None);
+        assert_eq!(feed.view().tool, None);
+
+        // Straight from one icon to the next: the next is told before the first is left.
+        feed.hover_tool(ConflictTool::PrevFile, Some(200.0));
+        feed.hover_tool(ConflictTool::NextFile, Some(260.0));
+        feed.hover_tool(ConflictTool::PrevFile, None);
+        assert_eq!(feed.view().tool, Some((ConflictTool::NextFile, 260.0)), "the next one stays");
+        assert!(!Follow::TOOL.intersects(
+            Follow::COUNTS | Follow::LABELS | Follow::SCROLL | Follow::LAYOUT | Follow::HOVER_LEFT
+        ));
+    }
+
+    #[test]
+    fn a_selection_wakes_the_side_panes_only_and_a_new_file_drops_it() {
+        use crate::screen::editor::diff_selection::{DiffPos, DiffSide};
+        let (feed, model) = fed(30);
+        let caret = DiffPos { row: 2, byte: 1 };
+        let selection = DiffSelection { side: DiffSide::Left, anchor: caret, focus: caret };
+        feed.set_selection(Some(selection));
+        assert_eq!(feed.view().selection, Some(selection));
+        feed.begin_file(&model, None);
+        assert_eq!(feed.view().selection, None, "another file has other lines");
+        assert!(!Follow::SELECTION.intersects(
+            Follow::COUNTS | Follow::LABELS | Follow::TOOL | Follow::SCROLL | Follow::LAYOUT
+        ));
     }
 
     #[test]

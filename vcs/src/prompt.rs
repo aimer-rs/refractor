@@ -9,6 +9,7 @@ use aimer::time::Duration;
 use aimer::input::TextEditingController;
 use aimer::{FocusNode, Venus};
 
+use super::merging::MergeInProgress;
 use super::operations::{ChangedFile, PushInfo};
 use refractor_base::redraw::Redraw;
 
@@ -50,6 +51,8 @@ pub struct GitPromptAsking {
 pub struct GitPrompt {
     files: RefCell<Vec<CommitFileEntry>>,
     unpushed: RefCell<Option<PushInfo>>,
+    /// The merge waiting for its commit, if there is one: the panel then commits a merge.
+    merge: RefCell<Option<MergeInProgress>>,
     message_controller: TextEditingController,
     message_focus: FocusNode,
     is_busy: Cell<bool>,
@@ -63,6 +66,7 @@ impl Default for GitPrompt {
         Self {
             files: RefCell::new(Vec::new()),
             unpushed: RefCell::new(None),
+            merge: RefCell::new(None),
             message_controller: TextEditingController::new(),
             message_focus: FocusNode::new(),
             is_busy: Cell::new(false),
@@ -102,8 +106,16 @@ impl GitPrompt {
         self.redraw.fire();
     }
 
-    /// Updates both changed files and unpushed commits in a single redraw.
-    pub fn set_snapshot(&self, changed: Vec<ChangedFile>, unpushed: Option<PushInfo>) {
+    /// Updates the changed files, the unpushed commits and the merge in progress in a single redraw.
+    ///
+    /// When a merge is first seen and the message field is empty, git's message for the merge is put
+    /// in it; a message the user wrote is never replaced.
+    pub fn set_snapshot(
+        &self,
+        changed: Vec<ChangedFile>,
+        unpushed: Option<PushInfo>,
+        merge: Option<MergeInProgress>,
+    ) {
         let previously_unselected: HashSet<PathBuf> = self
             .files
             .borrow()
@@ -120,7 +132,20 @@ impl GitPrompt {
             .collect();
         *self.files.borrow_mut() = entries;
         *self.unpushed.borrow_mut() = unpushed;
+        let began = self.merge.borrow().is_none();
+        if began
+            && let Some(merge) = &merge
+            && self.message_controller.value().text().is_empty()
+        {
+            self.message_controller.set_text(merge.message.as_str());
+        }
+        *self.merge.borrow_mut() = merge;
         self.redraw.fire();
+    }
+
+    /// The merge waiting for its commit, as the last refresh found it.
+    pub fn merge(&self) -> Option<MergeInProgress> {
+        self.merge.borrow().clone()
     }
 
     /// Returns a snapshot of the commit file entries.
@@ -141,6 +166,12 @@ impl GitPrompt {
     /// The focus node for the commit message field.
     pub fn message_focus(&self) -> FocusNode {
         self.message_focus.clone()
+    }
+
+    /// Puts `message` in the commit message field, in place of what was there.
+    pub fn set_message(&self, message: &str) {
+        self.message_controller.set_text(message);
+        self.redraw.fire();
     }
 
     /// Clears the commit message field after a successful commit.
@@ -368,6 +399,7 @@ impl GitPrompt {
 mod tests {
     use super::*;
     use crate::Change;
+    use crate::MergeInProgress;
     use std::cell::Cell;
 
     #[test]
@@ -494,5 +526,31 @@ mod tests {
         let second = prompt.asking().expect("second open");
         prompt.close_if_same(&second);
         assert!(!prompt.is_open());
+    }
+
+    #[test]
+    fn a_merge_offers_its_message_in_an_empty_field_and_never_replaces_what_was_written() {
+        let prompt = GitPrompt::default();
+        let merge = MergeInProgress {
+            message: "Merge branch 'main'".to_owned(),
+            unresolved: 0,
+        };
+
+        prompt.set_snapshot(vec![], None, Some(merge.clone()));
+        assert_eq!(prompt.merge(), Some(merge.clone()));
+        assert_eq!(prompt.commit_message(), "Merge branch 'main'");
+
+        // Refreshed while the merge goes on: what the user changed it to stays.
+        prompt.set_message("Merge main, keeping our parser");
+        prompt.set_snapshot(vec![], None, Some(merge.clone()));
+        assert_eq!(prompt.commit_message(), "Merge main, keeping our parser");
+
+        prompt.set_snapshot(vec![], None, None);
+        assert_eq!(prompt.merge(), None, "the merge ended");
+
+        // A message written before the merge was seen (`git commit -m`) wins over git's.
+        prompt.set_message("typed first");
+        prompt.set_snapshot(vec![], None, Some(merge));
+        assert_eq!(prompt.commit_message(), "typed first");
     }
 }

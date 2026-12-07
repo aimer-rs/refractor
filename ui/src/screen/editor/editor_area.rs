@@ -23,6 +23,7 @@ use aimer::{
     ProviderHandle, Resizable, Row, SizedBox, Stack, StatelessWidget, Text, Widget,
 };
 use refractor_text::document::Document;
+use refractor_workspace::workspace::diff::snapshot_has_conflict_markers;
 use refractor_workspace::workspace::{ProblemsTab, Workspace};
 use std::rc::Rc;
 
@@ -248,34 +249,4 @@ impl StatelessWidget for EditorArea {
             Column::new().children([TabBar.boxed(), Expanded::new().child(editor_body).boxed()]),
         )
     }
-}
-
-/// Scans a [`aimer::input::input::TextSnapshot`] line-by-line for git conflict markers without
-/// copying the whole file buffer.
-fn snapshot_has_conflict_markers(snap: &aimer::input::input::TextSnapshot) -> bool {
-    let mut state = 0u8;
-    let lines = snap.line_count();
-    for i in 0..lines {
-        let range = snap.line_range(i);
-        let mut end = range.end;
-        if end > range.start && snap.byte_at(end - 1) == Some(b'\n') {
-            end -= 1;
-        }
-        if end > range.start && snap.byte_at(end - 1) == Some(b'\r') {
-            end -= 1;
-        }
-        let len = end.saturating_sub(range.start);
-        if len < 7 {
-            continue;
-        }
-        // Only inspect the first 7 bytes of each line (zero-copy prefix check).
-        let prefix = snap.slice(range.start..range.start + 7);
-        match state {
-            0 if prefix.as_ref() == "<<<<<<<" => state = 1,
-            1 if len == 7 && prefix.as_ref() == "=======" => state = 2,
-            2 if prefix.as_ref() == ">>>>>>>" => return true,
-            _ => {}
-        }
-    }
-    false
 }

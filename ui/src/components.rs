@@ -1,6 +1,7 @@
 pub mod badge;
 pub mod chase;
 pub mod dot;
+pub mod frame_watch;
 pub mod icon;
 pub mod marker;
 pub mod mode_icon;
@@ -10,4 +11,5 @@ pub mod progress_bar;
 pub mod progress_text;
 pub mod rule;
 pub mod spinner;
+pub mod width_watch;
 pub mod window_caption_buttons;

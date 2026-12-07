@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 description = "What Refractor asks of git: the status of a folder, diffs, the log and its graph, commits and pushes"
 
+[features]
+# The repositories in a known state that the tests of the crates above use.
+test-util = ["refractor-base/test-util"]
+
 [dependencies]
 aimer.workspace = true
 git2.workspace = true

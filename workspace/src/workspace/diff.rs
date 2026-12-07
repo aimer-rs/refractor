@@ -1,7 +1,10 @@
 //! Diff tab state and actions on [`Workspace`].
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use aimer::input::input::TextSnapshot;
 use refractor_git::Change;
 use refractor_git::conflict::{
     ConflictFileContent, has_conflict_markers, load_conflict_content, stage_resolved_file,
@@ -244,6 +247,36 @@ impl Workspace {
         self.open_working_tree_diff(&rel_path, files);
     }
 
+    /// Opens the file `path` as the tree, Quick Open and the Finder ask: in the 3-pane conflict
+    /// resolver while git says it conflicts and its text still has git's markers, and in a tab
+    /// otherwise. What asks for a place in the file (a definition, a line) opens its text with
+    /// [`open`](Self::open), as does the resolver's Edit as Text.
+    ///
+    /// A file with markers that git does not say conflicts is text: git has no sides to resolve it
+    /// from. A file whose markers are gone is text too, though git still says it conflicts until it is
+    /// staged: the resolver starts again from git's sides, and would drop what was written by hand.
+    pub fn open_or_resolve(&mut self, path: &Path, notify: Rc<dyn Fn()>) -> io::Result<()> {
+        if self.still_conflicts(path) {
+            self.open_conflict_resolver(path);
+            return Ok(());
+        }
+        self.open(path, notify)
+    }
+
+    /// Whether git says `path` conflicts and its text, as open or else as saved, has git's markers.
+    /// Only a conflicted file is read, and only when it is opened.
+    fn still_conflicts(&self, path: &Path) -> bool {
+        if self.change_of(path) != Some(Change::Conflict)
+            || refractor_base::image_file::is_image(path)
+        {
+            return false;
+        }
+        match self.documents.iter().find(|document| document.path == path) {
+            Some(document) => snapshot_has_conflict_markers(&document.controller.snapshot()),
+            None => std::fs::read_to_string(path).is_ok_and(|text| has_conflict_markers(&text)),
+        }
+    }
+
     /// Writes `resolved_text` to `abs_path`, reloads any matching open document, stages the file
     /// in git to mark the conflict resolved, and updates the active diff session.
     pub fn apply_conflict_resolution(
@@ -416,6 +449,35 @@ impl Workspace {
     }
 }
 
+/// Whether `snapshot` has a block of git's conflict markers: a line starting `<<<<<<<`, then a line
+/// that is `=======`, then one starting `>>>>>>>`. Reads the first bytes of each line and copies none
+/// of the text.
+pub fn snapshot_has_conflict_markers(snapshot: &TextSnapshot) -> bool {
+    let mut state = 0u8;
+    for i in 0..snapshot.line_count() {
+        let range = snapshot.line_range(i);
+        let mut end = range.end;
+        if end > range.start && snapshot.byte_at(end - 1) == Some(b'\n') {
+            end -= 1;
+        }
+        if end > range.start && snapshot.byte_at(end - 1) == Some(b'\r') {
+            end -= 1;
+        }
+        let len = end.saturating_sub(range.start);
+        if len < 7 {
+            continue;
+        }
+        let prefix = snapshot.slice(range.start..range.start + 7);
+        match state {
+            0 if prefix.as_ref() == "<<<<<<<" => state = 1,
+            1 if len == 7 && prefix.as_ref() == "=======" => state = 2,
+            2 if prefix.as_ref() == ">>>>>>>" => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +557,65 @@ mod tests {
             "fn main() {\n    println!(\"ours\");\n}\n"
         );
         assert_eq!(space.diff_tab_title().as_deref(), Some("Diff: main.rs"));
+    }
+
+    fn notify() -> Rc<dyn Fn()> {
+        Rc::new(|| {})
+    }
+
+    fn shown_path(space: &Workspace) -> Option<PathBuf> {
+        if space.diff_active() {
+            return None;
+        }
+        space.active_document().map(|document| document.path.clone())
+    }
+
+    #[test]
+    fn a_conflicted_file_opens_in_the_resolver_while_it_has_markers_and_as_text_otherwise() {
+        let scratch = refractor_git::testing::stopped_merge("open_or_resolve");
+        let root = scratch.0.clone();
+        let mut space = Workspace::new(root.clone());
+        let root = space.root.clone();
+        space.set_status(&root, refractor_git::status_of(&root).expect("a repository"));
+        let (app, other) = (root.join("app.rs"), root.join("other.txt"));
+
+        // Conflicted, with git's markers: the resolver, and no tab of its text.
+        space.open_or_resolve(&app, notify()).expect("opens");
+        assert!(space.diff_active(), "app.rs conflicts: it opens in the resolver");
+        assert_eq!(space.diff_tab_title().as_deref(), Some("Merge: app.rs"));
+        assert!(space.documents.is_empty(), "the text is not opened beside it");
+
+        // Merged cleanly: its text.
+        space.open_or_resolve(&other, notify()).expect("opens");
+        assert_eq!(shown_path(&space), Some(other.clone()));
+
+        // Edit as Text opens the text itself, markers and all.
+        space.open(&app, notify()).expect("opens");
+        assert_eq!(shown_path(&space), Some(app.clone()));
+
+        // Resolved by hand and not yet saved: git still says it conflicts, but the resolver would start
+        // again from git's sides and drop the edit, so its text is shown.
+        let document = space.active_document().cloned().expect("app.rs is open");
+        document.controller.set_text("a\nours and theirs\nc\n");
+        space.open_or_resolve(&other, notify()).expect("opens");
+        space.open_or_resolve(&app, notify()).expect("opens");
+        assert_eq!(shown_path(&space), Some(app.clone()), "the hand edit is shown, not the resolver");
+    }
+
+    #[test]
+    fn a_file_resolved_by_hand_on_disk_or_with_markers_git_does_not_know_of_opens_as_text() {
+        let scratch = refractor_git::testing::stopped_merge("open_or_resolve_text");
+        let mut space = Workspace::new(scratch.0.clone());
+        let root = space.root.clone();
+        let (app, fixture) = (root.join("app.rs"), root.join("fixture.txt"));
+        std::fs::write(&app, "a\nours and theirs\nc\n").expect("resolve by hand");
+        std::fs::write(&fixture, "<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n").expect("write fixture");
+        space.set_status(&root, refractor_git::status_of(&root).expect("a repository"));
+        assert_eq!(space.change_of(&app), Some(Change::Conflict), "git still says it conflicts");
+
+        space.open_or_resolve(&app, notify()).expect("opens");
+        assert_eq!(shown_path(&space), Some(app));
+        space.open_or_resolve(&fixture, notify()).expect("opens");
+        assert_eq!(shown_path(&space), Some(fixture), "markers alone are text: git has no sides for them");
     }
 }

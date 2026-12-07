@@ -11,6 +11,8 @@ use aimer::canvas::{
 use aimer::{Color, ResolvedSize, SvgDocument, Vec2d};
 
 use crate::screen::editor::diff_highlight::LineToken;
+use crate::screen::editor::diff_selection::DiffPos;
+use crate::theme::CodeTheme;
 
 #[inline]
 pub(crate) fn pt(x: f32, y: f32) -> Vec2d {
@@ -235,4 +237,114 @@ pub(crate) fn measure_str(s: &str, char_w: f32) -> f32 {
         })
         .sum();
     cols * char_w
+}
+
+/// Corner radius for text selection rectangles, matching [`super::pane::EditorPane`].
+const SELECTION_RADIUS: f32 = 4.0;
+
+/// One row of a painted pane, for [`paint_selection_row`]: its index and text, the text of the rows
+/// above and below it (`None` for none, or one with no text), and where its text starts and its top.
+pub(crate) struct SelectionRow<'a> {
+    pub row: usize,
+    pub line: &'a str,
+    pub prev: Option<&'a str>,
+    pub next: Option<&'a str>,
+    pub base_x: f32,
+    pub y: f32,
+}
+
+/// Paints the part of `row` selected from `start` to `end` (ordered) as the diff view does: a band
+/// with rounded corners where its edge is not met by the row above or below, or the caret bar of a
+/// press when the selection is empty. A row outside the selection paints nothing.
+pub(crate) fn paint_selection_row(
+    canvas: &Canvas,
+    theme: &CodeTheme,
+    line_height: f32,
+    char_w: f32,
+    (start, end): (DiffPos, DiffPos),
+    row: SelectionRow<'_>,
+) {
+    let SelectionRow {
+        row,
+        line,
+        prev,
+        next,
+        base_x,
+        y,
+    } = row;
+    if row < start.row || row > end.row {
+        return;
+    }
+    if start == end {
+        let x = base_x + measure_prefix(line, start.byte.min(line.len()), char_w);
+        canvas.fill_color_rect(pt(x, y + 2.0), sz(1.5, (line_height - 4.0).max(2.0)), theme.marker);
+        return;
+    }
+    let span = |row: usize, line: &str| selection_span_x(row, line, base_x, char_w, start, end);
+    let Some((x0, x1)) = span(row, line) else {
+        return;
+    };
+    let prev_span = row.checked_sub(1).zip(prev).and_then(|(row, line)| span(row, line));
+    let next_span = next.and_then(|line| span(row + 1, line));
+
+    let r = SELECTION_RADIUS;
+    let tl = match prev_span {
+        Some((px0, _)) if x0 >= px0 - 0.5 => 0.0,
+        _ => r,
+    };
+    let tr = match prev_span {
+        Some((_, px1)) if x1 <= px1 + 0.5 => 0.0,
+        _ => r,
+    };
+    let bl = match next_span {
+        Some((nx0, _)) if x0 >= nx0 - 0.5 => 0.0,
+        _ => r,
+    };
+    let br = match next_span {
+        Some((_, nx1)) if x1 <= nx1 + 0.5 => 0.0,
+        _ => r,
+    };
+
+    let y0 = y.round();
+    let y1 = (y + line_height).round();
+    canvas.fill_rect_styled(
+        Rect::new(x0, y0, x1 - x0, (y1 - y0).max(1.0)),
+        theme.selection.with_alpha(0.13).into(),
+        [tl, tr, br, bl],
+        [0.0; 4],
+        Color::Transparent.into(),
+        [0.0; 4],
+        Color::Transparent.into(),
+    );
+}
+
+/// The left and right of the selected part of `row`, or `None` when nothing of it is selected. A
+/// row the selection goes past ends a character after its text, for its line break.
+fn selection_span_x(
+    row: usize,
+    line: &str,
+    base_x: f32,
+    char_w: f32,
+    start: DiffPos,
+    end: DiffPos,
+) -> Option<(f32, f32)> {
+    if row < start.row || row > end.row {
+        return None;
+    }
+    let s_byte = if row == start.row {
+        start.byte.min(line.len())
+    } else {
+        0
+    };
+    let e_byte = if row == end.row {
+        end.byte.min(line.len())
+    } else {
+        line.len()
+    };
+    let x0 = base_x + measure_prefix(line, s_byte, char_w);
+    let mut x1 = base_x + measure_prefix(line, e_byte, char_w);
+    if row < end.row {
+        x1 += char_w;
+    }
+    (x1 > x0).then_some((x0, x1))
 }

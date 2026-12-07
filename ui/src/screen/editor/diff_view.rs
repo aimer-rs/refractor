@@ -30,8 +30,8 @@ use crate::screen::editor::diff_canvas::{
 };
 use crate::screen::editor::diff_highlight::highlight_lines;
 use crate::screen::editor::diff_selection::{
-    DiffPointerAction, DiffPointerLayer, DiffPointerState, DiffPos, DiffSelection, DiffSide,
-    HitContext, row_text, word_range_at,
+    DiffPointerAction, DiffPointerLayer, DiffPointerState, DiffSelection, DiffSide, HitContext,
+    PointerHit, row_text,
 };
 use crate::screen::editor::diff_toolbar::{
     DiffToolbarActions, ToolbarButtonId, diff_subheader, diff_toolbar, diff_toolbar_tooltip,
@@ -681,7 +681,7 @@ impl State<DiffView> for DiffViewState {
             let has_selection = selection.is_some_and(|s| !s.is_empty());
 
             let pointer_layer = DiffPointerLayer::new(
-                hit_ctx,
+                hit_ctx as Rc<dyn PointerHit>,
                 Rc::clone(&this.pointer_state),
                 move |action| match action {
                 DiffPointerAction::Press {
@@ -691,73 +691,17 @@ impl State<DiffView> for DiffViewState {
                     shift,
                 } => {
                     focus_node.request_focus();
-                    let next_sel = match click_count {
-                        2 => {
-                            let line = row_text(&action_render, side, pos.row).unwrap_or("");
-                            let range = word_range_at(line, pos.byte);
-                            DiffSelection {
-                                side,
-                                anchor: DiffPos {
-                                    row: pos.row,
-                                    byte: range.start,
-                                },
-                                focus: DiffPos {
-                                    row: pos.row,
-                                    byte: range.end,
-                                },
-                            }
-                        }
-                        3 => {
-                            let line = row_text(&action_render, side, pos.row).unwrap_or("");
-                            DiffSelection {
-                                side,
-                                anchor: DiffPos {
-                                    row: pos.row,
-                                    byte: 0,
-                                },
-                                focus: DiffPos {
-                                    row: pos.row,
-                                    byte: line.len(),
-                                },
-                            }
-                        }
-                        _ if shift => {
-                            if let Some(prev) = selection
-                                && prev.side == side
-                            {
-                                DiffSelection {
-                                    side,
-                                    anchor: prev.anchor,
-                                    focus: pos,
-                                }
-                            } else {
-                                DiffSelection {
-                                    side,
-                                    anchor: pos,
-                                    focus: pos,
-                                }
-                            }
-                        }
-                        _ => DiffSelection {
-                            side,
-                            anchor: pos,
-                            focus: pos,
-                        },
-                    };
+                    let line = row_text(&action_render, side, pos.row).unwrap_or("");
+                    let next_sel =
+                        DiffSelection::pressed(side, pos, click_count, shift, selection, line);
                     this.set_state(move |state| {
                         state.selection = Some(next_sel);
                     });
                 }
                 DiffPointerAction::Drag { side, pos } => {
                     this.set_state(move |state| {
-                        if let Some(cur) = state.selection
-                            && cur.side == side
-                        {
-                            state.selection = Some(DiffSelection {
-                                side,
-                                anchor: cur.anchor,
-                                focus: pos,
-                            });
+                        if let Some(dragged) = state.selection.and_then(|cur| cur.dragged(side, pos)) {
+                            state.selection = Some(dragged);
                         }
                     });
                 }

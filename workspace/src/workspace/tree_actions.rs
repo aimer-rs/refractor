@@ -301,8 +301,8 @@ impl Workspace {
         }
     }
 
-    /// Activates the currently selected tree row (`Enter` / `Space`): toggles a folder, or opens a file (focusing the editor when
-    /// `focus_editor` is `true`).
+    /// Activates the currently selected tree row (`Enter` / `Space`): toggles a folder, or opens a file as
+    /// [`open_or_resolve`](Self::open_or_resolve) does (focusing its text when `focus_editor` is `true`).
     pub fn activate_selected_tree_row(&mut self, notify: Rc<dyn Fn()>, focus_editor: bool) {
         let Some(index) = self.tree_cursor_index() else {
             return;
@@ -310,7 +310,7 @@ impl Workspace {
         let (path, is_dir) = (self.rows[index].path.clone(), self.rows[index].is_dir);
         if is_dir {
             self.toggle(&path);
-        } else if self.open(&path, notify).is_ok() && focus_editor {
+        } else if self.open_or_resolve(&path, notify).is_ok() && focus_editor {
             if let Some(doc) = self.active_document() {
                 doc.focus.request_focus();
             }

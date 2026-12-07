@@ -141,18 +141,18 @@ pub struct DiffToolbarActions {
     pub on_hover: Rc<dyn Fn(Option<ToolbarButtonId>)>,
 }
 
-/// Builds the floating hover tooltip pill (matching [`super::lsp_badge`]'s tooltip style) anchored
-/// cleanly below the diff toolbar.
-pub fn diff_toolbar_tooltip(
-    button: ToolbarButtonId,
-    collapse_active: bool,
-    theme: CodeTheme,
-) -> AnyWidget {
-    let label = button.tooltip(collapse_active);
-    let hint = button.shortcut_hint();
+/// The pill a toolbar's tooltip is drawn in: `label`, then the shortcut `hint` (if any) in a quieter
+/// color, on the bar's color with a divider-colored edge. Shared by the diff view's and the conflict
+/// resolver's toolbars.
+pub fn tooltip_pill(label: &'static str, hint: &'static str, theme: CodeTheme) -> impl Widget + use<> {
     let total_chars = label.chars().count() + hint.chars().count();
     let width = (total_chars as u32 * 6 + 34).max(80);
-    let pill = SizedBox::new().width(width).height(24).box_child(
+    let mut parts: Vec<AnyWidget> =
+        vec![Text::new(label).text_style(fonts::ui().font_size(11).color(theme.text)).boxed()];
+    if !hint.is_empty() {
+        parts.push(Text::new(hint).text_style(fonts::ui().font_size(11).color(theme.muted)).boxed());
+    }
+    SizedBox::new().width(width).height(24).box_child(
         Container::new()
             .width(Dimension::Percent(100.0))
             .height(Dimension::Percent(100.0))
@@ -172,15 +172,19 @@ pub fn diff_toolbar_tooltip(
                 Row::new()
                     .vertical_alignment(BoxAlignment::Center)
                     .gaps(LayoutSpacing::all(8))
-                    .children(list![
-                        Text::new(label)
-                            .text_style(fonts::ui().font_size(11).color(theme.text)),
-                        Text::new(hint)
-                            .text_style(fonts::ui().font_size(11).color(theme.muted)),
-                    ]),
+                    .children(parts),
             ),
-    );
+    )
+}
 
+/// Builds the floating hover tooltip pill (matching [`super::lsp_badge`]'s tooltip style) anchored
+/// cleanly below the diff toolbar.
+pub fn diff_toolbar_tooltip(
+    button: ToolbarButtonId,
+    collapse_active: bool,
+    theme: CodeTheme,
+) -> AnyWidget {
+    let pill = tooltip_pill(button.tooltip(collapse_active), button.shortcut_hint(), theme);
     let top = (TOOLBAR_HEIGHT + 4) as f32;
     match button.anchor() {
         TooltipAnchor::Left(left) => Positioned::new().top(top).left(left).child(pill).boxed(),

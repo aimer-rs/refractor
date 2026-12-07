@@ -203,7 +203,7 @@ fn open(store: &ProviderHandle<Workspace>, paths: &[PathBuf], launching: bool, a
                 open_workspace(store, parent.to_path_buf());
             }
             let notify = notifier(store);
-            store.update(|space| taken |= space.open(path, notify).is_ok());
+            store.update(|space| taken |= space.open_or_resolve(path, notify).is_ok());
         }
     }
     taken

@@ -7,6 +7,7 @@ mod conflict_canvas;
 mod conflict_feed;
 mod conflict_panes;
 mod conflict_scroll;
+mod conflict_selection;
 mod conflict_toolbar;
 mod conflict_view;
 pub(crate) mod context_menu;

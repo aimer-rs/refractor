@@ -114,6 +114,11 @@ pub fn changed_files(dir: &Path) -> Result<Vec<ChangedFile>, String> {
 ///
 /// Only `files` will be included in the commit. Any existing uncommitted changes in other files
 /// remain untouched in the working directory.
+///
+/// # Errors
+///
+/// Refused while a merge is in progress: this commit has one parent and starts from `HEAD`'s tree,
+/// so it would lose the merge. [`commit_merge`](crate::commit_merge) ends a merge.
 pub fn commit(dir: &Path, files: &[PathBuf], message: &str) -> Result<String, String> {
     let trimmed = message.trim();
     if trimmed.is_empty() {
@@ -124,6 +129,9 @@ pub fn commit(dir: &Path, files: &[PathBuf], message: &str) -> Result<String, St
     }
 
     let repo = open_repo(dir)?;
+    if repo.state() == git2::RepositoryState::Merge {
+        return Err("A merge is in progress: commit it as a merge, with both parents".to_string());
+    }
     let workdir = repo
         .workdir()
         .ok_or_else(|| "bare repository".to_string())?;
@@ -139,24 +147,7 @@ pub fn commit(dir: &Path, files: &[PathBuf], message: &str) -> Result<String, St
         index.clear().map_err(|e| e.to_string())?;
     }
 
-    for file in files {
-        let rel_path = if file.is_absolute() {
-            file.strip_prefix(workdir)
-                .map_err(|e| e.to_string())?
-        } else {
-            file.as_path()
-        };
-        let full = workdir.join(rel_path);
-        if full.exists() {
-            index
-                .add_path(rel_path)
-                .map_err(|e| e.to_string())?;
-        } else {
-            index
-                .remove_path(rel_path)
-                .map_err(|e| e.to_string())?;
-        }
-    }
+    stage_paths(&mut index, workdir, files)?;
 
     index.write().map_err(|e| e.to_string())?;
     let tree_id = index.write_tree().map_err(|e| e.to_string())?;
@@ -164,10 +155,7 @@ pub fn commit(dir: &Path, files: &[PathBuf], message: &str) -> Result<String, St
         .find_tree(tree_id)
         .map_err(|e| e.to_string())?;
 
-    let sig = repo
-        .signature()
-        .or_else(|_| git2::Signature::now("Refractor User", "refractor@aimer.dev"))
-        .map_err(|e| e.to_string())?;
+    let sig = signature(&repo)?;
 
     let parent_commit = repo
         .head()
@@ -183,6 +171,40 @@ pub fn commit(dir: &Path, files: &[PathBuf], message: &str) -> Result<String, St
         .map_err(|e| e.to_string())?;
 
     Ok(oid.to_string())
+}
+
+/// Puts the working-tree version of each of `files` (relative to `workdir`, or absolute inside it)
+/// in `index`, or takes the file out of it when it is gone from the disk.
+pub(crate) fn stage_paths(
+    index: &mut git2::Index,
+    workdir: &Path,
+    files: &[PathBuf],
+) -> Result<(), String> {
+    for file in files {
+        let rel_path = if file.is_absolute() {
+            file.strip_prefix(workdir)
+                .map_err(|e| e.to_string())?
+        } else {
+            file.as_path()
+        };
+        if workdir.join(rel_path).exists() {
+            index
+                .add_path(rel_path)
+                .map_err(|e| e.to_string())?;
+        } else {
+            index
+                .remove_path(rel_path)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// The user's git identity, or a stand-in when git has none configured.
+pub(crate) fn signature(repo: &Repository) -> Result<git2::Signature<'static>, String> {
+    repo.signature()
+        .or_else(|_| git2::Signature::now("Refractor User", "refractor@aimer.dev"))
+        .map_err(|e| e.to_string())
 }
 
 /// Inspects the current branch and returns information about commits waiting to be pushed.
