@@ -77,3 +77,17 @@ aimer package macos --format dmg --release
 ![Lifetime Error](assets/lifetime-error.png)
 
 > What is **Some Project** mean ? it mean **some project** or not count as a human project!!!
+
+
+
+
+
+
+
+
+
+
+
+
+
+

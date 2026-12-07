@@ -14,6 +14,8 @@ pub struct Facts {
     pub rust: bool,
     /// Whether the click was on a macro that may be expanded.
     pub expandable: bool,
+    /// Whether the file may not be edited.
+    pub read_only: bool,
 }
 
 /// What a row does.
@@ -96,7 +98,7 @@ pub fn layout(facts: &Facts) -> Layout {
     if facts.rust {
         after.push(row(Action::ExpandMacro, facts.expandable));
     }
-    after.push(row(Action::Rename, named));
+    after.push(row(Action::Rename, named && !facts.read_only));
     Layout {
         before: vec![row(Action::ShowContextActions, facts.problem)],
         after,

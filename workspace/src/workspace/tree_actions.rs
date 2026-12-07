@@ -722,6 +722,8 @@ impl Workspace {
             let new_id = self.next_id;
             self.next_id += 1;
             let doc = previous.relocated(new_id, &remapped, Rc::clone(&notify));
+            // A file that was unlocked stays so, and one that came into the project needs no lock.
+            doc.set_read_only(previous.is_read_only() && self.is_library_file(&remapped));
             let (auto_save, weak) = (Rc::clone(&self.auto_save), Rc::downgrade(&doc));
             doc.on_edit(Rc::new(move || {
                 if let Some(doc) = weak.upgrade() {

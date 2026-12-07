@@ -199,13 +199,17 @@ impl State<EditorPane> for EditorPaneState {
         let has_lsp = self.document.completions().is_some()
             && refractor_cargo::schema::ManifestKind::of_document(&self.document).is_none();
         let completer = Rc::clone(&self.completer);
+        let completed = Rc::downgrade(&self.document);
         let param_hint = has_lsp.then(|| Rc::clone(&self.param_hint));
         self.completion_listener = Some(
             self.document
                 .controller
                 .clone()
                 .listen(move |_| {
-                    completer.refresh();
+                    // Nothing is offered where nothing can be put in: a read-only file changes when the disk does.
+                    if completed.upgrade().is_some_and(|document| !document.is_read_only()) {
+                        completer.refresh();
+                    }
                     if let Some(param_hint) = &param_hint {
                         param_hint.refresh();
                     }
@@ -338,6 +342,13 @@ impl State<EditorPane> for EditorPaneState {
         let occ_fill = theme.code.with_alpha(0.04);
         let occ_border = theme.code.with_alpha(0.22);
         let doc_id = this.document.id;
+        // Rebuild when the file is unlocked. A file that is not to be edited is held so by the area, and by everything
+        // here that changes the text without asking the area: the keys it is given first, the shortcuts and the menus.
+        let locked = ctx.select::<Workspace, bool>({
+            let document = Rc::clone(&this.document);
+            move |_| document.is_read_only()
+        });
+        this.guarded.set(locked);
         // Rebuild when doc-comment rendering is toggled from workspace-level commands (e.g. menu bar).
         let _doc_render_epoch = ctx.select::<Workspace, u64>(|space| space.doc_render_epoch());
         if let Some(syntax) = &this.document.syntax {
@@ -353,6 +364,7 @@ impl State<EditorPane> for EditorPaneState {
                 as aimer::input::input::PointerHoles)
             .controller(this.document.controller.clone())
             .focus_node(this.document.focus.clone())
+            .read_only(locked)
             .expand(true)
             .min_lines(1)
             // Code scrolls sideways; prose wraps.
@@ -744,7 +756,8 @@ impl State<EditorPane> for EditorPaneState {
                     Rc::new(move || ask_store.read().lsp()),
                     hover_path,
                     this.document.controller.clone(),
-                ));
+                )
+                .read_only(locked));
                 let menu_source = Rc::clone(&source);
                 let asking = Rc::clone(&source);
                 let follow = hover::follow_with(
@@ -796,6 +809,7 @@ impl State<EditorPane> for EditorPaneState {
                     usages: Rc::clone(&this.usages),
                     prompt: Rc::clone(&this.rename),
                     rust: this.document.language == Language::Rust,
+                    read_only: locked,
                     expander: Rc::clone(&this.expander),
                     semantic: Rc::clone(&this.semantic),
                     go: menu_go,
@@ -1076,7 +1090,9 @@ impl State<EditorPane> for EditorPaneState {
                         }
                         true
                     }
-                    NamedKey::Tab if !(modifiers.alt || modifiers.ctrl || modifiers.meta) => {
+                    NamedKey::Tab
+                        if !locked && !(modifiers.alt || modifiers.ctrl || modifiers.meta) =>
+                    {
                         AutoIndent::apply_shift(&controller, tab_spaces, modifiers.shift)
                     }
                     _ => false,
@@ -1250,6 +1266,9 @@ impl SnapshotCache {
 /// Whether an edit made now would change a rendered doc comment or an expanded macro, which cannot be edited while it
 /// is shown so: the caret or the selection is on one, or next to it where a line break would be deleted.
 fn guard_of(document: &Document, syntax: &SyntaxHighlighter, snapshots: &SnapshotCache) -> bool {
+    if document.is_read_only() {
+        return true;
+    }
     let text = snapshots.of(&document.controller);
     let selection = document.controller.value().selection().range();
     syntax.protects(&text, selection.clone())

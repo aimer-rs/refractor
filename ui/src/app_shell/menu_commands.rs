@@ -583,9 +583,12 @@ impl State<MenuCommands> for MenuCommandsState {
 
     fn adopt_config_from(&mut self, mut new: Self) {
         self.child = new.child;
-        // The new state ran `init_state` and registered, and it is dropped when this returns. The live state takes
-        // its registration over, so what is registered is kept by what stays; the one it had is the one that goes.
-        self.registration = new.registration.take();
+        // `aimer` runs `init_state` for the mounted state alone, so the new one holds nothing. An older `aimer` ran it
+        // for the new one too, which then has the registration in place: dropped with it, it would take the menu's
+        // handlers along, so the live state takes it over.
+        if new.registration.is_some() {
+            self.registration = new.registration.take();
+        }
     }
 
     fn build(this: StateView<Self>, _ctx: &BuildContext) -> impl Widget {

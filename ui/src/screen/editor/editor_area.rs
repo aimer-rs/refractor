@@ -1,4 +1,5 @@
 use super::cargo_output_panel::CargoOutputPanel;
+use super::conflict_banner::ConflictBanner;
 use super::diff_view::DiffView;
 use super::find_bar::FindOverlay;
 use super::git_log_panel::{
@@ -49,6 +50,18 @@ impl StatelessWidget for EditorArea {
         });
         let settings = ctx.select::<Workspace, bool>(|space| space.settings_active());
         let diff_active = ctx.select::<Workspace, bool>(|space| space.diff_active());
+        let doc_is_conflicted = ctx.select::<Workspace, bool>(|space| {
+            let Some(doc) = space.active_document() else {
+                return false;
+            };
+            if doc.is_image() {
+                return false;
+            }
+            if space.change_of(&doc.path) == Some(refractor_git::Change::Conflict) {
+                return true;
+            }
+            snapshot_has_conflict_markers(&doc.controller.snapshot())
+        });
         // File problems belong to the active editor, whereas Project problems are workspace-wide
         // and stay visible even when Settings or Diff is active.
         let (problems_open_raw, problems_tab) = ctx
@@ -89,9 +102,19 @@ impl StatelessWidget for EditorArea {
                 } else {
                     // The Find bar and LSP badge float over the top-right corner of the text; opening
                     // Find smoothly pushes the LSP badge down so it is never obscured.
-                    let text = Stack::new()
+                    let text_stack = Stack::new()
                         .add_child(EditorPane::new(Rc::clone(&document)))
                         .add_child(FindOverlay::new(find));
+                    let text: AnyWidget = if doc_is_conflicted {
+                        Column::new()
+                            .children([
+                                ConflictBanner::new(document.path.clone()).boxed(),
+                                Expanded::new().child(text_stack).boxed(),
+                            ])
+                            .boxed()
+                    } else {
+                        text_stack.boxed()
+                    };
                     if svg_preview {
                         // The picture the text draws, beside it, as wide as the text.
                         Row::new()
@@ -225,4 +248,34 @@ impl StatelessWidget for EditorArea {
             Column::new().children([TabBar.boxed(), Expanded::new().child(editor_body).boxed()]),
         )
     }
+}
+
+/// Scans a [`aimer::input::input::TextSnapshot`] line-by-line for git conflict markers without
+/// copying the whole file buffer.
+fn snapshot_has_conflict_markers(snap: &aimer::input::input::TextSnapshot) -> bool {
+    let mut state = 0u8;
+    let lines = snap.line_count();
+    for i in 0..lines {
+        let range = snap.line_range(i);
+        let mut end = range.end;
+        if end > range.start && snap.byte_at(end - 1) == Some(b'\n') {
+            end -= 1;
+        }
+        if end > range.start && snap.byte_at(end - 1) == Some(b'\r') {
+            end -= 1;
+        }
+        let len = end.saturating_sub(range.start);
+        if len < 7 {
+            continue;
+        }
+        // Only inspect the first 7 bytes of each line (zero-copy prefix check).
+        let prefix = snap.slice(range.start..range.start + 7);
+        match state {
+            0 if prefix.as_ref() == "<<<<<<<" => state = 1,
+            1 if len == 7 && prefix.as_ref() == "=======" => state = 2,
+            2 if prefix.as_ref() == ">>>>>>>" => return true,
+            _ => {}
+        }
+    }
+    false
 }

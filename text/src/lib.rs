@@ -14,5 +14,6 @@ pub mod file_sync;
 pub mod find;
 pub mod go_to_line;
 pub mod line_comment;
+pub mod merge;
 pub mod param_hint;
 pub mod syntax;

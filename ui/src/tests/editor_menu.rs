@@ -6,7 +6,21 @@ fn facts(name: bool, problem: bool) -> Facts {
         problem,
         rust: false,
         expandable: false,
+        read_only: false,
     }
+}
+
+#[test]
+fn a_read_only_file_offers_everything_but_renaming() {
+    let layout = layout(&Facts {
+        read_only: true,
+        ..facts(true, false)
+    });
+
+    let enabled = |action| layout.after.iter().find(|row| row.action == action).map(|row| row.enabled);
+    assert_eq!(enabled(Action::Rename), Some(false));
+    assert_eq!(enabled(Action::FindUsages), Some(true));
+    assert_eq!(enabled(Action::GoToDefinition), Some(true));
 }
 
 fn flat(layout: &Layout) -> Vec<(Action, bool)> {

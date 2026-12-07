@@ -5,12 +5,11 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use aimer::canvas::{
     Canvas, FontFamily, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode,
 };
-use aimer::{CanvasPainter, Color, ResolvedSize, SvgDocument, Vec2d};
+use aimer::{CanvasPainter, Color, ResolvedSize};
 
 use refractor_text::diff::{
     FileDiff, HunkKind, PaneRow, SideBySideLayout, UnifiedLayout, UnifiedRow,
@@ -19,6 +18,10 @@ use refractor_workspace::workspace::diff::DiffViewMode;
 use refractor_base::settings::ThemeMode;
 use crate::fonts;
 use crate::screen::editor::diff_highlight::LineToken;
+use crate::screen::editor::diff_paint::{
+    append_colored_path, draw_svg_paths, measure_prefix, paint_code_line, paint_inline_highlights,
+    pt, span_y, sz, tpt,
+};
 use crate::screen::editor::diff_selection::{DiffSelection, DiffSide};
 use crate::theme::CodeTheme;
 
@@ -33,21 +36,6 @@ pub(crate) const CODE_PAD_LEFT: f32 = 10.0;
 pub(crate) const MONO_ADVANCE_RATIO: f32 = 0.6;
 /// Corner radius for text selection rectangles, matching [`super::pane::EditorPane`].
 const SELECTION_RADIUS: f32 = 4.0;
-
-#[inline]
-fn pt(x: f32, y: f32) -> Vec2d {
-    Vec2d { x, y }
-}
-
-#[inline]
-fn tpt(x: f32, y: f32) -> aimer::cupid::draw_cmd::Vec2d {
-    aimer::cupid::draw_cmd::Vec2d { x, y }
-}
-
-#[inline]
-fn sz(width: f32, height: f32) -> ResolvedSize {
-    ResolvedSize { width, height }
-}
 
 /// Diff-specific surface tints for dark and light themes.
 #[derive(Clone, Copy)]
@@ -205,39 +193,15 @@ impl CanvasPainter for DiffPulsePainter {
                 let x2 = gutter_x + SIDE_RIGHT_NUM_X;
                 let mx = (x1 + x2) * 0.5;
                 if let Some(disp) = layout.hunks.iter().find(|h| h.hunk_idx == self.hunk_idx) {
-                    let (ly0, ly1) = if disp.left.is_empty() {
-                        let y = ((disp.left.start as f32 - left_top) * line_h).round();
-                        (y, y + 2.0)
-                    } else {
-                        (
-                            ((disp.left.start as f32 - left_top) * line_h).round(),
-                            ((disp.left.end as f32 - left_top) * line_h).round(),
-                        )
-                    };
-                    let (ry0, ry1) = if disp.right.is_empty() {
-                        let y = ((disp.right.start as f32 - right_top) * line_h).round();
-                        (y, y + 2.0)
-                    } else {
-                        (
-                            ((disp.right.start as f32 - right_top) * line_h).round(),
-                            ((disp.right.end as f32 - right_top) * line_h).round(),
-                        )
-                    };
+                    let (ly0, ly1) = span_y(&disp.left, left_top, line_h);
+                    let (ry0, ry1) = span_y(&disp.right, right_top, line_h);
                     if !(ly1 < -4.0 && ry1 < -4.0) && !(ly0 > vh + 4.0 && ry0 > vh + 4.0) {
-                        let (mr, mg, mb, _) = self.theme.marker.to_rgba();
                         let d = format!(
                             "M 0,{ly0:.2} L {x1:.2},{ly0:.2} C {mx:.2},{ly0:.2} {mx:.2},{ry0:.2} {x2:.2},{ry0:.2} L {vw:.2},{ry0:.2} L {vw:.2},{ry1:.2} L {x2:.2},{ry1:.2} C {mx:.2},{ry1:.2} {mx:.2},{ly1:.2} {x1:.2},{ly1:.2} L 0,{ly1:.2} Z"
                         );
-                        let svg = format!(
-                            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{vw}\" height=\"{vh}\" viewBox=\"0 0 {vw} {vh}\" preserveAspectRatio=\"none\"><path d=\"{d}\" fill=\"#{mr:02x}{mg:02x}{mb:02x}\" fill-opacity=\"0.280\"/></svg>"
-                        );
-                        if let Ok(doc) = SvgDocument::from_svg(svg.as_bytes()) {
-                            canvas.draw_svg(
-                                Arc::clone(doc.scene()),
-                                Rect::new(0.0, 0.0, vw, vh),
-                                Arc::from([]),
-                            );
-                        }
+                        let mut svg_paths = String::new();
+                        append_colored_path(&mut svg_paths, &d, self.theme.marker.with_alpha(0.28));
+                        draw_svg_paths(canvas, vw, vh, &svg_paths);
                     }
                 }
             }
@@ -442,24 +406,8 @@ impl DiffCanvasPainter {
 
         for disp in &layout.hunks {
             let hunk = &self.data.diff.hunks[disp.hunk_idx];
-            let (ly0, ly1) = if disp.left.is_empty() {
-                let y = ((disp.left.start as f32 - left_top) * line_h).round();
-                (y, y + 2.0)
-            } else {
-                (
-                    ((disp.left.start as f32 - left_top) * line_h).round(),
-                    ((disp.left.end as f32 - left_top) * line_h).round(),
-                )
-            };
-            let (ry0, ry1) = if disp.right.is_empty() {
-                let y = ((disp.right.start as f32 - right_top) * line_h).round();
-                (y, y + 2.0)
-            } else {
-                (
-                    ((disp.right.start as f32 - right_top) * line_h).round(),
-                    ((disp.right.end as f32 - right_top) * line_h).round(),
-                )
-            };
+            let (ly0, ly1) = span_y(&disp.left, left_top, line_h);
+            let (ry0, ry1) = span_y(&disp.right, right_top, line_h);
 
             if ly1 < -4.0 && ry1 < -4.0 {
                 continue;
@@ -471,27 +419,10 @@ impl DiffCanvasPainter {
             let d = format!(
                 "M 0,{ly0:.2} L {x1:.2},{ly0:.2} C {mx:.2},{ly0:.2} {mx:.2},{ry0:.2} {x2:.2},{ry0:.2} L {vw:.2},{ry0:.2} L {vw:.2},{ry1:.2} L {x2:.2},{ry1:.2} C {mx:.2},{ry1:.2} {mx:.2},{ly1:.2} {x1:.2},{ly1:.2} L 0,{ly1:.2} Z"
             );
-
-            let color = self.colors.band_bg(hunk.kind);
-            let (r, g, b, a) = color.to_rgba();
-            let alpha = f32::from(a) / 255.0;
-            svg_paths.push_str(&format!(
-                "<path d=\"{d}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{alpha:.3}\"/>"
-            ));
+            append_colored_path(&mut svg_paths, &d, self.colors.band_bg(hunk.kind));
         }
 
-        if !svg_paths.is_empty() {
-            let svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{vw}\" height=\"{vh}\" viewBox=\"0 0 {vw} {vh}\" preserveAspectRatio=\"none\">{svg_paths}</svg>"
-            );
-            if let Ok(doc) = SvgDocument::from_svg(svg.as_bytes()) {
-                canvas.draw_svg(
-                    Arc::clone(doc.scene()),
-                    Rect::new(0.0, 0.0, vw, vh),
-                    Arc::from([]),
-                );
-            }
-        }
+        draw_svg_paths(canvas, vw, vh, &svg_paths);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -968,19 +899,7 @@ impl DiffCanvasPainter {
         color: Color,
         char_w: f32,
     ) {
-        for range in ranges {
-            if range.start >= range.end || range.end > line.len() {
-                continue;
-            }
-            let x0 = base_x + measure_prefix(line, range.start, char_w);
-            let x1 = base_x + measure_prefix(line, range.end, char_w);
-            let w = (x1 - x0).max(2.0);
-            canvas.fill_color_rect(
-                pt(x0, y + 1.0),
-                sz(w, (self.line_height - 2.0).max(2.0)),
-                color,
-            );
-        }
+        paint_inline_highlights(canvas, line, ranges, base_x, y, self.line_height, color, char_w);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -994,48 +913,18 @@ impl DiffCanvasPainter {
         code_family: FontFamily,
         char_w: f32,
     ) {
-        if line.is_empty() {
-            return;
-        }
-        let text_y = y + (self.line_height + self.font_size * 0.72) * 0.5;
-        let mut cursor_x = base_x;
-
-        for token in tokens {
-            let Some(slice) = line.get(token.range.clone()) else {
-                continue;
-            };
-            if slice.is_empty() {
-                continue;
-            }
-            // Expand tabs cleanly to 4 spaces for consistent monospace alignment.
-            let display: std::borrow::Cow<'_, str> = if slice.contains('\t') {
-                std::borrow::Cow::Owned(slice.replace('\t', "    "))
-            } else {
-                std::borrow::Cow::Borrowed(slice)
-            };
-            let style = if token.italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            };
-            let advance = measure_str(&display, char_w);
-            canvas.draw_text_styled(
-                display.into_owned(),
-                tpt(cursor_x, text_y),
-                self.font_size,
-                token.color.into(),
-                None,
-                Some(self.line_height),
-                TextOverflowMode::Clip,
-                TextHorizontalAlign::Left,
-                code_family,
-                style,
-                token.weight,
-                None,
-                true,
-            );
-            cursor_x += advance;
-        }
+        paint_code_line(
+            canvas,
+            line,
+            tokens,
+            base_x,
+            y,
+            self.font_size,
+            self.line_height,
+            code_family,
+            char_w,
+            self.theme.code,
+        );
     }
 
     fn paint_collapsed_row(
@@ -1071,36 +960,6 @@ impl DiffCanvasPainter {
             true,
         );
     }
-}
-
-fn measure_prefix(line: &str, byte_end: usize, char_w: f32) -> f32 {
-    measure_str(&line[..byte_end], char_w)
-}
-
-fn measure_str(s: &str, char_w: f32) -> f32 {
-    if s.is_ascii() {
-        let cols: usize = s
-            .bytes()
-            .map(|b| if b == b'\t' { 4 } else { 1 })
-            .sum();
-        return cols as f32 * char_w;
-    }
-    let cols: f32 = s
-        .chars()
-        .map(|ch| match ch {
-            '\t' => 4.0,
-            // Wide CJK / fullwidth characters take roughly 2 monospace cells.
-            '\u{1100}'..='\u{115F}'
-            | '\u{2E80}'..='\u{A4CF}'
-            | '\u{AC00}'..='\u{D7A3}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{FE10}'..='\u{FE6F}'
-            | '\u{FF00}'..='\u{FF60}'
-            | '\u{20000}'..='\u{3FFFD}' => 2.0,
-            _ => 1.0,
-        })
-        .sum();
-    cols * char_w
 }
 
 #[allow(clippy::too_many_arguments)]

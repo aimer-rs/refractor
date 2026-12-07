@@ -263,6 +263,8 @@ pub struct EditorMenu {
     pub prompt: Rc<RenamePrompt>,
     /// Whether the file is Rust, in which there may be macros.
     pub rust: bool,
+    /// Whether the file may not be edited, which leaves out what would edit it.
+    pub read_only: bool,
     pub expander: Rc<MacroExpander>,
     /// What the server says of the names, which tells the macros it can expand.
     pub semantic: Rc<Semantic>,
@@ -307,6 +309,7 @@ impl EditorMenu {
             problem: problem.is_some(),
             rust: self.rust,
             expandable: site.is_some(),
+            read_only: self.read_only,
         });
         let item = |row: Row| {
             let (menu, name, spot) = (Rc::clone(self), name.clone(), request.spot.clone());

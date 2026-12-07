@@ -19,6 +19,7 @@ pub struct PointerTrack {
     pointer: Rc<Cell<Vec2d>>,
     frame: Option<Rc<Cell<(Vec2d, Vec2d)>>>,
     on_modifiers: Option<Rc<dyn Fn(Modifiers)>>,
+    on_move: Option<Rc<dyn Fn(Vec2d, (Vec2d, Vec2d))>>,
 }
 
 impl PointerTrack {
@@ -28,6 +29,7 @@ impl PointerTrack {
             pointer,
             frame: None,
             on_modifiers: None,
+            on_move: None,
         }
     }
 
@@ -54,6 +56,12 @@ impl PointerTrack {
         self.on_modifiers = Some(callback);
         self
     }
+
+    /// Registers a non-consuming callback invoked with `(pointer_pos, frame_bounds)` on pointer events.
+    pub fn on_move(mut self, callback: Rc<dyn Fn(Vec2d, (Vec2d, Vec2d))>) -> Self {
+        self.on_move = Some(callback);
+        self
+    }
 }
 
 impl Widget for PointerTrack {
@@ -66,6 +74,7 @@ impl Widget for PointerTrack {
             pointer: self.pointer,
             frame: self.frame,
             on_modifiers: self.on_modifiers,
+            on_move: self.on_move,
             child,
             bounds: InteractionBounds::new(),
         })
@@ -76,6 +85,7 @@ struct RawPointerTrack {
     pointer: Rc<Cell<Vec2d>>,
     frame: Option<Rc<Cell<(Vec2d, Vec2d)>>>,
     on_modifiers: Option<Rc<dyn Fn(Modifiers)>>,
+    on_move: Option<Rc<dyn Fn(Vec2d, (Vec2d, Vec2d))>>,
     child: AnyElement,
     bounds: InteractionBounds,
 }
@@ -111,8 +121,13 @@ impl EventElement for RawPointerTrack {
             _ => {
                 if let Some(pos) = event.get_pointer_pos() {
                     self.pointer.set(pos);
-                    if let (Some(frame), Some(bounds)) = (&self.frame, self.bounds.pos_start_end()) {
-                        frame.set(bounds);
+                    if let Some(bounds) = self.bounds.pos_start_end() {
+                        if let Some(frame) = &self.frame {
+                            frame.set(bounds);
+                        }
+                        if let Some(on_move) = &self.on_move {
+                            on_move(pos, bounds);
+                        }
                     }
                 }
             }

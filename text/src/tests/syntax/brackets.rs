@@ -261,3 +261,21 @@ fn call_arguments_ignores_definitions_tuples_strings_comments_and_outside_parens
     assert_eq!(call_arg("fn main() { foo|(1); }"), None);
     assert_eq!(call_arg("fn main() { foo(1)|; }"), None);
 }
+
+#[test]
+fn every_region_finds_what_the_whole_text_has_in_it() {
+    // Brackets of every kind, nested, with strings and comments that hold some, over lines of different lengths.
+    let text = "fn f(a: (u8, [u8; 2])) -> Vec<(u8,)> {\n    let s = \"(not [a bracket\"; // ) ]\n    let v = vec![(1, [2, 3]), (4, [5, {6}])];\n    if v.len() > 1 { g(h(i(1))); }\n    let w = { let x = (1); [x] };\n}\n";
+    let tree = parse(text);
+    let whole = Brackets::depths(&tree, 0..text.len());
+    for start in 0..=text.len() {
+        for end in (start + 1)..=text.len() {
+            let expected: Vec<_> = whole
+                .iter()
+                .filter(|(range, _)| range.start < end && range.end > start)
+                .cloned()
+                .collect();
+            assert_eq!(Brackets::depths(&tree, start..end), expected, "region {start}..{end}");
+        }
+    }
+}

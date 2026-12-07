@@ -5,7 +5,7 @@ edition.workspace = true
 description = "A code editor built with the Aimer framework"
 
 [patch."https://github.com/aimer-rs/aimer.git"]
-aimer = { path = "../aimer" }
+# aimer = { path = "../aimer" }
 
 # The app is this package: it owns `main.rs`, the registration of its fonts, and what the native builds in `builds/` link
 # (`librefractor`). Everything else lives in the crates of the folders beside `src/`, one for each responsibility; the
@@ -25,7 +25,6 @@ crate-type = ["cdylib", "staticlib"]
 [workspace.dependencies]
 aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }
 saltty = { git = "https://github.com/aimer-rs/saltty.git", branch = "main" ,features = ["lib"]}
-
 arborium = { version = "2.18.0", default-features = false, features = ["lang-toml", "lang-rust", "lang-regex"] }
 lsp-types = "=0.97.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -59,6 +58,12 @@ refractor-ui.workspace = true
 opt-level = 3
 
 [profile.dev.package.aimer_simd]
+opt-level = 3
+
+# The tree-sitter runtime is C, built by `cc` at the opt-level of its package. Every key re-parses
+# the text incrementally, which costs the children of the node that was edited: at -O0 that was
+# 23 ms for a 6,000-statement function, and 4 ms at -O3 (`Engine::sync`, in `refractor-text`).
+[profile.dev.package.arborium-tree-sitter]
 opt-level = 3
 
 

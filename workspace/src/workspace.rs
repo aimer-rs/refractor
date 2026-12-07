@@ -395,6 +395,7 @@ impl Workspace {
         self.git_prompt.close();
         self.status = Rc::default();
         self.manifest_dirty = false;
+        self.lock_library_files();
         self.refresh();
     }
 
@@ -538,6 +539,7 @@ impl Workspace {
         };
         self.next_id += 1;
         self.active = Some(document.id);
+        document.set_read_only(self.is_library_file(path));
         if image {
             self.documents.push(document);
             return Ok(());
@@ -1583,6 +1585,10 @@ pub fn schedule_clear_file_activity(store: &ProviderHandle<Workspace>, seq: u64)
 /// asked again. The save is made here and not inside an update of the workspace, because a document that becomes unchanged tells the
 /// workspace so, which is an update. Used for a save by hand and for a save by itself, which are the same.
 pub fn save_document(store: &ProviderHandle<Workspace>, document: &Rc<Document>) {
+    // Nothing is written of a file that is read-only, so nothing is said to have been.
+    if document.is_read_only() && !document.is_dirty() {
+        return;
+    }
     let result = document.save();
     let ok = result.is_ok();
     if ok {
@@ -1827,6 +1833,7 @@ pub mod diff;
 mod format;
 mod import;
 mod preview;
+mod read_only;
 mod rename;
 mod tabs;
 mod tree_actions;

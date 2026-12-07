@@ -172,7 +172,7 @@ fn bytes_to_diff_content(
 }
 
 /// Heuristic matching git's binary check: a NUL byte in the first 8 KiB marks a file as binary.
-fn is_binary(bytes: &[u8]) -> bool {
+pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(8192)];
     sample.contains(&0)
 }

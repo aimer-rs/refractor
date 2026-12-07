@@ -1,5 +1,6 @@
 use super::breadcrumb::{Breadcrumb, text_width};
 use super::context_menu::show_target_menu;
+use super::read_only_button::ReadOnlyButton;
 use super::svg_toggle::SvgToggle;
 use crate::components::icon::{icon, icon_stroked};
 use crate::components::pad::pad;
@@ -237,6 +238,17 @@ impl StatelessWidget for StatusBar {
             let open = ctx.select::<Workspace, bool>(move |space| space.svg_preview_open(id));
             taken.right(Taken::BUTTON + 12.0 + 4.0 + taken.text("Preview", 11));
             right_items.push(SvgToggle::new(id, open).boxed());
+        }
+        // A file that is not to be edited says so, and is unlocked from here.
+        let locked = ctx.select::<Workspace, bool>(|space| {
+            space.active_document().is_some_and(|document| document.is_read_only())
+        });
+        if let Some(document) = document
+            .as_ref()
+            .filter(|document| locked && !document.is_image())
+        {
+            taken.right(Taken::BUTTON + 12.0 + 4.0 + taken.text(ReadOnlyButton::LABEL, 12));
+            right_items.push(ReadOnlyButton::new(Rc::clone(document)).boxed());
         }
         // A picture has no caret, line ending or encoding to say: its footer says what there is to know.
         if let Some(document) = document.filter(|document| !document.is_image()) {
@@ -656,7 +668,7 @@ impl State<CaretStatus> for CaretStatusState {
 }
 
 /// Returns `(foreground, background)` colors for the status-bar target button.
-fn target_button_colors(theme: CodeTheme, hovered: bool) -> (Color, Color) {
+pub(super) fn target_button_colors(theme: CodeTheme, hovered: bool) -> (Color, Color) {
     if hovered {
         (theme.muted, theme.hover.with_alpha(0.05))
     } else {

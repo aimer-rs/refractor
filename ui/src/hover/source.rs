@@ -20,6 +20,8 @@ pub struct CardSource {
     lsp: Rc<dyn Fn() -> Lsp>,
     path: PathBuf,
     controller: TextEditingController,
+    /// Whether the file may not be edited, in which case no fix is asked for or offered.
+    read_only: bool,
     /// The request for the fixes that is waiting, so that it can be dropped.
     fixes: Rc<Cell<Option<i64>>>,
 }
@@ -43,8 +45,15 @@ impl CardSource {
             lsp,
             path,
             controller,
+            read_only: false,
             fixes: Rc::default(),
         }
+    }
+
+    /// Says whether the file may not be edited: its cards then have the problems and the words, and no fixes.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 
     /// Asks for the card for `spot`, and calls `publish` with it each time more of it is known: with none where there is nothing at the
@@ -88,6 +97,9 @@ impl CardSource {
                 words_emit();
             }
         });
+        if self.read_only {
+            return;
+        }
         let (offered, offered_emit, controller, waiting) = (
             Rc::clone(&parts),
             Rc::clone(&emit),

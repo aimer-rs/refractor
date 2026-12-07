@@ -88,6 +88,10 @@ impl Workspace {
                 .iter()
                 .find(|document| document.path == *path)
                 .expect("a file that was opened is open");
+            if document.is_read_only() {
+                failure = Some(format!("Could not rename: {} is read-only", document.name));
+                break;
+            }
             let text = document.controller.snapshot();
             let bytes: Vec<(Range<usize>, String)> = edits
                 .iter()

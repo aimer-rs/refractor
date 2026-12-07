@@ -78,6 +78,8 @@ pub struct Document {
     pub crlf: bool,
     /// Whether the file is a picture that is shown and not edited: the text is empty, and the file is never read as text or written.
     image: bool,
+    /// Whether the file may not be edited, such as one of a library; see [`Document::set_read_only`].
+    read_only: Cell<bool>,
     pub controller: TextEditingController,
     /// The text area's focus, which is the document's so that something outside the text area can ask for
     /// the caret to be where it is.
@@ -156,6 +158,17 @@ impl Document {
     /// Whether this is a picture that is shown and not edited; see [`Document::open_image`].
     pub fn is_image(&self) -> bool {
         self.image
+    }
+
+    /// Whether the file may not be edited.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.get()
+    }
+
+    /// Says whether the file may be edited. While it may not, what shows the document and what changes it for the user
+    /// leave its text alone, and [`Document::save`] writes nothing. A [`Document::reload`] still brings in what is on disk.
+    pub fn set_read_only(&self, read_only: bool) {
+        self.read_only.set(read_only);
     }
 
     /// Creates a document at `new_path` carrying over this document's current text, selection, and
@@ -248,6 +261,7 @@ impl Document {
             language,
             crlf,
             image,
+            read_only: Cell::new(false),
             controller,
             focus: FocusNode::new(),
             completions: RefCell::new(None),
@@ -407,6 +421,15 @@ impl Document {
         if self.image {
             // Its text is empty, and writing that would replace the picture.
             return Ok(());
+        }
+        if self.is_read_only() {
+            // Not even the text as it was read: what is on disk may be newer. A change that got in is not dropped
+            // without a word.
+            return if self.is_dirty() {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"))
+            } else {
+                Ok(())
+            };
         }
         let value = self.controller.value();
         write_atomically(&self.path, &value)?;
@@ -1048,6 +1071,29 @@ mod tests {
         document.on_edit(hook);
         document.controller.set_text("x");
         assert_eq!((edits.get(), later.get()), (3, 1));
+    }
+
+    #[test]
+    fn a_read_only_document_is_never_written_and_still_reloads_what_is_on_disk() {
+        let scratch = Scratch::new("document-read-only");
+        let path = scratch.file("lib.rs", "fn a() {}\n");
+        let document = Document::open(1, &path, counter().1).expect("opens");
+        document.set_read_only(true);
+
+        // Something else writes the file: a save of what has no changes must not put the old text back.
+        std::fs::write(&path, "fn newer() {}\n").expect("written");
+        document.save().expect("there is nothing to write");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn newer() {}\n");
+
+        assert_eq!(document.reload().expect("reloads"), Reloaded::Replaced);
+        assert_eq!(&*document.controller.value().text(), "fn newer() {}\n");
+        assert!(!document.is_dirty());
+
+        // A change that got in all the same is not written, and the save says so.
+        document.controller.set_text("changed");
+        let error = document.save().expect_err("not written");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn newer() {}\n");
     }
 
     #[test]

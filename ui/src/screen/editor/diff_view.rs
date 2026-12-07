@@ -23,6 +23,7 @@ use refractor_workspace::workspace::diff::{DiffViewMode, LoadedDiff};
 use refractor_workspace::workspace::{Workspace, notifier};
 use refractor_base::settings::{Settings, ThemeMode};
 use crate::fonts;
+use crate::screen::editor::conflict_view::ConflictView;
 use crate::screen::editor::diff_canvas::{
     DiffCanvasPainter, DiffColors, DiffPulsePainter, DiffRenderData, SIDE_GUTTER_WIDTH,
     UNIFIED_GUTTER_WIDTH,
@@ -84,6 +85,13 @@ enum CachedPayload {
         left_label: String,
         right_label: String,
         render: Rc<DiffRenderData>,
+    },
+    Conflict {
+        rel_path: PathBuf,
+        abs_path: PathBuf,
+        ours_label: String,
+        theirs_label: String,
+        model: refractor_text::merge::MergeModel,
     },
     Binary {
         rel_path: PathBuf,
@@ -334,6 +342,19 @@ impl State<DiffView> for DiffViewState {
                             }),
                         }
                     }
+                    LoadedDiff::Conflict {
+                        rel_path,
+                        abs_path,
+                        ours_label,
+                        theirs_label,
+                        model,
+                    } => CachedPayload::Conflict {
+                        rel_path,
+                        abs_path,
+                        ours_label,
+                        theirs_label,
+                        model,
+                    },
                     LoadedDiff::Binary {
                         rel_path,
                         abs_path,
@@ -355,8 +376,30 @@ impl State<DiffView> for DiffViewState {
         }
 
         let cache_ref = this.cache.borrow();
+        if let CachedPayload::Conflict {
+            rel_path,
+            abs_path,
+            ours_label,
+            theirs_label,
+            model,
+        } = &cache_ref.payload
+        {
+            let view = ConflictView {
+                revision,
+                file_index,
+                file_count,
+                rel_path: rel_path.clone(),
+                abs_path: abs_path.clone(),
+                ours_label: ours_label.clone(),
+                theirs_label: theirs_label.clone(),
+                initial_model: model.clone(),
+            };
+            drop(cache_ref);
+            return view.boxed();
+        }
         let (diff_count, abs_path_opt, subheader_info, render_opt, notice_opt) =
             match &cache_ref.payload {
+                CachedPayload::Conflict { .. } => unreachable!(),
                 CachedPayload::Text {
                     rel_path,
                     abs_path,

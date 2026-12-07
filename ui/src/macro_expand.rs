@@ -73,6 +73,7 @@ impl MacroExpander {
     pub const NO_DEFINITION: &'static str = "Nothing says where this is defined";
     pub const SEVERAL: &'static str = "Several things are called this, and the expansion does not say which";
     pub const NOT_OF_DERIVE: &'static str = "A derive adds to its item, so it cannot be replaced by what it expands to";
+    pub const READ_ONLY: &'static str = "The file is read-only";
 
     /// Gives the expander the file it is for. `say` tells the user why something asked for is not shown.
     pub fn attach(self: &Rc<Self>, document: Rc<Document>, lsp: Lsp, say: Rc<dyn Fn(&'static str)>) {
@@ -159,6 +160,10 @@ impl MacroExpander {
         let Some(Context { document, lsp, say }) = self.context.borrow().clone() else {
             return;
         };
+        if document.is_read_only() {
+            say(Self::READ_ONLY);
+            return;
+        }
         let Some(syntax) = &document.syntax else {
             return;
         };

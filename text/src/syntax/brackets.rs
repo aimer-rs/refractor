@@ -56,8 +56,28 @@ impl Brackets {
         // How many of this node's own brackets are open at the child being looked at.
         let mut open = 0usize;
         let mut cursor = node.walk();
+        // A node can have thousands of children (the statements of a long function), and each question put to a child is a
+        // call into tree-sitter: so a child is asked as little as it takes to know it is not in `region`.
         for child in node.children(&mut cursor) {
-            let within = child.start_byte() < region.end && child.end_byte() > region.start;
+            // A bracket is a token, and a named child is a node of its own: it holds some, or it holds none. It is not
+            // asked what it is, only where it is.
+            if child.is_named() {
+                if child.end_byte() <= region.start {
+                    continue;
+                }
+                // What is after the region cannot change the depth of what is in it: the depth is what comes before.
+                if child.start_byte() >= region.end {
+                    break;
+                }
+                if child.child_count() > 0 {
+                    Self::collect(child, region, depth + open, level + 1, found);
+                }
+                continue;
+            }
+            if child.start_byte() >= region.end {
+                break;
+            }
+            let within = child.end_byte() > region.start;
             match Self::kind_of(child) {
                 Some(Kind::Open) => {
                     if within {

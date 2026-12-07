@@ -59,6 +59,10 @@ pub fn format_document(
     style: FormatStyle,
     report: impl FnOnce(Result<(), String>) + 'static,
 ) {
+    if document.is_read_only() {
+        report(Err("the file is read-only".to_owned()));
+        return;
+    }
     match formatter {
         Formatter::Lsp => {
             if !lsp.supports(&document.path) {

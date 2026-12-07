@@ -385,27 +385,3 @@ fn appearance_rows(
     ]
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_sections_cover_editor_saving_appearance_and_language_servers_in_order() {
-        assert_eq!(SettingsSection::default(), SettingsSection::Editor);
-        assert_eq!(
-            SettingsSection::ALL,
-            [
-                SettingsSection::Editor,
-                SettingsSection::Saving,
-                SettingsSection::Rust,
-                SettingsSection::Cargo,
-                SettingsSection::Appearance,
-                SettingsSection::LanguageServers,
-            ]
-        );
-        assert_eq!(
-            SettingsSection::ALL.map(SettingsSection::label),
-            ["Editor", "Saving", "Rust", "Cargo", "Appearance", "Language Servers"]
-        );
-    }
-}

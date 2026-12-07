@@ -2,11 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use refractor_text::diff::FileDiff;
+use refractor_git::Change;
+use refractor_git::conflict::{
+    ConflictFileContent, has_conflict_markers, load_conflict_content, stage_resolved_file,
+};
 use refractor_git::diff::{
     DiffFileContent, commit_changed_files, commit_diff_content, working_tree_diff_content,
 };
-use refractor_git::operations::{ChangedFile, CommitSummary};
+use refractor_git::operations::{ChangedFile, CommitSummary, changed_files};
+use refractor_text::diff::FileDiff;
+use refractor_text::merge::MergeModel;
 
 use super::Workspace;
 
@@ -58,7 +63,11 @@ impl DiffSession {
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("Diff");
-                    format!("Diff: {name}")
+                    if entry.change == Change::Conflict {
+                        format!("Merge: {name}")
+                    } else {
+                        format!("Diff: {name}")
+                    }
                 } else {
                     "Diff".to_string()
                 }
@@ -77,6 +86,13 @@ pub enum LoadedDiff {
         left_label: String,
         right_label: String,
         diff: FileDiff,
+    },
+    Conflict {
+        rel_path: PathBuf,
+        abs_path: PathBuf,
+        ours_label: String,
+        theirs_label: String,
+        model: MergeModel,
     },
     Binary {
         rel_path: PathBuf,
@@ -204,8 +220,74 @@ impl Workspace {
         }
     }
 
+    /// Opens the 3-pane conflict resolver tab for `abs_path` (called from the editor conflict
+    /// banner or other entry points outside the Git panel).
+    pub fn open_conflict_resolver(&mut self, abs_path: &Path) {
+        let rel_path = abs_path
+            .strip_prefix(&self.root)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|_| {
+                abs_path
+                    .file_name()
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| abs_path.to_path_buf())
+            });
+        let mut files = changed_files(&self.root).unwrap_or_default();
+        if !files.iter().any(|f| f.path == rel_path) {
+            files.push(ChangedFile {
+                path: rel_path.clone(),
+                absolute_path: abs_path.to_path_buf(),
+                change: Change::Conflict,
+                staged: false,
+            });
+        }
+        self.open_working_tree_diff(&rel_path, files);
+    }
+
+    /// Writes `resolved_text` to `abs_path`, reloads any matching open document, stages the file
+    /// in git to mark the conflict resolved, and updates the active diff session.
+    pub fn apply_conflict_resolution(
+        &mut self,
+        rel_path: &Path,
+        abs_path: &Path,
+        resolved_text: &str,
+    ) -> Result<(), String> {
+        std::fs::write(abs_path, resolved_text).map_err(|e| format!("Failed to write file: {e}"))?;
+
+        if let Some(doc) = self.documents.iter().find(|d| d.path == abs_path).cloned() {
+            let _ = doc.reload();
+        }
+
+        // Stage the resolved file in git (clears conflict stages 1/2/3 in the index).
+        if let Err(err) = stage_resolved_file(&self.root, rel_path) {
+            // If the workspace is not a git repo (e.g. standalone marker file), keep the file save
+            // and report a warning rather than failing the write.
+            if !err.contains("could not find repository") {
+                return Err(format!("Saved file, but failed to stage in git: {err}"));
+            }
+        }
+
+        if let Some(session) = self.diff_session.as_mut() {
+            if let Some(entry) = session.files.iter_mut().find(|f| f.path == rel_path) {
+                entry.change = Change::Modified;
+                entry.staged = true;
+            }
+            session.revision += 1;
+        }
+
+        let name = rel_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file");
+        self.notify_success(format!("Resolved and staged {name}"));
+        Ok(())
+    }
+
     /// Loads the current diff file's content from git (using live unsaved buffer content when
     /// comparing the working tree and the file is open in `Workspace`).
+    ///
+    /// When the active file is a merge conflict (either in git's index or via inline conflict
+    /// markers), returns [`LoadedDiff::Conflict`] so the UI opens the 3-pane merge resolver.
     pub fn load_active_diff(&self) -> LoadedDiff {
         let Some(session) = self.diff_session.as_ref() else {
             return LoadedDiff::Empty;
@@ -214,16 +296,94 @@ impl Workspace {
             return LoadedDiff::Empty;
         };
 
-        let result = match &session.source {
-            DiffSource::WorkingTree => {
-                let live = self
-                    .documents
-                    .iter()
-                    .find(|doc| doc.path == entry.absolute_path)
-                    .map(|doc| doc.controller.snapshot().to_string());
-                working_tree_diff_content(&self.root, &entry.path, live.as_deref())
+        if matches!(session.source, DiffSource::WorkingTree) {
+            let live = self
+                .documents
+                .iter()
+                .find(|doc| doc.path == entry.absolute_path)
+                .map(|doc| doc.controller.snapshot().to_string());
+
+            let has_markers = live.as_deref().is_some_and(has_conflict_markers)
+                || (live.is_none()
+                    && std::fs::read_to_string(&entry.absolute_path)
+                        .ok()
+                        .is_some_and(|s| has_conflict_markers(&s)));
+
+            if entry.change == Change::Conflict || has_markers {
+                match load_conflict_content(&self.root, &entry.path, live.as_deref()) {
+                    Ok(ConflictFileContent::Text {
+                        ours_label,
+                        base_text,
+                        ours_text,
+                        theirs_label,
+                        theirs_text,
+                        ..
+                    }) => {
+                        return LoadedDiff::Conflict {
+                            rel_path: entry.path.clone(),
+                            abs_path: entry.absolute_path.clone(),
+                            ours_label,
+                            theirs_label,
+                            model: MergeModel::compute(
+                                base_text.as_deref(),
+                                &ours_text,
+                                &theirs_text,
+                            ),
+                        };
+                    }
+                    Ok(ConflictFileContent::Binary {
+                        ours_label,
+                        theirs_label,
+                    }) => {
+                        return LoadedDiff::Binary {
+                            rel_path: entry.path.clone(),
+                            abs_path: entry.absolute_path.clone(),
+                            left_label: ours_label,
+                            right_label: theirs_label,
+                        };
+                    }
+                    Err(message) if entry.change == Change::Conflict => {
+                        return LoadedDiff::Error {
+                            rel_path: entry.path.clone(),
+                            message,
+                        };
+                    }
+                    Err(_) => {}
+                }
             }
+
+            return match working_tree_diff_content(&self.root, &entry.path, live.as_deref()) {
+                Ok(DiffFileContent::Text {
+                    left_label,
+                    left_text,
+                    right_label,
+                    right_text,
+                }) => LoadedDiff::Text {
+                    rel_path: entry.path.clone(),
+                    abs_path: entry.absolute_path.clone(),
+                    left_label,
+                    right_label,
+                    diff: FileDiff::compute(&left_text, &right_text),
+                },
+                Ok(DiffFileContent::Binary {
+                    left_label,
+                    right_label,
+                }) => LoadedDiff::Binary {
+                    rel_path: entry.path.clone(),
+                    abs_path: entry.absolute_path.clone(),
+                    left_label,
+                    right_label,
+                },
+                Err(message) => LoadedDiff::Error {
+                    rel_path: entry.path.clone(),
+                    message,
+                },
+            };
+        }
+
+        let result = match &session.source {
             DiffSource::Commit { id, .. } => commit_diff_content(&self.root, id, &entry.path),
+            DiffSource::WorkingTree => unreachable!(),
         };
 
         match result {
@@ -299,5 +459,41 @@ mod tests {
         space.request_close(Workspace::DIFF_TAB);
         assert!(!space.diff_open);
         assert!(!space.diff_active());
+    }
+
+    #[test]
+    fn conflict_resolver_loads_markers_and_applies_resolution() {
+        let scratch = Scratch::new("conflict_ws");
+        let file = scratch.file(
+            "main.rs",
+            "fn main() {\n<<<<<<< HEAD\n    println!(\"ours\");\n=======\n    println!(\"theirs\");\n>>>>>>> feat\n}\n",
+        );
+        let mut space = Workspace::new(scratch.0.clone());
+        space.open_conflict_resolver(&file);
+        assert!(space.diff_active());
+        assert_eq!(space.diff_tab_title().as_deref(), Some("Merge: main.rs"));
+
+        let loaded = space.load_active_diff();
+        let LoadedDiff::Conflict {
+            rel_path,
+            abs_path,
+            mut model,
+            ..
+        } = loaded
+        else {
+            panic!("expected LoadedDiff::Conflict");
+        };
+        assert_eq!(model.unresolved_conflict_count(), 1);
+        model.accept_all_left();
+        let resolved = model.result_text();
+
+        space
+            .apply_conflict_resolution(&rel_path, &abs_path, &resolved)
+            .expect("apply resolution");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read resolved"),
+            "fn main() {\n    println!(\"ours\");\n}\n"
+        );
+        assert_eq!(space.diff_tab_title().as_deref(), Some("Diff: main.rs"));
     }
 }
