@@ -11,6 +11,8 @@ use aimer::{FocusNode, Venus};
 
 use super::merging::MergeInProgress;
 use super::operations::{ChangedFile, PushInfo};
+use super::stash::StashEntry;
+use super::Change;
 use refractor_base::redraw::Redraw;
 
 /// An entry in the commit file list with checkbox selection.
@@ -53,6 +55,8 @@ pub struct GitPrompt {
     unpushed: RefCell<Option<PushInfo>>,
     /// The merge waiting for its commit, if there is one: the panel then commits a merge.
     merge: RefCell<Option<MergeInProgress>>,
+    /// The stashes, the newest first.
+    stashes: RefCell<Vec<StashEntry>>,
     message_controller: TextEditingController,
     message_focus: FocusNode,
     is_busy: Cell<bool>,
@@ -67,6 +71,7 @@ impl Default for GitPrompt {
             files: RefCell::new(Vec::new()),
             unpushed: RefCell::new(None),
             merge: RefCell::new(None),
+            stashes: RefCell::new(Vec::new()),
             message_controller: TextEditingController::new(),
             message_focus: FocusNode::new(),
             is_busy: Cell::new(false),
@@ -82,20 +87,7 @@ impl GitPrompt {
 
     /// Updates the changed files list in the sidebar, preserving unchecked state for files that were already listed.
     pub fn set_files(&self, changed: Vec<ChangedFile>) {
-        let previously_unselected: HashSet<PathBuf> = self
-            .files
-            .borrow()
-            .iter()
-            .filter(|e| !e.selected)
-            .map(|e| e.file.path.clone())
-            .collect();
-        let entries: Vec<CommitFileEntry> = changed
-            .into_iter()
-            .map(|file| {
-                let selected = !previously_unselected.contains(&file.path);
-                CommitFileEntry { file, selected }
-            })
-            .collect();
+        let entries = self.carry_selection(changed);
         *self.files.borrow_mut() = entries;
         self.redraw.fire();
     }
@@ -109,27 +101,16 @@ impl GitPrompt {
     /// Updates the changed files, the unpushed commits and the merge in progress in a single redraw.
     ///
     /// When a merge is first seen and the message field is empty, git's message for the merge is put
-    /// in it; a message the user wrote is never replaced.
+    /// in it; a message the user wrote is never replaced. When the merge ends, git's message is taken
+    /// out again, unless the user changed it.
     pub fn set_snapshot(
         &self,
         changed: Vec<ChangedFile>,
         unpushed: Option<PushInfo>,
         merge: Option<MergeInProgress>,
+        stashes: Vec<StashEntry>,
     ) {
-        let previously_unselected: HashSet<PathBuf> = self
-            .files
-            .borrow()
-            .iter()
-            .filter(|e| !e.selected)
-            .map(|e| e.file.path.clone())
-            .collect();
-        let entries: Vec<CommitFileEntry> = changed
-            .into_iter()
-            .map(|file| {
-                let selected = !previously_unselected.contains(&file.path);
-                CommitFileEntry { file, selected }
-            })
-            .collect();
+        let entries = self.carry_selection(changed);
         *self.files.borrow_mut() = entries;
         *self.unpushed.borrow_mut() = unpushed;
         let began = self.merge.borrow().is_none();
@@ -139,7 +120,16 @@ impl GitPrompt {
         {
             self.message_controller.set_text(merge.message.as_str());
         }
+        // Ended (committed elsewhere, or aborted): git's message for it would title the next commit
+        // or stash. One the user changed is theirs, and stays.
+        if merge.is_none()
+            && let Some(ended) = self.merge.borrow().as_ref()
+            && self.message_controller.value().text() == ended.message.as_str()
+        {
+            self.message_controller.clear();
+        }
         *self.merge.borrow_mut() = merge;
+        *self.stashes.borrow_mut() = stashes;
         self.redraw.fire();
     }
 
@@ -151,6 +141,31 @@ impl GitPrompt {
     /// Returns a snapshot of the commit file entries.
     pub fn files(&self) -> Vec<CommitFileEntry> {
         self.files.borrow().clone()
+    }
+
+    /// The stashes, the newest first, as the last refresh found them.
+    pub fn stashes(&self) -> Vec<StashEntry> {
+        self.stashes.borrow().clone()
+    }
+
+    /// `changed` as entries, each selected unless it was listed before and unselected. A conflicted
+    /// file is never selected (see [`selected_files`](Self::selected_files)), so what was done to it
+    /// is not carried: resolved, it is selected like a new change.
+    fn carry_selection(&self, changed: Vec<ChangedFile>) -> Vec<CommitFileEntry> {
+        let previously_unselected: HashSet<PathBuf> = self
+            .files
+            .borrow()
+            .iter()
+            .filter(|e| !e.selected && e.file.change != Change::Conflict)
+            .map(|e| e.file.path.clone())
+            .collect();
+        changed
+            .into_iter()
+            .map(|file| {
+                let selected = !previously_unselected.contains(&file.path);
+                CommitFileEntry { file, selected }
+            })
+            .collect()
     }
 
     /// Returns a snapshot of the unpushed commit info, if available.
@@ -377,11 +392,14 @@ impl GitPrompt {
     }
 
     /// Gets the paths of files selected for commit.
+    ///
+    /// A conflicted file is never among them: it is resolved in the resolver, and committing or
+    /// stashing it would take git's markers with it.
     pub fn selected_files(&self) -> Vec<PathBuf> {
         self.files
             .borrow()
             .iter()
-            .filter(|e| e.selected)
+            .filter(|e| e.selected && e.file.change != Change::Conflict)
             .map(|e| e.file.path.clone())
             .collect()
     }
@@ -398,7 +416,6 @@ impl GitPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Change;
     use crate::MergeInProgress;
     use std::cell::Cell;
 
@@ -536,21 +553,83 @@ mod tests {
             unresolved: 0,
         };
 
-        prompt.set_snapshot(vec![], None, Some(merge.clone()));
+        prompt.set_snapshot(vec![], None, Some(merge.clone()), vec![]);
         assert_eq!(prompt.merge(), Some(merge.clone()));
         assert_eq!(prompt.commit_message(), "Merge branch 'main'");
 
         // Refreshed while the merge goes on: what the user changed it to stays.
         prompt.set_message("Merge main, keeping our parser");
-        prompt.set_snapshot(vec![], None, Some(merge.clone()));
+        prompt.set_snapshot(vec![], None, Some(merge.clone()), vec![]);
         assert_eq!(prompt.commit_message(), "Merge main, keeping our parser");
 
-        prompt.set_snapshot(vec![], None, None);
+        prompt.set_snapshot(vec![], None, None, vec![]);
         assert_eq!(prompt.merge(), None, "the merge ended");
 
         // A message written before the merge was seen (`git commit -m`) wins over git's.
         prompt.set_message("typed first");
-        prompt.set_snapshot(vec![], None, Some(merge));
+        prompt.set_snapshot(vec![], None, Some(merge), vec![]);
         assert_eq!(prompt.commit_message(), "typed first");
+    }
+    fn changed(path: &str, change: Change) -> ChangedFile {
+        ChangedFile {
+            path: PathBuf::from(path),
+            absolute_path: PathBuf::from("/repo").join(path),
+            change,
+            staged: false,
+        }
+    }
+
+    #[test]
+    fn a_conflicted_file_is_never_selected_to_commit_or_stash() {
+        let prompt = GitPrompt::default();
+        let files = vec![
+            changed("app.rs", Change::Conflict),
+            changed("lib.rs", Change::Modified),
+            changed("src/big.rs", Change::Conflict),
+        ];
+        prompt.set_snapshot(files, None, None, vec![]);
+        assert_eq!(prompt.selected_files(), vec![PathBuf::from("lib.rs")]);
+        prompt.select_all(true);
+        prompt.set_dir_selected(Path::new("src"), true);
+        prompt.toggle_file(Path::new("app.rs"));
+        assert_eq!(prompt.selected_files(), vec![PathBuf::from("lib.rs")]);
+
+        // Resolved, it is a change like the others, and selected.
+        prompt.set_snapshot(vec![changed("app.rs", Change::Modified), changed("lib.rs", Change::Modified)], None, None, vec![]);
+        assert_eq!(prompt.selected_files(), vec![PathBuf::from("app.rs"), PathBuf::from("lib.rs")]);
+    }
+
+    #[test]
+    fn the_stashes_come_with_the_snapshot() {
+        let prompt = GitPrompt::default();
+        let stash = StashEntry { index: 0, message: "On main: tidy".to_owned(), id: "1".repeat(40) };
+        prompt.set_snapshot(vec![], None, None, vec![stash.clone()]);
+        assert_eq!(prompt.stashes(), vec![stash]);
+        prompt.set_snapshot(vec![], None, None, vec![]);
+        assert!(prompt.stashes().is_empty(), "the last one was popped");
+    }
+    #[test]
+    fn the_message_git_offered_for_a_merge_goes_when_the_merge_ends_and_one_written_stays() {
+        let prompt = GitPrompt::default();
+        let merge = MergeInProgress {
+            message: "Merge branch 'feature'".to_owned(),
+            unresolved: 1,
+        };
+        // Aborted: git's message is not left to title the next commit or stash.
+        prompt.set_snapshot(vec![], None, Some(merge.clone()), vec![]);
+        prompt.set_snapshot(vec![], None, None, vec![]);
+        assert_eq!(prompt.commit_message(), "");
+
+        // Changed by the user, it is theirs, and stays.
+        prompt.set_snapshot(vec![], None, Some(merge.clone()), vec![]);
+        prompt.set_message("Merge feature, keeping our parser");
+        prompt.set_snapshot(vec![], None, None, vec![]);
+        assert_eq!(prompt.commit_message(), "Merge feature, keeping our parser");
+
+        // While the merge goes on, git's message stays.
+        prompt.clear_message();
+        prompt.set_snapshot(vec![], None, Some(merge.clone()), vec![]);
+        prompt.set_snapshot(vec![], None, Some(merge), vec![]);
+        assert_eq!(prompt.commit_message(), "Merge branch 'feature'");
     }
 }

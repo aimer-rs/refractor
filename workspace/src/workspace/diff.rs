@@ -449,6 +449,16 @@ impl Workspace {
     }
 }
 
+/// Whether the bytes of `snapshot` from `start` are `marker`. It compares bytes and does not slice the text: seven bytes
+/// into a line may be the middle of a character, and a slice there panics. A line stops at its first byte that differs,
+/// which for most lines is the first.
+fn starts_with(snapshot: &TextSnapshot, start: usize, marker: &[u8; 7]) -> bool {
+    marker
+        .iter()
+        .enumerate()
+        .all(|(offset, byte)| snapshot.byte_at(start + offset) == Some(*byte))
+}
+
 /// Whether `snapshot` has a block of git's conflict markers: a line starting `<<<<<<<`, then a line
 /// that is `=======`, then one starting `>>>>>>>`. Reads the first bytes of each line and copies none
 /// of the text.
@@ -467,11 +477,10 @@ pub fn snapshot_has_conflict_markers(snapshot: &TextSnapshot) -> bool {
         if len < 7 {
             continue;
         }
-        let prefix = snapshot.slice(range.start..range.start + 7);
         match state {
-            0 if prefix.as_ref() == "<<<<<<<" => state = 1,
-            1 if len == 7 && prefix.as_ref() == "=======" => state = 2,
-            2 if prefix.as_ref() == ">>>>>>>" => return true,
+            0 if starts_with(snapshot, range.start, b"<<<<<<<") => state = 1,
+            1 if len == 7 && starts_with(snapshot, range.start, b"=======") => state = 2,
+            2 if starts_with(snapshot, range.start, b">>>>>>>") => return true,
             _ => {}
         }
     }
@@ -617,5 +626,45 @@ mod tests {
         assert_eq!(shown_path(&space), Some(app));
         space.open_or_resolve(&fixture, notify()).expect("opens");
         assert_eq!(shown_path(&space), Some(fixture), "markers alone are text: git has no sides for them");
+    }
+
+    fn has_markers(text: &str) -> bool {
+        snapshot_has_conflict_markers(&TextSnapshot::from_text(text))
+    }
+
+    #[test]
+    fn markers_are_found_in_a_block_with_lf_and_crlf_line_endings() {
+        assert!(has_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> topic\nb\n"));
+        assert!(has_markers("<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> topic"));
+    }
+
+    #[test]
+    fn text_without_a_whole_block_has_no_markers() {
+        assert!(!has_markers(""));
+        assert!(!has_markers("<<<<<<< HEAD\nx\n=======\n"));
+        assert!(!has_markers("=======\n>>>>>>> topic\n"));
+        assert!(!has_markers("<<<<<<< HEAD\nx\n======= not a divider\ny\n>>>>>>> topic\n"));
+        assert!(!has_markers("<<<<<<"));
+    }
+
+    /// Regression: a line of 7 bytes or more whose 7th byte falls inside a multi-byte character (a banner of
+    /// box-drawing characters, an accented word, an emoji) made the check slice the text in the middle of a
+    /// character, which panics, and the editor closed the moment such a file was shown.
+    #[test]
+    fn a_line_whose_seventh_byte_is_inside_a_character_is_not_a_marker_and_does_not_panic() {
+        // `// ` is 3 bytes and each `─` is 3, so the 7th byte of the line is the middle of the 3rd character.
+        assert!(!has_markers("fn a() {}\n// ──── Tests ────\nfn b() {}\n"));
+        assert!(!has_markers("// ─────\r\n"));
+        assert!(!has_markers("ééé─é\n"));
+        assert!(!has_markers("😀😀😀\n"));
+        // The same lines inside a real block, and a block after them, are still seen.
+        assert!(has_markers("// ──── Tests\n<<<<<<< HEAD\n─ééé─é\n=======\n😀😀😀\n>>>>>>> topic\n"));
+    }
+
+    #[test]
+    fn a_very_long_line_is_read_by_its_start_only() {
+        let long = "─".repeat(100_000);
+        assert!(!has_markers(&format!("{long}\n")));
+        assert!(has_markers(&format!("<<<<<<< {long}\n=======\n>>>>>>> {long}")));
     }
 }

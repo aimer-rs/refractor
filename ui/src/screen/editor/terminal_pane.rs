@@ -7,7 +7,7 @@ use aimer::{
     BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox, Stack,
     StatelessWidget, Text, Widget,
 };
-use saltty::widget::TerminalView;
+use saltty::widget::{ScrollMode, ScrollSettings, TerminalView};
 
 use refractor_workspace::workspace::{Workspace, notifier};
 use refractor_base::settings::Settings;
@@ -71,6 +71,7 @@ impl StatelessWidget for TerminalPane {
                 Stack::new()
                     .add_child(
                         TerminalView::new(session)
+                            .scroll_settings(ScrollSettings::new(ScrollMode::Line, 1.0))
                             .with_key(Key::from(("terminal-session", id)))
                             .focus_node(focus_node)
                             .font_family(fonts::code_family())

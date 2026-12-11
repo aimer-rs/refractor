@@ -19,8 +19,6 @@ pub fn attach_scroll_sync(
     axis: ScrollAxis,
     on_move: impl Fn(f32) + Clone + 'static,
 ) {
-    /// Offsets closer than this are the same position: scroll offsets are snapped to pixels.
-    const SAME: f32 = 0.5;
     let along = move |offset: Vec2d| match axis {
         ScrollAxis::Vertical => offset.y,
         ScrollAxis::Horizontal => offset.x,
@@ -41,7 +39,7 @@ pub fn attach_scroll_sync(
         let on_move = on_move.clone();
         source.on_scroll(move |offset: Vec2d| {
             let position = along(offset).max(0.0);
-            if (position - set_to[index].get()).abs() < SAME {
+            if !is_a_move(position, set_to[index].get()) {
                 return;
             }
             set_to[index].set(position);
@@ -53,5 +51,30 @@ pub fn attach_scroll_sync(
             }
             on_move(position);
         });
+    }
+}
+
+/// Whether a scroller that reports `position`, and was last set to `set_to`, was moved by the user:
+/// the echo of the sync reports the very offset it was set to. Any other move is passed on, however
+/// small: the panes are drawn on whole device pixels, and a few small ones at the end of a scroll,
+/// dropped, left a pane a device pixel from the others where it stopped.
+fn is_a_move(position: f32, set_to: f32) -> bool {
+    /// Below this, a report is the offset the scroller was set to (only rounding tells them apart).
+    const ECHO: f32 = 1e-3;
+    (position - set_to).abs() >= ECHO
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_of_a_fraction_of_a_pixel_is_passed_on_and_the_echo_of_the_sync_is_not() {
+        assert!(!is_a_move(120.25, 120.25), "the echo of the offset the scroller was set to");
+        // The panes are drawn on device pixels: at 2x a quarter of a logical pixel is half of
+        // one, and a move that small at the end of a scroll left them a pixel apart.
+        assert!(is_a_move(120.5, 120.25));
+        assert!(is_a_move(120.1, 120.25));
+        assert!(is_a_move(0.0, 0.05));
     }
 }

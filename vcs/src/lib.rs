@@ -7,11 +7,13 @@ pub mod log_graph;
 pub mod merging;
 pub mod operations;
 pub mod prompt;
+pub mod stash;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
 pub use self::merging::{MergeInProgress, commit_merge, is_merging, merge_in_progress};
 pub use self::operations::{CommitSummary, changed_files, commit, push, unpushed_info};
+pub use self::stash::{StashEntry, apply_stash, drop_stash, pop_stash, stash_files, stashes};
 pub use self::prompt::{
     CommitFileEntry, CommitPromptState, GitPrompt, GitPromptAsking, GitPromptMode, PushPromptState,
 };

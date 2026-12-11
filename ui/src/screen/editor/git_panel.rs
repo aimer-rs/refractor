@@ -14,11 +14,17 @@ use aimer::style::{
 use aimer::{
     AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
     FontWeight, Icons, Margin, Padding, ProviderContext, ProviderHandle, Row, ScrollBehavior,
-    Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument,
+    Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument,
     Text, Venus, Widget, ZeroSizedBox, list,
 };
 
+use super::git_conflict_row::GitConflictRow;
+use super::git_section_header::{GitSectionHeader, HeaderCheck};
+use super::git_stash::{StashAction, run_stash_action, save_dirty_documents, submit_stash};
+use super::diff_toolbar::{TOOLTIP_PILL_HEIGHT, tooltip_pill, tooltip_pill_width};
+use super::git_stash_row::{GitStashRow, StashTip};
 use super::git_tree_row::GitTreeRow;
+use crate::components::frame_watch::{Frame, FrameWatch};
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::popup::Popup;
@@ -26,10 +32,10 @@ use crate::components::rule;
 use crate::fonts;
 use crate::screen::editor::side_panel::HEADER_HEIGHT;
 use crate::theme::CodeTheme;
-use refractor_git::{self as git, CommitSummary, GitPrompt};
+use refractor_git::{self as git, Change, CommitSummary, GitPrompt, StashEntry};
 use refractor_workspace::notifications::{Level, NotificationId};
 use refractor_workspace::workspace::{
-    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status, save_document,
+    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status,
     update_loading,
 };
 
@@ -51,6 +57,14 @@ impl GitPanel {
 struct GitPanelState {
     prompt: Rc<GitPrompt>,
     changes: u32,
+    /// Which sections are open.
+    conflicts_open: bool,
+    changes_open: bool,
+    stashes_open: bool,
+    /// The tooltip of the stash action the pointer is on, drawn over the sections.
+    tip: Option<StashTip>,
+    /// Where the sections are in the window, to place the tooltip in them.
+    sections_frame: Frame,
 }
 
 impl State<GitPanel> for GitPanelState {
@@ -58,6 +72,11 @@ impl State<GitPanel> for GitPanelState {
         Self {
             prompt: widget.prompt,
             changes: 0,
+            conflicts_open: true,
+            changes_open: true,
+            stashes_open: true,
+            tip: None,
+            sections_frame: Rc::default(),
         }
     }
 
@@ -78,7 +97,12 @@ impl State<GitPanel> for GitPanelState {
             .select::<Workspace, Option<String>>(|space| space.branch.clone())
             .unwrap_or_else(|| "HEAD".to_owned());
         let prompt = Rc::clone(&this.prompt);
-        let entries = prompt.files();
+        // Conflicted files have a section of their own, and are not among the changes to commit.
+        let (conflicts, entries): (Vec<_>, Vec<_>) = prompt
+            .files()
+            .into_iter()
+            .partition(|entry| entry.file.change == Change::Conflict);
+        let stashes = prompt.stashes();
         let unpushed = prompt.unpushed();
         let busy = prompt.is_busy();
         let error = prompt.error();
@@ -138,79 +162,13 @@ impl State<GitPanel> for GitPanelState {
                     .children(branch_items),
             );
 
-        // Changes header with Select All checkbox
-        let toggle_all = {
-            let prompt = Rc::clone(&prompt);
-            Button::new()
-                .no_decor()
-                .on_press(move || prompt.select_all(!all_selected))
-                .build(move |btn_state| {
-                    let bg = if btn_state.is_hovered {
-                        theme.hover
-                    } else {
-                        Color::Transparent
-                    };
-                    Container::new()
-                        .width(Dimension::Percent(100.0))
-                        .padding(pad(4, 10, 4, 8))
-                        .decoration(BoxDecoration::new().background_color(bg))
-                        .child(
-                            Row::new()
-                                .vertical_alignment(BoxAlignment::Center)
-                                .gaps(LayoutSpacing::all(6))
-                                .children([
-                                    icon(
-                                        if all_selected {
-                                            Icons::SQUARE_CHECK
-                                        } else {
-                                            Icons::SQUARE
-                                        },
-                                        16,
-                                        if all_selected {
-                                            theme.marker
-                                        } else {
-                                            theme.muted
-                                        },
-                                    )
-                                    .boxed(),
-                                    Text::new(format!("Changes ({selected_count}/{total})"))
-                                        .text_style(
-                                            fonts::ui()
-                                                .font_size(11)
-                                                .color(theme.muted)
-                                                .font_weight(FontWeight::Bold),
-                                        )
-                                        .boxed(),
-                                ]),
-                        )
-                })
-        };
-
-        // Changed files scrollable tree
-
-        let file_list: AnyWidget = if entries.is_empty() {
-            Container::new()
-                .width(Dimension::Percent(100.0))
-                .padding(pad(14, 10, 14, 10))
-                .child(
-                    Text::new("No uncommitted changes")
-                        .text_style(fonts::ui().font_size(12).color(theme.muted)),
-                )
-                .boxed()
-        } else {
-            let tree_rows = GitTreeRow::from_entries(&entries, &prompt);
-            Scrollable::new()
-                .key("refractor-panel-changes-scrollable")
-                .scroll_behavior(ScrollBehavior::no_bounce())
-                .vertical_scroll_bar(None)
-                .child(
-                    Container::new()
-                        .width(Dimension::Percent(100.0))
-                        .padding(pad(2, 0, 4, 0))
-                        .child(Column::new().children(tree_rows)),
-                )
-                .boxed()
-        };
+        let sections = sections(
+            this,
+            &prompt,
+            Sections { conflicts: &conflicts, changes: &entries, stashes, selected_count, all_selected },
+            &store,
+            theme,
+        );
 
         // Commit message input
         let on_key = {
@@ -317,14 +275,32 @@ impl State<GitPanel> for GitPanelState {
                 ),
         );
 
+        let mut buttons: Vec<AnyWidget> = vec![
+            Expanded::new().child(commit_push_btn).notype(),
+            Expanded::new().child(commit_btn).notype(),
+        ];
+        // A stash takes the files selected. git cannot stash in the middle of a merge, so the
+        // button is not offered then (and Commit Merge & Push has the room it needs).
+        if merge.is_none() {
+            let (prompt, store) = (Rc::clone(&prompt), store.clone());
+            buttons.push(
+                sidebar_button(
+                    "Stash",
+                    Color::Transparent,
+                    theme.hover,
+                    Some(theme.divider),
+                    theme.text,
+                    FontWeight::Bold,
+                    move || submit_stash(&prompt, &store),
+                )
+                .notype(),
+            );
+        }
         commit_box.push(
             Row::new()
                 .vertical_alignment(BoxAlignment::Center)
                 .gaps(LayoutSpacing::all(6))
-                .children([
-                    Expanded::new().child(commit_push_btn).notype(),
-                    Expanded::new().child(commit_btn).notype(),
-                ])
+                .children(buttons)
                 .notype(),
         );
 
@@ -338,8 +314,10 @@ impl State<GitPanel> for GitPanelState {
             );
 
         Column::new().children(list![
-            toggle_all,
-            Expanded::new().child(file_list),
+            Expanded::new().child(FrameWatch::new(
+                Rc::clone(&this.sections_frame),
+                Stack::new().add_child(sections).add_child(stash_tip(&this, theme)),
+            )),
             rule::horizontal(theme.divider),
             commit_section.boxed(),
         ])
@@ -441,16 +419,7 @@ fn outgoing_commit_row(
 }
 
 fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_push: bool) {
-    let dirty_docs: Vec<_> = store
-        .read()
-        .documents
-        .iter()
-        .filter(|doc| doc.is_dirty())
-        .cloned()
-        .collect();
-    for doc in &dirty_docs {
-        save_document(store, doc);
-    }
+    save_dirty_documents(store);
 
     // A merge is committed as a merge: the index as the merge left it, with both parents. The files
     // selected are added to it, so none need be.
@@ -632,6 +601,132 @@ fn push_ended(
             prompt.set_error(Some(err));
         }
     }
+}
+
+/// What the sections of the panel list.
+struct Sections<'a> {
+    conflicts: &'a [git::CommitFileEntry],
+    changes: &'a [git::CommitFileEntry],
+    stashes: Vec<StashEntry>,
+    selected_count: usize,
+    all_selected: bool,
+}
+
+/// The Conflicts, Changes and Stashes sections, scrolling together. Conflicts and Stashes are shown
+/// only when there are some.
+fn sections(
+    this: StateView<GitPanelState>,
+    prompt: &Rc<GitPrompt>,
+    listed: Sections<'_>,
+    store: &ProviderHandle<Workspace>,
+    theme: CodeTheme,
+) -> impl Widget + use<> {
+    let mut items: Vec<AnyWidget> = Vec::new();
+
+    if !listed.conflicts.is_empty() {
+        items.push(
+            GitSectionHeader::new(
+                "conflicts",
+                format!("Conflicts ({})", listed.conflicts.len()),
+                this.conflicts_open,
+                Rc::new(move || this.set_state(|state| state.conflicts_open = !state.conflicts_open)),
+            )
+            .boxed(),
+        );
+        if this.conflicts_open {
+            items.extend(listed.conflicts.iter().map(|entry| {
+                GitConflictRow::new(entry.file.path.clone(), Rc::clone(prompt)).boxed()
+            }));
+        }
+    }
+
+    let total = listed.changes.len();
+    let select_all = {
+        let (prompt, all_selected) = (Rc::clone(prompt), listed.all_selected);
+        Rc::new(move || prompt.select_all(!all_selected))
+    };
+    items.push(
+        GitSectionHeader::new(
+            "changes",
+            format!("Changes ({}/{total})", listed.selected_count),
+            this.changes_open,
+            Rc::new(move || this.set_state(|state| state.changes_open = !state.changes_open)),
+        )
+        .check(HeaderCheck { all: listed.all_selected, on_press: select_all })
+        .boxed(),
+    );
+    if this.changes_open {
+        if listed.changes.is_empty() {
+            items.push(
+                Container::new()
+                    .width(Dimension::Percent(100.0))
+                    .padding(pad(8, 10, 8, 28))
+                    .child(
+                        Text::new("No uncommitted changes")
+                            .text_style(fonts::ui().font_size(12).color(theme.muted)),
+                    )
+                    .boxed(),
+            );
+        } else {
+            items.extend(
+                GitTreeRow::from_entries(listed.changes, prompt)
+                    .into_iter()
+                    .map(|row| row.boxed()),
+            );
+        }
+    }
+
+    if !listed.stashes.is_empty() {
+        items.push(
+            GitSectionHeader::new(
+                "stashes",
+                format!("Stashes ({})", listed.stashes.len()),
+                this.stashes_open,
+                Rc::new(move || this.set_state(|state| state.stashes_open = !state.stashes_open)),
+            )
+            .boxed(),
+        );
+        if this.stashes_open {
+            let on_action: Rc<dyn Fn(StashAction, StashEntry)> = {
+                let (prompt, store) = (Rc::clone(prompt), store.clone());
+                Rc::new(move |action, stash| run_stash_action(&prompt, &store, action, stash))
+            };
+            let on_tip: Rc<dyn Fn(Option<StashTip>)> = Rc::new(move |tip| {
+                if this.tip != tip {
+                    this.set_state(move |state| state.tip = tip);
+                }
+            });
+            items.extend(listed.stashes.into_iter().map(|stash| {
+                GitStashRow::new(stash, Rc::clone(&on_action), Rc::clone(&on_tip)).boxed()
+            }));
+        }
+    }
+
+    Scrollable::new()
+        .key("refractor-panel-changes-scrollable")
+        .scroll_behavior(ScrollBehavior::no_bounce())
+        .vertical_scroll_bar(None)
+        .child(
+            Container::new()
+                .width(Dimension::Percent(100.0))
+                .padding(pad(2, 0, 4, 0))
+                .child(Column::new().children(items)),
+        )
+}
+
+/// The tooltip of the stash action the pointer is on, placed in the sections by where its icon is.
+/// Padding and not `Positioned`, as the resolver's tooltip is: the stack places its children itself.
+fn stash_tip(this: &GitPanelState, theme: CodeTheme) -> AnyWidget {
+    let (Some(tip), Some(sections)) = (this.tip, this.sections_frame.get()) else {
+        return ZeroSizedBox.boxed();
+    };
+    let (label, hint) = tip.action.tooltip();
+    let width = tooltip_pill_width(label, hint) as f32;
+    let (left, top) = tip.place(sections, (width, TOOLTIP_PILL_HEIGHT as f32));
+    Container::new()
+        .padding(pad(top.round().max(0.0) as u32, 0, 0, left.round().max(0.0) as u32))
+        .child(tooltip_pill(label, hint, theme))
+        .boxed()
 }
 
 fn sidebar_button(

@@ -1,4 +1,4 @@
-# Refractor — Development Instructions
+# Refractor
 
 Refractor is a code editor built with the Aimer framework. It lives beside the framework checkout, at
 `../aimer`, which it depends on by path. These instructions apply to the entire repository. A nested

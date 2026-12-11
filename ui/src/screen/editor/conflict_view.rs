@@ -23,7 +23,7 @@ use aimer::{
     Widget, ZeroSizedBox,
 };
 
-use crate::components::frame_watch::{Frame, FrameWatch};
+use crate::components::frame_watch::{Frame, FrameWatch, Scale};
 use crate::components::pad::pad;
 use crate::fonts;
 use crate::screen::editor::conflict_canvas::{
@@ -45,6 +45,7 @@ use crate::screen::editor::conflict_toolbar::{
     ConflictToolbarActions, conflict_subheader, conflict_toolbar,
 };
 use crate::screen::editor::diff_canvas::{DiffRenderData, MONO_ADVANCE_RATIO};
+use crate::screen::editor::diff_paint::CodeMetrics;
 use crate::screen::editor::diff_toolbar::{TOOLBAR_HEIGHT, tooltip_pill};
 use crate::screen::editor::diff_highlight::{LineToken, highlight_lines};
 use crate::screen::editor::diff_view::pulse_intensity;
@@ -105,6 +106,9 @@ struct ConflictViewState {
     /// The drag and click memory of the selection in `Ours` and in `Theirs`, kept across rebuilds.
     left_pointer: Rc<DiffPointerState>,
     right_pointer: Rc<DiffPointerState>,
+    /// The display's scale, the feed's, recorded as the view is drawn: the panes draw their rows on
+    /// whole device pixels of it, as the `Result` text is drawn.
+    scale: Scale,
     /// The focus of the `Ours` and `Theirs` panes, which their Copy and Select All keys follow: a
     /// press in either takes it from the `Result` text.
     panes_focus: FocusNode,
@@ -136,6 +140,7 @@ impl State<ConflictView> for ConflictViewState {
             .first()
             .copied();
         let feed = ViewFeed::new();
+        let scale = feed.scale();
         feed.begin_file(&widget.initial_model, first_conflict);
         Self {
             revision: widget.revision,
@@ -164,6 +169,7 @@ impl State<ConflictView> for ConflictViewState {
             left_frame: Rc::new(Cell::new((Vec2d::ZERO, Vec2d::ZERO))),
             left_pointer: Rc::default(),
             right_pointer: Rc::default(),
+            scale,
             panes_focus: FocusNode::new(),
             right_ptr: Rc::new(Cell::new(Vec2d::ZERO)),
             right_frame: Rc::new(Cell::new((Vec2d::ZERO, Vec2d::ZERO))),
@@ -180,13 +186,15 @@ impl State<ConflictView> for ConflictViewState {
         // down and sideways. The panes share one content size, so none clamps another's offset.
         let feed = Rc::clone(&self.feed);
         attach_scroll_sync(&self.vertical_scrollers(), ScrollAxis::Vertical, move |y| {
-            feed.set_y(y)
+            feed.set_y(y);
         });
         let feed = Rc::clone(&self.feed);
         attach_scroll_sync(
             &self.horizontal_scrollers(),
             ScrollAxis::Horizontal,
-            move |x| feed.set_x(x),
+            move |x| {
+                feed.set_x(x);
+            },
         );
 
         self.attach_result_listener();
@@ -224,7 +232,8 @@ impl State<ConflictView> for ConflictViewState {
         let (theme_mode, font_size, tab_spaces) = ctx.select::<Settings, (ThemeMode, f32, usize)>(
             |s| (s.theme(), s.font_size() as f32, s.tab_spaces() as usize),
         );
-        let line_height = Self::text_line_height(ctx, font_size);
+        let code_metrics = Self::code_metrics(ctx, font_size);
+        let line_height = code_metrics.line_height;
         let colors = MergeColors::for_theme(theme_mode, &theme);
 
         // Refresh syntax tokens for Ours / Theirs only when revision or theme mode changes.
@@ -604,6 +613,7 @@ impl State<ConflictView> for ConflictViewState {
             let set_hovered = Rc::clone(&set_hovered);
             let apply_model_edit = Rc::clone(&apply_model_edit);
             let on_action = Rc::clone(&on_pane_action);
+            let scale = Rc::clone(&this.scale);
             let pointer = Rc::clone(match side {
                 GutterSide::Left => &this.left_pointer,
                 GutterSide::Right => &this.right_pointer,
@@ -636,6 +646,8 @@ impl State<ConflictView> for ConflictViewState {
                         pointer: Rc::clone(&pointer),
                         on_action: Rc::clone(&on_action),
                     },
+                    Rc::clone(&scale),
+                    code_metrics.baseline,
                 )
             })
         };
@@ -661,6 +673,7 @@ impl State<ConflictView> for ConflictViewState {
         let bridge = |side: GutterSide, width: f32, scroll: ScrollController| {
             let model = Rc::clone(&this.model);
             let live_y = this.scroll_y.clone();
+            let scale = Rc::clone(&this.scale);
             Follower::new(&feed, Follow::SCROLL | Follow::LAYOUT, move |view| {
                 SizedBox::new()
                     .width(width)
@@ -680,6 +693,7 @@ impl State<ConflictView> for ConflictViewState {
                                         line_height,
                                         scroll_live: live_y.clone(),
                                         scroll_result_y: view.offset.y,
+                                        scale: Rc::clone(&scale),
                                     }),
                             )
                             .add_child(vertical_scroll_layer(scroll.clone(), view.size.y)),
@@ -750,6 +764,7 @@ impl State<ConflictView> for ConflictViewState {
             let pulse_controller = this.pulse_controller.clone();
             let model = Rc::clone(&this.model);
             let live_y = this.scroll_y.clone();
+            let scale = Rc::clone(&this.scale);
             let follow = Follow::SCROLL | Follow::LAYOUT | Follow::CONFLICT;
             Follower::new(&feed, follow, move |view| {
                 let Some(region_id) = view.current else {
@@ -767,6 +782,7 @@ impl State<ConflictView> for ConflictViewState {
                             scroll_live: live_y.clone(),
                             scroll_result_y: view.offset.y,
                             region_id,
+                            scale: Rc::clone(&scale),
                         }),
                 )
                 .inert()
@@ -835,7 +851,8 @@ impl State<ConflictView> for ConflictViewState {
             .bind_str("Alt+Right", move || {
                 next_file_store.update(|s| s.diff_step_file(1));
             })
-            .child(FrameWatch::new(
+            .child(
+                FrameWatch::new(
                 view_frame,
                 Stack::new()
                     .add_child(
@@ -849,7 +866,9 @@ impl State<ConflictView> for ConflictViewState {
                         ),
                     )
                     .add_child(tooltip),
-            ))
+                )
+                .scale(Rc::clone(&this.scale)),
+            )
     }
 }
 
@@ -861,7 +880,8 @@ impl ConflictViewState {
     /// the font size guesses that to the last digit: a line off by a tenth of a pixel is a screenful
     /// off after a few hundred lines, and a text taller than its box makes the area scroll inside
     /// itself. So the canvas is asked the question the area asks it.
-    fn text_line_height(ctx: &BuildContext, font_size: f32) -> f32 {
+    /// The height of a row of code, and where its baseline is, as the `Result` text area sets them.
+    fn code_metrics(ctx: &BuildContext, font_size: f32) -> CodeMetrics {
         let scale = ctx.scale.max(1.0);
         let metrics = ctx.canvas.measure_text_metrics_styled(
             "",
@@ -872,12 +892,11 @@ impl ConflictViewState {
             FontStyle::Normal,
             400,
         );
-        let measured = metrics.line_height / scale;
-        if measured.is_finite() && measured >= 1.0 {
-            measured
-        } else {
-            (font_size * MERGE_LINE_HEIGHT_RATIO).max(12.0)
-        }
+        CodeMetrics::from_font(metrics.ascent, metrics.descent, metrics.line_height, scale)
+            .filter(|code| code.line_height >= 1.0)
+            .unwrap_or_else(|| {
+                CodeMetrics::estimate((font_size * MERGE_LINE_HEIGHT_RATIO).max(12.0), font_size)
+            })
     }
 
     /// Every horizontal scroller of the view: `Ours`, `Result` and `Theirs`.

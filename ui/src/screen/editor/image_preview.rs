@@ -99,7 +99,7 @@ impl State<ImagePreview> for ImagePreviewState {
         let picture = Container::new()
             .padding(LayoutSpacing::all(MARGIN))
             .child(
-                Image::new(this.path.clone())
+                Image::file(&this.path)
                     .width(Dimension::Percent(100.0))
                     .height(Dimension::Percent(100.0))
                     .fit(BoxFit::Contain),

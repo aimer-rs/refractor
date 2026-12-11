@@ -97,6 +97,39 @@ pub(crate) fn paint_inline_highlights(
     }
 }
 
+/// Where the text of a code line sits in its row: the row's height, and the baseline below its top,
+/// in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CodeMetrics {
+    pub line_height: f32,
+    pub baseline: f32,
+}
+
+impl CodeMetrics {
+    /// From the code font's `ascent`, `descent` and `line_height` measured at device size, on a
+    /// display of `scale` device pixels to a logical one. `None` for a font that measured nothing.
+    ///
+    /// The baseline is where the text widget sets it (`aimer_text`'s paragraph centres the glyphs
+    /// in the row), so a line painted here sits on the device pixels a text area puts the same
+    /// line on: guessed from the font size, it was a fraction of a pixel off, and some rows of a
+    /// side pane rounded a pixel away from their `Result` row.
+    pub fn from_font(ascent: f32, descent: f32, line_height: f32, scale: f32) -> Option<Self> {
+        let descent = descent.abs();
+        let usable = |value: f32| value.is_finite() && value > 0.0;
+        if !(usable(ascent) && usable(line_height) && usable(scale) && descent.is_finite()) {
+            return None;
+        }
+        let baseline = ascent + (line_height - ascent - descent).max(0.0) * 0.5;
+        Some(Self { line_height: line_height / scale, baseline: baseline / scale })
+    }
+
+    /// An estimate from the font size, for a font that could not be measured: the cap height
+    /// centred in the row.
+    pub fn estimate(line_height: f32, font_size: f32) -> Self {
+        Self { line_height, baseline: (line_height + font_size * 0.72) * 0.5 }
+    }
+}
+
 /// Paints one syntax-highlighted code line with tab-to-4-space expansion.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_code_line(
@@ -106,7 +139,7 @@ pub(crate) fn paint_code_line(
     base_x: f32,
     y: f32,
     font_size: f32,
-    line_height: f32,
+    metrics: CodeMetrics,
     code_family: FontFamily,
     char_w: f32,
     default_color: Color,
@@ -114,7 +147,8 @@ pub(crate) fn paint_code_line(
     if line.is_empty() {
         return;
     }
-    let text_y = y + (line_height + font_size * 0.72) * 0.5;
+    let line_height = metrics.line_height;
+    let text_y = y + metrics.baseline;
     if tokens.is_empty() {
         let display = if line.contains('\t') {
             line.replace('\t', "    ")
@@ -347,4 +381,29 @@ fn selection_span_x(
         x1 += char_w;
     }
     (x1 > x0).then_some((x0, x1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_line_sits_in_its_row_where_the_text_widget_sets_it() {
+        // A font that is 23.2 device pixels above its baseline and 6.1 below, in a 31.68 pixel row,
+        // on a 2x display. The text widget centres the glyphs in the row:
+        // `baseline = ascent + (height - ascent - descent) / 2`.
+        let metrics = CodeMetrics::from_font(23.2, 6.1, 31.68, 2.0).expect("measured");
+        assert!((metrics.line_height - 15.84).abs() < 1e-4);
+        let baseline = (23.2 + (31.68 - 23.2 - 6.1) * 0.5) / 2.0;
+        assert!((metrics.baseline - baseline).abs() < 1e-4, "{} and not {baseline}", metrics.baseline);
+        // A descent given below zero is the same distance.
+        assert_eq!(CodeMetrics::from_font(23.2, -6.1, 31.68, 2.0), Some(metrics));
+        // A row shorter than the glyphs gives them no room above: the ascent is at its top.
+        let tight = CodeMetrics::from_font(23.2, 6.1, 20.0, 1.0).expect("measured");
+        assert!((tight.baseline - 23.2).abs() < 1e-4);
+        // A font that measured nothing is not a font.
+        assert_eq!(CodeMetrics::from_font(0.0, 0.0, 0.0, 2.0), None);
+        assert_eq!(CodeMetrics::from_font(f32::NAN, 6.1, 31.68, 2.0), None);
+        assert_eq!(CodeMetrics::from_font(23.2, 6.1, 31.68, 0.0), None);
+    }
 }

@@ -1664,13 +1664,14 @@ pub fn refresh_status(handle: &ProviderHandle<Workspace>) {
     let blocking = venus.clone();
     venus.spawn(async move {
         let asked = root.clone();
-        let (status, changed, unpushed, merge) = blocking
+        let (status, changed, unpushed, merge, stashes) = blocking
             .spawn_blocking(move || {
                 (
                     git::status_of(&asked),
                     git::changed_files(&asked).ok(),
                     git::unpushed_info(&asked).ok(),
                     git::merge_in_progress(&asked),
+                    git::stashes(&asked).unwrap_or_default(),
                 )
             })
             .await;
@@ -1678,7 +1679,7 @@ pub fn refresh_status(handle: &ProviderHandle<Workspace>) {
             handle.update(|space| space.set_status(&root, status));
         }
         if let Some(changed) = changed {
-            prompt.set_snapshot(changed, unpushed, merge);
+            prompt.set_snapshot(changed, unpushed, merge, stashes);
         }
     });
 }
@@ -1693,7 +1694,7 @@ pub fn refresh_git_panel(handle: &ProviderHandle<Workspace>) {
         match git::changed_files(&root) {
             Ok(files) => {
                 let unpushed = git::unpushed_info(&root).ok();
-                prompt.set_snapshot(files, unpushed, git::merge_in_progress(&root));
+                prompt.set_snapshot(files, unpushed, git::merge_in_progress(&root), git::stashes(&root).unwrap_or_default());
                 prompt.set_error(None);
             }
             Err(err) => prompt.set_error(Some(err)),
@@ -1702,18 +1703,19 @@ pub fn refresh_git_panel(handle: &ProviderHandle<Workspace>) {
     };
     let blocking = venus.clone();
     venus.spawn(async move {
-        let (files_res, unpushed, merge) = blocking
+        let (files_res, unpushed, merge, stashes) = blocking
             .spawn_blocking(move || {
                 (
                     git::changed_files(&root),
                     git::unpushed_info(&root).ok(),
                     git::merge_in_progress(&root),
+                    git::stashes(&root).unwrap_or_default(),
                 )
             })
             .await;
         match files_res {
             Ok(files) => {
-                prompt.set_snapshot(files, unpushed, merge);
+                prompt.set_snapshot(files, unpushed, merge, stashes);
                 prompt.set_error(None);
             }
             Err(err) => prompt.set_error(Some(err)),

@@ -8,8 +8,9 @@ use std::rc::Rc;
 use aimer::{ResolvedSize, ScrollController, Vec2d};
 use refractor_text::merge::MergeModel;
 
+use crate::components::frame_watch::Scale;
 use crate::screen::editor::conflict_canvas::{
-    GutterSide, hit_test_pane_actions, result_scroll_x, result_scroll_y,
+    GutterSide, MergeRows, hit_test_pane_actions, result_scroll_x, result_scroll_y, snap_to_device,
 };
 use crate::screen::editor::diff_canvas::CODE_PAD_LEFT;
 use crate::screen::editor::diff_selection::{
@@ -64,20 +65,22 @@ pub struct PaneHit {
     pub scroll_result_y: f32,
     pub scroll_x_live: ScrollController,
     pub scroll_x: f32,
+    /// The display's scale, which the pane's rows are drawn on whole device pixels of.
+    pub scale: Scale,
 }
 
 impl PointerHit for PaneHit {
     fn hit_test(&self, local: Vec2d, viewport: ResolvedSize, constrain_side: Option<DiffSide>) -> HitTarget {
         let model = self.model.borrow();
         let scroll_y = result_scroll_y(&self.scroll_live, self.scroll_result_y);
+        let rows = MergeRows::new(&model, scroll_y, self.line_height, self.scale.get()).side(self.side);
         // A drag goes on over the glyphs, and a press on one is the glyph's.
         if constrain_side.is_none()
             && hit_test_pane_actions(
                 &model,
                 self.side,
                 viewport.width,
-                scroll_y,
-                self.line_height,
+                rows,
                 local.x,
                 local.y,
             )
@@ -89,13 +92,9 @@ impl PointerHit for PaneHit {
         let Some(last) = lines.len().checked_sub(1) else {
             return HitTarget::Gutter;
         };
-        let (ours_top, theirs_top) = model.map_scroll_from_result((scroll_y / self.line_height).max(0.0));
-        let top_row = match self.side {
-            GutterSide::Left => ours_top,
-            GutterSide::Right => theirs_top,
-        };
-        let row = (top_row + local.y / self.line_height).floor().clamp(0.0, last as f32) as usize;
-        let code_x = CODE_PAD_LEFT - result_scroll_x(&self.scroll_x_live, self.scroll_x);
+        let row = rows.row_at(local.y).floor().clamp(0.0, last as f32) as usize;
+        let code_x = CODE_PAD_LEFT
+            - snap_to_device(result_scroll_x(&self.scroll_x_live, self.scroll_x), self.scale.get());
         let byte = byte_at_x(&lines[row], local.x - code_x, self.char_width);
         HitTarget::Code {
             side: diff_side(self.side),
@@ -133,6 +132,7 @@ mod tests {
             scroll_result_y: 0.0,
             scroll_x_live: ScrollController::new(),
             scroll_x,
+            scale: Rc::new(std::cell::Cell::new(1.0)),
         }
     }
 

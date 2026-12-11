@@ -18,9 +18,10 @@ use aimer::{
 use crate::fonts;
 use crate::screen::editor::conflict_canvas::{
     GutterAction, GutterSide, MergeColors, MergeResultBgPainter, MergeSidePanePainter,
-    hit_test_pane_actions, result_scroll_y,
+    MergeRows, hit_test_pane_actions, result_scroll_y,
 };
 use crate::screen::editor::conflict_feed::{Follow, Follower, View, ViewFeed};
+use crate::components::frame_watch::Scale;
 use crate::screen::editor::conflict_selection::PaneHit;
 use crate::screen::editor::conflict_toolbar::ConflictTool;
 use crate::screen::editor::context_menu;
@@ -180,6 +181,8 @@ pub(super) fn build_interactive_side_pane(
     set_hovered: Rc<dyn Fn(Option<(GutterSide, usize, GutterAction)>)>,
     apply_model_edit: Rc<dyn Fn(Box<dyn FnOnce(&mut MergeModel) -> bool>)>,
     selecting: PaneSelecting,
+    scale: Scale,
+    baseline: f32,
 ) -> AnyWidget {
     // Over the pane, the diff view's pointer layer selects its text; a press on a glyph it leaves to
     // the tap below, and a move that is not a drag to the tracker that finds the glyph under it.
@@ -193,6 +196,7 @@ pub(super) fn build_interactive_side_pane(
             scroll_result_y,
             scroll_x_live: scroll_x_live.clone(),
             scroll_x,
+            scale: Rc::clone(&scale),
         };
         let on_action = selecting.on_action;
         DiffPointerLayer::new(Rc::new(hit), selecting.pointer, move |action| on_action(side, action))
@@ -211,9 +215,19 @@ pub(super) fn build_interactive_side_pane(
         scroll_live: scroll_live.clone(),
         hovered,
         selection: selecting.selection,
+        scale: Rc::clone(&scale),
+        baseline,
     };
 
-    let click_live = scroll_live.clone();
+    // Where the glyphs are, as the painter draws them.
+    let pane_rows = {
+        let (scroll_live, model, scale) = (scroll_live.clone(), Rc::clone(&model), scale);
+        move || {
+            let scroll = result_scroll_y(&scroll_live, scroll_result_y);
+            MergeRows::new(&model.borrow(), scroll, line_height, scale.get()).side(side)
+        }
+    };
+    let click_rows = pane_rows.clone();
     let click_frame = Rc::clone(&frame);
     let click_model = Rc::clone(&model);
     let on_tap = move |event: GestureEvent| {
@@ -227,15 +241,7 @@ pub(super) fn build_interactive_side_pane(
         let pane_width = (bottom_right.x - top_left.x).max(1.0);
         let local_x = pointer.pos.x - top_left.x;
         let local_y = pointer.pos.y - top_left.y;
-        let hit = hit_test_pane_actions(
-            &click_model.borrow(),
-            side,
-            pane_width,
-            result_scroll_y(&click_live, scroll_result_y),
-            line_height,
-            local_x,
-            local_y,
-        );
+        let hit = hit_test_pane_actions(&click_model.borrow(), side, pane_width, click_rows(), local_x, local_y);
         let Some((region_id, action)) = hit else {
             return;
         };
@@ -248,22 +254,13 @@ pub(super) fn build_interactive_side_pane(
         }));
     };
 
-    let move_live = scroll_live;
     let move_model = Rc::clone(&model);
     let move_hover = Rc::clone(&set_hovered);
     let on_move: Rc<dyn Fn(Vec2d, (Vec2d, Vec2d))> = Rc::new(move |pos, (top_left, bottom_right)| {
         let pane_width = (bottom_right.x - top_left.x).max(1.0);
         let local_x = pos.x - top_left.x;
         let local_y = pos.y - top_left.y;
-        let hit = hit_test_pane_actions(
-            &move_model.borrow(),
-            side,
-            pane_width,
-            result_scroll_y(&move_live, scroll_result_y),
-            line_height,
-            local_x,
-            local_y,
-        )
+        let hit = hit_test_pane_actions(&move_model.borrow(), side, pane_width, pane_rows(), local_x, local_y)
         .map(|(region_id, action)| (side, region_id, action));
         move_hover(hit);
     });

@@ -5,7 +5,7 @@ edition.workspace = true
 description = "A code editor built with the Aimer framework"
 
 [patch."https://github.com/aimer-rs/aimer.git"]
-aimer = { path = "../aimer" }
+aimer = { path = "../AimerAlpha", version = "26.0.0-alpha" }
 
 
 # The app is this package: it owns `main.rs`, the registration of its fonts, and what the native builds in `builds/` link
@@ -22,6 +22,7 @@ edition = "2024"
 [lib]
 path = "src/main.rs"
 crate-type = ["cdylib", "staticlib"]
+
 
 [workspace.dependencies]
 aimer = {git="https://github.com/aimer-rs/aimer.git", branch = "main" }

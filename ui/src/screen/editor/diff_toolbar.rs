@@ -141,18 +141,26 @@ pub struct DiffToolbarActions {
     pub on_hover: Rc<dyn Fn(Option<ToolbarButtonId>)>,
 }
 
+/// How tall [`tooltip_pill`] is.
+pub const TOOLTIP_PILL_HEIGHT: u32 = 24;
+
+/// How wide [`tooltip_pill`] draws `label` and `hint`, for what places it.
+pub fn tooltip_pill_width(label: &str, hint: &str) -> u32 {
+    let total_chars = label.chars().count() + hint.chars().count();
+    (total_chars as u32 * 6 + 34).max(80)
+}
+
 /// The pill a toolbar's tooltip is drawn in: `label`, then the shortcut `hint` (if any) in a quieter
 /// color, on the bar's color with a divider-colored edge. Shared by the diff view's and the conflict
-/// resolver's toolbars.
+/// resolver's toolbars, and the Git panel's stash rows.
 pub fn tooltip_pill(label: &'static str, hint: &'static str, theme: CodeTheme) -> impl Widget + use<> {
-    let total_chars = label.chars().count() + hint.chars().count();
-    let width = (total_chars as u32 * 6 + 34).max(80);
+    let width = tooltip_pill_width(label, hint);
     let mut parts: Vec<AnyWidget> =
         vec![Text::new(label).text_style(fonts::ui().font_size(11).color(theme.text)).boxed()];
     if !hint.is_empty() {
         parts.push(Text::new(hint).text_style(fonts::ui().font_size(11).color(theme.muted)).boxed());
     }
-    SizedBox::new().width(width).height(24).box_child(
+    SizedBox::new().width(width).height(TOOLTIP_PILL_HEIGHT).box_child(
         Container::new()
             .width(Dimension::Percent(100.0))
             .height(Dimension::Percent(100.0))

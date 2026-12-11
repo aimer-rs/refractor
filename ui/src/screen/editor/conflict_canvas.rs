@@ -8,6 +8,7 @@ use std::rc::Rc;
 use aimer::canvas::{Canvas, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode};
 use aimer::{CanvasPainter, Color, ResolvedSize, ScrollController};
 
+use crate::components::frame_watch::Scale;
 use crate::fonts;
 use crate::screen::editor::diff_canvas::{
     CODE_PAD_LEFT, DiffColors, MONO_ADVANCE_RATIO, SIDE_GUTTER_WIDTH,
@@ -15,7 +16,7 @@ use crate::screen::editor::diff_canvas::{
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_paint::{
     SelectionRow, append_colored_path, draw_line_number, draw_svg_paths, paint_code_line,
-    paint_inline_highlights, paint_selection_row, pt, span_y, sz, tpt,
+    CodeMetrics, paint_inline_highlights, paint_selection_row, pt, sz, tpt,
 };
 use crate::screen::editor::diff_selection::{DiffSelection, DiffSide};
 use crate::theme::CodeTheme;
@@ -237,21 +238,104 @@ pub fn gutter_actions_for(side: GutterSide, region: &MergeRegion) -> [Option<Gut
     }
 }
 
+/// Where the rows of a pane are drawn: the pane scrolled to a whole device pixel, as the `Result`
+/// text area draws its own text (its glyphs are drawn on whole device pixels, each line on its own,
+/// and a line is seldom a whole number of them tall: drawn at a scroll between two pixels, each row
+/// would round its own way, and step a pixel out of line with the others and with the `Result` as
+/// the panes scroll). In logical pixels, from the top of the pane.
+/// `offset` logical pixels, rounded to a whole device pixel of a display of `scale` device pixels
+/// to a logical one, as a `Scrollable` draws its content scrolled. See [`PaneRows`].
+pub fn snap_to_device(offset: f32, scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 { (offset * scale).round() / scale } else { offset }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneRows {
+    scroll: f32,
+    line_h: f32,
+}
+
+impl PaneRows {
+    /// The rows of a pane scrolled to `scroll` logical pixels, on a display of `scale` device pixels
+    /// to a logical one.
+    pub fn new(scroll: f32, line_h: f32, scale: f32) -> Self {
+        Self { scroll: snap_to_device(scroll, scale), line_h }
+    }
+
+    /// The top of the row `line`.
+    pub fn y(self, line: usize) -> f32 {
+        line as f32 * self.line_h - self.scroll
+    }
+
+    /// The top and bottom of the band of the rows `range`: its edges are rounded where they sit in
+    /// the text, as the `Result`'s own bands are. An empty range is a 2px rule at its place.
+    pub fn band(self, range: &std::ops::Range<usize>) -> (f32, f32) {
+        let y0 = (range.start as f32 * self.line_h).round() - self.scroll;
+        if range.is_empty() {
+            return (y0, y0 + 2.0);
+        }
+        (y0, (range.end as f32 * self.line_h).round() - self.scroll)
+    }
+
+    /// The row at `y`, with the fraction of it above `y`.
+    pub fn row_at(self, y: f32) -> f32 {
+        (y + self.scroll) / self.line_h
+    }
+
+    /// The first row seen, with the fraction of it scrolled past.
+    pub fn top_row(self) -> f32 {
+        self.row_at(0.0)
+    }
+}
+
+/// The rows of the three panes, from where the `Result` is scrolled to (`Ours` and `Theirs` follow
+/// it, row for row where they agree).
+///
+/// Only the `Result`'s scroll is rounded to a device pixel, and the side panes are moved by the
+/// same amount: a row of a side is then drawn on the pixels of the `Result` row it is aligned with.
+/// Rounded each on its own, a side that is some rows ahead or behind (where one file has lines the
+/// other has not) would be a pixel off the `Result` whenever the two scrolls round apart.
+#[derive(Clone, Copy, Debug)]
+pub struct MergeRows {
+    pub ours: PaneRows,
+    pub result: PaneRows,
+    pub theirs: PaneRows,
+}
+
+impl MergeRows {
+    pub fn new(model: &MergeModel, result_scroll: f32, line_h: f32, scale: f32) -> Self {
+        let result_top = (result_scroll / line_h).max(0.0);
+        let (ours_top, theirs_top) = model.map_scroll_from_result(result_top);
+        let result = PaneRows::new(result_top * line_h, line_h, scale);
+        // What the rounding moved the `Result` by.
+        let nudge = result.scroll - result_top * line_h;
+        let side = |top: f32| PaneRows { scroll: top * line_h + nudge, line_h };
+        Self { ours: side(ours_top), result, theirs: side(theirs_top) }
+    }
+
+    /// The rows of `Ours` (left) or `Theirs` (right).
+    pub fn side(self, side: GutterSide) -> PaneRows {
+        match side {
+            GutterSide::Left => self.ours,
+            GutterSide::Right => self.theirs,
+        }
+    }
+}
+
 /// Computes the hit rectangles of the floating inline action glyphs on top of the colored
 /// highlight band at the right edge of a side pane (`Ours` or `Theirs`).
 fn pane_action_rects(
     side: GutterSide,
     region: &MergeRegion,
     pane_width: f32,
-    outer_top_row: f32,
-    line_height: f32,
+    rows: PaneRows,
 ) -> Vec<(GutterAction, Rect)> {
     let actions = gutter_actions_for(side, region);
     let outer_start = match side {
         GutterSide::Left => region.ours_range.start,
         GutterSide::Right => region.theirs_range.start,
     };
-    let y = ((outer_start as f32 - outer_top_row) * line_height).round();
+    let y = rows.y(outer_start);
     let total_count = actions.iter().flatten().count();
     if total_count == 0 {
         return Vec::new();
@@ -262,7 +346,7 @@ fn pane_action_rects(
     let mut out = Vec::with_capacity(total_count);
     let mut x = start_x;
     for action in actions.into_iter().flatten() {
-        out.push((action, Rect::new(x, y, ACTION_BTN_W, line_height)));
+        out.push((action, Rect::new(x, y, ACTION_BTN_W, rows.line_h)));
         x += ACTION_BTN_W + ACTION_BTN_GAP;
     }
     out
@@ -274,22 +358,15 @@ pub fn hit_test_pane_actions(
     model: &MergeModel,
     side: GutterSide,
     pane_width: f32,
-    scroll_result_y: f32,
-    line_height: f32,
+    rows: PaneRows,
     local_x: f32,
     local_y: f32,
 ) -> Option<(usize, GutterAction)> {
-    let result_top = (scroll_result_y / line_height).max(0.0);
-    let (ours_top, theirs_top) = model.map_scroll_from_result(result_top);
-    let outer_top = match side {
-        GutterSide::Left => ours_top,
-        GutterSide::Right => theirs_top,
-    };
     for region in &model.regions {
         if !region.is_change() {
             continue;
         }
-        for (action, rect) in pane_action_rects(side, region, pane_width, outer_top, line_height) {
+        for (action, rect) in pane_action_rects(side, region, pane_width, rows) {
             if local_x >= rect.x
                 && local_x <= rect.x + rect.width
                 && local_y >= rect.y
@@ -325,6 +402,11 @@ pub struct MergeSidePanePainter {
     pub hovered: Option<(GutterSide, usize, GutterAction)>,
     /// The text selected, painted when it is in this pane.
     pub selection: Option<DiffSelection>,
+    /// The display's scale, which the rows are drawn on whole device pixels of.
+    pub scale: Scale,
+    /// Where the code's baseline is below the top of its row: the `Result` text area's, measured
+    /// from the font (see [`CodeMetrics::from_font`]).
+    pub baseline: f32,
 }
 
 impl CanvasPainter for MergeSidePanePainter {
@@ -337,14 +419,14 @@ impl CanvasPainter for MergeSidePanePainter {
 
         let model = self.model.borrow();
         let line_h = self.line_height;
-        let result_top = (result_scroll_y(&self.scroll_live, self.scroll_result_y) / line_h).max(0.0);
-        let (ours_top, theirs_top) = model.map_scroll_from_result(result_top);
-        let (lines, top_row) = match self.side {
-            GutterSide::Left => (&model.ours_lines, ours_top),
-            GutterSide::Right => (&model.theirs_lines, theirs_top),
+        let scroll = result_scroll_y(&self.scroll_live, self.scroll_result_y);
+        let rows = MergeRows::new(&model, scroll, line_h, self.scale.get()).side(self.side);
+        let lines = match self.side {
+            GutterSide::Left => &model.ours_lines,
+            GutterSide::Right => &model.theirs_lines,
         };
 
-        let first = (top_row.floor() as usize).min(lines.len());
+        let first = (rows.top_row().floor() as usize).min(lines.len());
         let visible = (size.height / line_h).ceil() as usize + 2;
         let last = (first + visible).min(lines.len());
 
@@ -353,7 +435,8 @@ impl CanvasPainter for MergeSidePanePainter {
         // come from the regions that touch the window: no line asks which region it belongs to.
         let code_family = fonts::code_family();
         let char_w = self.font_size * MONO_ADVANCE_RATIO;
-        let code_x = CODE_PAD_LEFT - result_scroll_x(&self.scroll_x_live, self.scroll_x);
+        let code_x = CODE_PAD_LEFT
+            - snap_to_device(result_scroll_x(&self.scroll_x_live, self.scroll_x), self.scale.get());
         for region in &model.regions {
             let Some(bg) = self.colors.line_bg(region) else {
                 continue;
@@ -370,13 +453,11 @@ impl CanvasPainter for MergeSidePanePainter {
             if range.end < first || range.start > last {
                 continue;
             }
-            let y0 = ((range.start as f32 - top_row) * line_h).round();
+            let (y0, y1) = rows.band(range);
+            canvas.fill_color_rect(pt(0.0, y0), sz(size.width, y1 - y0), bg);
             if range.is_empty() {
-                canvas.fill_color_rect(pt(0.0, y0), sz(size.width, 2.0), bg);
                 continue;
             }
-            let h = (range.len() as f32 * line_h).round();
-            canvas.fill_color_rect(pt(0.0, y0), sz(size.width, h), bg);
 
             let Some(inline_color) = self.colors.inline_bg(region) else {
                 continue;
@@ -390,7 +471,7 @@ impl CanvasPainter for MergeSidePanePainter {
                 if line.is_empty() || ranges.is_empty() {
                     continue;
                 }
-                let y = ((line_idx as f32 - top_row) * line_h).round();
+                let y = rows.y(line_idx);
                 paint_inline_highlights(
                     canvas,
                     line,
@@ -427,7 +508,7 @@ impl CanvasPainter for MergeSidePanePainter {
                         prev: line_idx.checked_sub(1).and_then(|prev| lines.get(prev)).map(String::as_str),
                         next: lines.get(line_idx + 1).map(String::as_str),
                         base_x: code_x,
-                        y: ((line_idx as f32 - top_row) * line_h).round(),
+                        y: rows.y(line_idx),
                     },
                 );
             }
@@ -439,7 +520,7 @@ impl CanvasPainter for MergeSidePanePainter {
             if line.is_empty() {
                 continue;
             }
-            let y = ((line_idx as f32 - top_row) * line_h).round();
+            let y = rows.y(line_idx);
             let line_tokens = self
                 .tokens
                 .get(line_idx)
@@ -452,7 +533,7 @@ impl CanvasPainter for MergeSidePanePainter {
                 code_x,
                 y,
                 self.font_size,
-                line_h,
+                CodeMetrics { line_height: line_h, baseline: self.baseline },
                 code_family.clone(),
                 char_w,
                 self.theme.code,
@@ -468,7 +549,7 @@ impl CanvasPainter for MergeSidePanePainter {
             if !region.is_change() {
                 continue;
             }
-            let rects = pane_action_rects(self.side, region, size.width, top_row, line_h);
+            let rects = pane_action_rects(self.side, region, size.width, rows);
             let (Some((_, first)), Some((_, last))) = (rects.first(), rects.last()) else {
                 continue;
             };
@@ -589,6 +670,8 @@ pub struct MergeGutterPainter {
     pub font_size: f32,
     pub line_height: f32,
     pub scroll_result_y: f32,
+    /// The display's scale, which the rows are drawn on whole device pixels of.
+    pub scale: Scale,
 }
 
 impl CanvasPainter for MergeGutterPainter {
@@ -607,11 +690,12 @@ impl CanvasPainter for MergeGutterPainter {
 
         let model = self.model.borrow();
         let line_h = self.line_height;
-        let result_top = (result_scroll_y(&self.scroll_live, self.scroll_result_y) / line_h).max(0.0);
-        let (ours_top, theirs_top) = model.map_scroll_from_result(result_top);
-        let (outer_lines, outer_top) = match self.side {
-            GutterSide::Left => (&model.ours_lines, ours_top),
-            GutterSide::Right => (&model.theirs_lines, theirs_top),
+        let scroll = result_scroll_y(&self.scroll_live, self.scroll_result_y);
+        let merge_rows = MergeRows::new(&model, scroll, line_h, self.scale.get());
+        let (outer_rows, result_rows) = (merge_rows.side(self.side), merge_rows.result);
+        let outer_lines = match self.side {
+            GutterSide::Left => &model.ours_lines,
+            GutterSide::Right => &model.theirs_lines,
         };
 
         let vw = size.width.round().max(1.0);
@@ -629,8 +713,8 @@ impl CanvasPainter for MergeGutterPainter {
             };
             let res_range = &region.result_range;
 
-            let (oy0, oy1) = span_y(outer_range, outer_top, line_h);
-            let (ry0, ry1) = span_y(res_range, result_top, line_h);
+            let (oy0, oy1) = outer_rows.band(outer_range);
+            let (ry0, ry1) = result_rows.band(res_range);
 
             if (oy1 < -4.0 && ry1 < -4.0) || (oy0 > vh + 4.0 && ry0 > vh + 4.0) {
                 continue;
@@ -682,10 +766,10 @@ impl CanvasPainter for MergeGutterPainter {
             GutterSide::Left => 0.0,
             GutterSide::Right => (vw - MERGE_LINE_NUM_WIDTH).max(0.0),
         };
-        let first = (outer_top.floor() as usize).min(outer_lines.len());
+        let first = (outer_rows.top_row().floor() as usize).min(outer_lines.len());
         let last = (first + visible).min(outer_lines.len());
         for line_idx in first..last {
-            let y = ((line_idx as f32 - outer_top) * line_h).round();
+            let y = outer_rows.y(line_idx);
             draw_line_number(
                 canvas,
                 outer_num_x,
@@ -703,10 +787,10 @@ impl CanvasPainter for MergeGutterPainter {
         if self.side == GutterSide::Left {
             let res_num_x = (vw - MERGE_LINE_NUM_WIDTH).max(0.0);
             let res_len = model.result_lines.len().max(1);
-            let r_first = (result_top.floor() as usize).min(res_len);
+            let r_first = (result_rows.top_row().floor() as usize).min(res_len);
             let r_last = (r_first + visible).min(res_len);
             for line_idx in r_first..r_last {
-                let y = ((line_idx as f32 - result_top) * line_h).round();
+                let y = result_rows.y(line_idx);
                 draw_line_number(
                     canvas,
                     res_num_x,
@@ -768,6 +852,8 @@ pub struct MergePulsePainter {
     pub line_height: f32,
     pub scroll_result_y: f32,
     pub region_id: usize,
+    /// The display's scale, which the rows are drawn on whole device pixels of.
+    pub scale: Scale,
 }
 
 impl CanvasPainter for MergePulsePainter {
@@ -780,9 +866,8 @@ impl CanvasPainter for MergePulsePainter {
             return;
         };
         canvas.push_clip(Rect::new(0.0, 0.0, size.width, size.height), [0.0; 4]);
-        let line_h = self.line_height;
-        let result_top = (result_scroll_y(&self.scroll_live, self.scroll_result_y) / line_h).max(0.0);
-        let (ours_top, theirs_top) = model.map_scroll_from_result(result_top);
+        let scroll = result_scroll_y(&self.scroll_live, self.scroll_result_y);
+        let rows = MergeRows::new(&model, scroll, self.line_height, self.scale.get());
 
         let pane_w = ((size.width - MERGE_LEFT_GUTTER_WIDTH - MERGE_RIGHT_GUTTER_WIDTH) / 3.0)
             .floor()
@@ -796,9 +881,9 @@ impl CanvasPainter for MergePulsePainter {
         let vw = size.width.round().max(1.0);
         let vh = size.height.round().max(1.0);
 
-        let (ly0, ly1) = span_y(&region.ours_range, ours_top, line_h);
-        let (cy0, cy1) = span_y(&region.result_range, result_top, line_h);
-        let (ry0, ry1) = span_y(&region.theirs_range, theirs_top, line_h);
+        let (ly0, ly1) = rows.ours.band(&region.ours_range);
+        let (cy0, cy1) = rows.result.band(&region.result_range);
+        let (ry0, ry1) = rows.theirs.band(&region.theirs_range);
 
         if !(ly1 < -4.0 && cy1 < -4.0 && ry1 < -4.0)
             && !(ly0 > vh + 4.0 && cy0 > vh + 4.0 && ry0 > vh + 4.0)
@@ -831,18 +916,70 @@ mod tests {
         // Conflict starts at row 1 (y = 20..40). Floating glyphs sit at right edge:
         // total_w = 18 + 2 + 18 = 38, start_x = 300 - 38 - 6 = 256.
         let hit_accept =
-            hit_test_pane_actions(&model, GutterSide::Left, pane_w, 0.0, line_h, 262.0, 28.0);
+            hit_test_pane_actions(&model, GutterSide::Left, pane_w, PaneRows::new(0.0, line_h, 1.0), 262.0, 28.0);
         assert_eq!(hit_accept, Some((conflict_id, GutterAction::Accept)));
 
         let hit_both =
-            hit_test_pane_actions(&model, GutterSide::Left, pane_w, 0.0, line_h, 282.0, 28.0);
+            hit_test_pane_actions(&model, GutterSide::Left, pane_w, PaneRows::new(0.0, line_h, 1.0), 282.0, 28.0);
         assert_eq!(hit_both, Some((conflict_id, GutterAction::AcceptBoth)));
 
         // Miss outside floating glyphs
         assert_eq!(
-            hit_test_pane_actions(&model, GutterSide::Left, pane_w, 0.0, line_h, 100.0, 28.0),
+            hit_test_pane_actions(&model, GutterSide::Left, pane_w, PaneRows::new(0.0, line_h, 1.0), 100.0, 28.0),
             None
         );
+    }
+
+    #[test]
+    fn rows_are_drawn_on_the_device_pixels_the_result_text_is_drawn_on() {
+        // A line seldom is a whole number of device pixels tall, and glyphs are drawn on whole ones.
+        let (line_h, scale) = (12.2, 2.0);
+        let gaps = |rows: PaneRows| {
+            let top = |line: usize| (rows.y(line) * scale).round();
+            (3..12).map(|line| top(line + 1) - top(line)).collect::<Vec<_>>()
+        };
+        let at_rest = gaps(PaneRows::new(0.0, line_h, scale));
+        for step in 1..60 {
+            let scroll = step as f32 * 0.07;
+            let rows = PaneRows::new(scroll, line_h, scale);
+            assert_eq!(gaps(rows), at_rest, "at {scroll}, a row stepped out of line with the others");
+            // The `Result` text area draws at its scroll rounded to a whole device pixel.
+            let result_scroll = (scroll * scale).round() / scale;
+            assert!((rows.y(7) - (7.0 * line_h - result_scroll)).abs() < 1e-4, "row 7 at {scroll}");
+            assert!((rows.top_row() - result_scroll / line_h).abs() < 1e-4);
+        }
+        let rows = PaneRows::new(40.3, line_h, scale);
+        let scroll = 40.5;
+        // A band's edges are where the `Result` paints its own: rounded in the text, then scrolled.
+        assert_eq!(rows.band(&(4..6)), ((4.0 * line_h).round() - scroll, (6.0 * line_h).round() - scroll));
+        let (e0, e1) = rows.band(&(7..7));
+        assert_eq!((e0, e1), ((7.0 * line_h).round() - scroll, (7.0 * line_h).round() - scroll + 2.0));
+        // The glyphs ride on the first row of their change.
+        let model = MergeModel::compute(Some("a\nbase\nc\n"), "a\nours\nc\n", "a\ntheirs\nc\n");
+        let conflict = model.regions.iter().find(|r| r.is_unresolved_conflict()).expect("a conflict");
+        for (_, rect) in pane_action_rects(GutterSide::Left, conflict, 300.0, rows) {
+            assert_eq!(rect.y, rows.y(conflict.ours_range.start));
+        }
+    }
+
+    #[test]
+    fn a_row_of_a_side_is_drawn_on_the_device_pixels_of_the_result_row_it_is_aligned_with() {
+        // `Ours` added two lines that the `Result` takes, so `Theirs` is two rows behind both.
+        let base: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        let ours = format!("x\ny\n{base}");
+        let model = MergeModel::compute(Some(&base), &ours, &base);
+        let (line_h, scale) = (15.84, 2.0);
+        for step in 0..80 {
+            let scroll = 40.0 + step as f32 * 0.13;
+            let rows = MergeRows::new(&model, scroll, line_h, scale);
+            // The `Result` is drawn at its scroll rounded to a whole device pixel, as its `Scrollable` draws it.
+            assert_eq!(rows.result.y(10), 10.0 * line_h - snap_to_device(scroll, scale));
+            for line in 5..20 {
+                let result = rows.result.y(line + 2);
+                assert!((rows.ours.y(line + 2) - result).abs() < 1e-3, "Ours row {} at {scroll}", line + 2);
+                assert!((rows.theirs.y(line) - result).abs() < 1e-3, "Theirs row {line} at {scroll}");
+            }
+        }
     }
 
     #[test]

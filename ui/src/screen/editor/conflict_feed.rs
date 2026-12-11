@@ -16,13 +16,12 @@ use aimer::{
 };
 use refractor_text::merge::MergeModel;
 
-use crate::screen::editor::conflict_canvas::{GutterAction, GutterSide};
+use crate::components::frame_watch::Scale;
+use crate::screen::editor::conflict_canvas::{GutterAction, GutterSide, snap_to_device};
 use crate::screen::editor::conflict_toolbar::{ConflictTool, ToolbarLabels};
 use crate::screen::editor::diff_canvas::DiffRenderData;
 use crate::screen::editor::diff_selection::DiffSelection;
 
-/// Offsets closer than this are the same position: scroll offsets are snapped to pixels.
-const SAME_POSITION: f32 = 0.25;
 /// Extra blank rows below the file so the bottom breathes when scrolling.
 const BOTTOM_PAD_ROWS: f32 = 6.0;
 /// The content is as wide as the widest line, rounded up to this many columns: typing at the end
@@ -127,6 +126,9 @@ pub struct ViewFeed {
     /// would cost the file on every key.
     result_cols: Cell<usize>,
     followers: RefCell<Vec<(Follow, StateUpdater<FollowerState>)>>,
+    /// The display's scale. The panes are drawn at their scroll rounded to a whole device pixel
+    /// (as the `Result` text is), so a scroll is a new position when it lands on another one.
+    scale: Scale,
 }
 
 impl ViewFeed {
@@ -146,31 +148,50 @@ impl ViewFeed {
             metrics: Cell::new(Metrics::default()),
             result_cols: Cell::new(0),
             followers: RefCell::new(Vec::new()),
+            scale: Rc::new(Cell::new(1.0)),
         })
+    }
+
+    /// The display's scale, for the view to record as it is drawn, and its painters to read.
+    pub fn scale(&self) -> Scale {
+        Rc::clone(&self.scale)
+    }
+
+    /// Whether the offsets `a` and `b` are drawn on different device pixels.
+    fn drawn_apart(&self, a: f32, b: f32) -> bool {
+        let scale = self.scale.get();
+        snap_to_device(a, scale) != snap_to_device(b, scale)
     }
 
     pub fn view(&self) -> View {
         self.view.get()
     }
 
-    /// Records a vertical offset, and wakes the followers of the scroll if it moved.
-    pub fn set_y(&self, y: f32) {
+    /// Records a vertical offset, and wakes the followers of the scroll if it is drawn on another
+    /// device pixel than the offset before; returns whether it did. A move within a pixel wakes
+    /// nothing, and is kept: the next one is measured from it, so the panes are never left drawn
+    /// a pixel from where the `Result` is.
+    pub fn set_y(&self, y: f32) -> bool {
         let mut view = self.view.get();
-        if (view.offset.y - y).abs() >= SAME_POSITION {
-            view.offset.y = y;
-            self.view.set(view);
+        let moved = self.drawn_apart(view.offset.y, y);
+        view.offset.y = y;
+        self.view.set(view);
+        if moved {
             self.notify(Follow::SCROLL);
         }
+        moved
     }
 
-    /// Records a sideways offset, and wakes the followers of the scroll if it moved.
-    pub fn set_x(&self, x: f32) {
+    /// Records a sideways offset; see [`Self::set_y`].
+    pub fn set_x(&self, x: f32) -> bool {
         let mut view = self.view.get();
-        if (view.offset.x - x).abs() >= SAME_POSITION {
-            view.offset.x = x;
-            self.view.set(view);
+        let moved = self.drawn_apart(view.offset.x, x);
+        view.offset.x = x;
+        self.view.set(view);
+        if moved {
             self.notify(Follow::SCROLL);
         }
+        moved
     }
 
     pub fn set_hovered(&self, hovered: Option<Hover>) {
@@ -527,13 +548,20 @@ mod tests {
     }
 
     #[test]
-    fn scroll_offsets_closer_than_a_pixel_fraction_are_the_same_position() {
+    fn a_scroll_wakes_the_panes_each_time_it_lands_on_another_device_pixel() {
         let (feed, _) = fed(30);
-        feed.set_y(10.0);
-        feed.set_y(10.1);
-        assert_eq!(feed.view().offset.y, 10.0);
-        feed.set_y(10.5);
-        assert_eq!(feed.view().offset.y, 10.5);
+        feed.scale().set(2.0);
+        assert!(feed.set_y(10.0));
+        assert!(!feed.set_y(10.2), "20.4 device pixels is drawn where 20 is");
+        assert_eq!(feed.view().offset.y, 10.2, "the offset is kept as it is");
+        assert!(feed.set_y(10.3), "20.6 is drawn on the next pixel, though it moved less than a quarter");
+        assert!(!feed.set_y(10.3));
+        assert!(feed.set_x(4.0));
+        assert!(!feed.set_x(4.2));
+        assert!(feed.set_x(4.3));
+        feed.scale().set(1.0);
+        assert!(!feed.set_y(10.45), "at 1x, 10.45 is drawn where 10.3 is");
+        assert!(feed.set_y(10.55));
     }
 
     /// The result text of `model` with line `row` replaced by `line`.

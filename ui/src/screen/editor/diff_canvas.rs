@@ -19,7 +19,7 @@ use refractor_base::settings::ThemeMode;
 use crate::fonts;
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_paint::{
-    SelectionRow, append_colored_path, draw_svg_paths, paint_code_line,
+    CodeMetrics, SelectionRow, append_colored_path, draw_svg_paths, paint_code_line,
     paint_inline_highlights, paint_selection_row,
     pt, span_y, sz, tpt,
 };
@@ -838,7 +838,7 @@ impl DiffCanvasPainter {
             base_x,
             y,
             self.font_size,
-            self.line_height,
+            CodeMetrics::estimate(self.line_height, self.font_size),
             code_family,
             char_w,
             self.theme.code,
