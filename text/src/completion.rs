@@ -11,6 +11,7 @@ mod lsp_source;
 mod menu;
 mod package;
 mod rank;
+pub mod unstable;
 mod word;
 
 pub use call::Call;

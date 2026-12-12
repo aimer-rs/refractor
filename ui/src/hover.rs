@@ -110,8 +110,9 @@ impl Card {
     }
 
     /// `markdown` as the card shows it: the code blocks that follow each other are one block. A server says what a name is in
-    /// pieces, where it is and then what it is, each in its own fence, and drawn so they are two panels of one thing. Only blocks
-    /// of one language, with nothing between them but blank lines, are joined, with a blank line where they meet.
+    /// pieces, where it is and then what it is, each in its own fence, and drawn so they are two blocks of one thing, set apart by the
+    /// space between blocks, which is far more than the line they are. Only blocks of one language, with nothing between them but
+    /// blank lines, are joined, the lines of one after the lines of the other.
     pub fn merged(markdown: &str) -> String {
         enum Piece<'a> {
             Words(Vec<&'a str>),
@@ -174,7 +175,6 @@ impl Card {
                             last.opening = next.opening;
                             last.language = next.language;
                         }
-                        last.body.push("");
                         last.body.extend(next.body);
                         held = None;
                     }
@@ -200,6 +200,52 @@ impl Card {
             }
         }
         out.join("\n")
+    }
+
+    /// `markdown` as the card lays it out: [`merged`](Self::merged), and, when the card says what the name is in a block of code and then
+    /// has more words, a rule between them. The card is the block, a line under it, and the words.
+    pub fn laid_out(markdown: &str) -> String {
+        let merged = Self::merged(markdown);
+        let lines: Vec<&str> = merged.lines().collect();
+        // The block is the first thing of the card, and is closed; and there is something after it that is not already a rule.
+        let Some(start) = lines.iter().position(|line| !line.trim().is_empty()) else {
+            return merged;
+        };
+        let Some((mark, length, _)) = Self::opening_of(lines[start]) else {
+            return merged;
+        };
+        let Some(end) = lines[start + 1..]
+            .iter()
+            .position(|line| Self::closes(line, mark, length))
+            .map(|found| start + 1 + found)
+        else {
+            return merged;
+        };
+        let Some(next) = lines[end + 1..]
+            .iter()
+            .position(|line| !line.trim().is_empty())
+            .map(|found| end + 1 + found)
+        else {
+            return merged;
+        };
+        if Self::is_rule(lines[next]) {
+            return merged;
+        }
+        format!("{}\n\n---\n\n{}", lines[..=end].join("\n"), lines[next..].join("\n"))
+    }
+
+    /// Whether `line` is a rule in markdown: three or more of one of `-`, `*` and `_`, and nothing else but spaces.
+    fn is_rule(line: &str) -> bool {
+        let mut marks = line.chars().filter(|found| !found.is_whitespace());
+        match marks.next() {
+            Some(mark @ ('-' | '*' | '_')) => {
+                let (count, others) = marks.fold((1, false), |(count, others), found| {
+                    (count + usize::from(found == mark), others || found != mark)
+                });
+                count >= 3 && !others
+            }
+            _ => false,
+        }
     }
 
     /// What opens a fence on `line`: the mark it is made of, how many, and the language it says. Up to three spaces may come before it.

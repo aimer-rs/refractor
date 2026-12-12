@@ -4,17 +4,17 @@ use super::*;
 use refractor_lsp::Weight;
 
 #[test]
-fn the_code_blocks_that_follow_each_other_are_one_block_with_a_blank_line_between_their_parts() {
+fn the_code_blocks_that_follow_each_other_are_one_block_with_their_parts_on_the_lines_that_follow_each_other() {
     // As rust-analyzer says what a name is: where it is, and then what it is, in two fences.
     let said = "```rust\naimer_quiver::aimer_app\n```\n\n```rust\npub struct AimerApp\n```\n\n---\n\nDocs.";
     assert_eq!(
         Card::merged(said),
-        "```rust\naimer_quiver::aimer_app\n\npub struct AimerApp\n```\n\n---\n\nDocs."
+        "```rust\naimer_quiver::aimer_app\npub struct AimerApp\n```\n\n---\n\nDocs."
     );
     let three = "```rust\na\n```\n```rust\nb\n```\n\n\n```rust\nc\n```";
     assert_eq!(
         Card::merged(three),
-        "```rust\na\n\nb\n\nc\n```",
+        "```rust\na\nb\nc\n```",
         "any number, however many blank lines are between"
     );
 }
@@ -44,16 +44,16 @@ fn blocks_that_have_words_between_them_or_are_in_other_languages_or_are_not_clos
 fn a_block_whose_language_is_not_said_joins_one_that_is_and_a_longer_or_tilde_fence_is_a_fence() {
     assert_eq!(
         Card::merged("```\na\n```\n\n```\nb\n```"),
-        "```\na\n\nb\n```"
+        "```\na\nb\n```"
     );
     assert_eq!(
         Card::merged("~~~rust\na\n~~~\n\n~~~rust\nb\n~~~"),
-        "~~~rust\na\n\nb\n~~~"
+        "~~~rust\na\nb\n~~~"
     );
     // A shorter run of the mark inside a longer fence is code, and does not close it.
     assert_eq!(
         Card::merged("````rust\n```\n````\n\n````rust\nb\n````"),
-        "````rust\n```\n\nb\n````"
+        "````rust\n```\nb\n````"
     );
 }
 
@@ -315,4 +315,78 @@ fn the_pointer_leaving_drops_the_question_and_lets_the_card_go() {
     told(None);
     assert!(!cell.is_open());
     assert_eq!(cancelled.get(), 2);
+}
+
+#[test]
+fn a_card_that_says_what_a_name_is_and_then_more_has_a_rule_between_them() {
+    // The keyword cards have no rule of their own.
+    assert_eq!(
+        Card::laid_out("```rust\nfn\n```\n\nDeclares a function."),
+        "```rust\nfn\n```\n\n---\n\nDeclares a function."
+    );
+    // A server that says it in two pieces: they are one block, and the rule is under it.
+    assert_eq!(
+        Card::laid_out("```rust\ncrate\n```\n\n```rust\nstruct S\n```\n\nWords."),
+        "```rust\ncrate\nstruct S\n```\n\n---\n\nWords."
+    );
+    // A rule that was there is kept, and not made two; whatever the mark, and the spaces in it.
+    for rule in ["---", "***", "___", "-----", "- - -", "  ---  "] {
+        let said = format!("```rust\nfn\n```\n\n{rule}\n\nWords.");
+        assert_eq!(Card::laid_out(&said), said, "{rule:?}");
+    }
+    let sections = "```rust\nstruct S\n```\n\n---\n\nsize = 16\n\n---\n\nWords.";
+    assert_eq!(Card::laid_out(sections), sections, "the sections of a server are as it made them");
+    // A list is not a rule.
+    assert_eq!(
+        Card::laid_out("```rust\nfn\n```\n\n- one\n- two"),
+        "```rust\nfn\n```\n\n---\n\n- one\n- two"
+    );
+}
+
+#[test]
+fn a_card_with_nothing_after_its_first_block_or_not_beginning_with_one_is_as_it_was() {
+    for said in [
+        "",
+        "Words only.\n\nMore.",
+        "```rust\nfn f()\n```",
+        "```rust\nfn f()\n```\n\n\n",
+        "Words first.\n\n```rust\nfn f()\n```\n\nThen words.",
+        "```rust\nunfinished\n\nwords",
+        "---\n\nStarts with a rule.",
+    ] {
+        assert_eq!(Card::laid_out(said), Card::merged(said), "{said:?}");
+    }
+}
+
+#[test]
+fn the_rule_goes_under_a_block_of_any_fence_and_the_text_of_any_script() {
+    assert_eq!(
+        Card::laid_out("~~~rust\nfn\n~~~\nWords right after."),
+        "~~~rust\nfn\n~~~\n\n---\n\nWords right after."
+    );
+    assert_eq!(
+        Card::laid_out("````rust\n```\n````\n\nW."),
+        "````rust\n```\n````\n\n---\n\nW."
+    );
+    assert_eq!(
+        Card::laid_out("```rust\nlet caf\u{e9} = \"\u{4e16}\u{754c}\";\n```\n\nCaf\u{e9} \u{4e16}\u{754c}."),
+        "```rust\nlet caf\u{e9} = \"\u{4e16}\u{754c}\";\n```\n\n---\n\nCaf\u{e9} \u{4e16}\u{754c}."
+    );
+    assert_eq!(
+        Card::laid_out("```rust\r\nfn\r\n```\r\n\r\nWords.\r\n"),
+        "```rust\nfn\n```\n\n---\n\nWords."
+    );
+}
+
+#[test]
+fn laying_out_a_card_twice_is_laying_it_out_once() {
+    for said in [
+        "```rust\nfn\n```\n\nDeclares.",
+        "```rust\na\n```\n\n```rust\nb\n```\n\nW.",
+        "```rust\nstruct S\n```\n\n---\n\nsize\n\n---\n\nW.",
+        "",
+    ] {
+        let once = Card::laid_out(said);
+        assert_eq!(Card::laid_out(&once), once, "{said:?}");
+    }
 }

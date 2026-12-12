@@ -6,7 +6,7 @@
 
 pub mod actions;
 pub mod cargo_output;
-pub mod git_command;
+pub mod keyword_docs;
 pub mod lsp_notice;
 pub mod notifications;
 pub mod recent_workspaces;

@@ -24,6 +24,8 @@ pub struct CardSource {
     read_only: bool,
     /// The request for the fixes that is waiting, so that it can be dropped.
     fixes: Rc<Cell<Option<i64>>>,
+    /// What is written of the keyword at a byte, where it is one: the server has no words for a keyword.
+    keywords: Option<Rc<dyn Fn(usize) -> Option<&'static str>>>,
 }
 
 /// What is known of the card so far.
@@ -47,7 +49,15 @@ impl CardSource {
             controller,
             read_only: false,
             fixes: Rc::default(),
+            keywords: None,
         }
+    }
+
+    /// Says what is written of the keyword at a byte, which is `None` where there is none. A keyword that has no problem has that for
+    /// its card, and the server is not asked.
+    pub fn keywords(mut self, keywords: Rc<dyn Fn(usize) -> Option<&'static str>>) -> Self {
+        self.keywords = Some(keywords);
+        self
     }
 
     /// Says whether the file may not be edited: its cards then have the problems and the words, and no fixes.
@@ -63,6 +73,11 @@ impl CardSource {
         let start = spot.range.start;
         let found = self.lines.at(start);
         if found.is_empty() {
+            // A keyword has the words that are written for it, at once; the server has none for it.
+            if let Some(docs) = self.keywords.as_ref().and_then(|keywords| keywords(start)) {
+                publish(Some(Card::docs(spot, docs.to_owned())));
+                return;
+            }
             lsp.hover(&self.path, start, move |said| {
                 publish(said.map(|hover| Card::docs(spot, hover.markdown)))
             });

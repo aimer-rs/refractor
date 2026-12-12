@@ -17,6 +17,8 @@ pub(super) enum LineMark {
     TargetCfg,
     /// A line that begins an attribute, which may be of a macro that can be expanded: the bytes of the attribute.
     Attribute { start: usize, end: usize },
+    /// A line that has a `return` that leaves its function before the end of it, or a `?`.
+    EarlyReturn,
 }
 
 impl LineMark {
@@ -36,7 +38,11 @@ impl LineMark {
         if is_target_cfg_at(text, line) {
             return Some(Self::TargetCfg);
         }
-        Self::attribute(syntax, text, line)
+        Self::attribute(syntax, text, line).or_else(|| {
+            syntax
+                .has_early_return(text, line)
+                .then_some(Self::EarlyReturn)
+        })
     }
 
     fn attribute(syntax: &SyntaxHighlighter, text: &TextSnapshot, line: usize) -> Option<Self> {
@@ -191,10 +197,33 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_leaves_a_function_early_has_a_mark() {
+        let syntax = SyntaxHighlighter::rust(SyntaxPalette::dark());
+        let text = TextSnapshot::from_text(
+            "fn a(x: i32) -> i32 {\r\n    if x < 0 {\r\n        return 0;\r\n    }\r\n    return x;\r\n}",
+        );
+        let found: Vec<_> = (0..7)
+            .map(|line| LineMark::find(&syntax, true, &text, line))
+            .collect();
+        let early = Some(LineMark::EarlyReturn);
+        assert_eq!(found, [None, None, early, None, None, None, None], "the last line of the function is where it ends");
+        // The doc comment and the attribute that come first are their own marks.
+        let text = TextSnapshot::from_text("/// Doc.\n#[inline]\nfn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n");
+        assert_eq!(LineMark::find(&syntax, true, &text, 0), Some(LineMark::DocComment));
+        assert_eq!(LineMark::find(&syntax, true, &text, 3), early);
+        // A `?` leaves as a `return` does.
+        let text = TextSnapshot::from_text("fn a() -> Option<i32> {\n    let x = f()?;\n    Some(x)\n}\n");
+        assert_eq!(LineMark::find(&syntax, true, &text, 1), early);
+        assert_eq!(LineMark::find(&syntax, true, &text, 2), None);
+    }
+
+    #[test]
     fn a_language_that_is_not_rust_has_no_marks() {
         let syntax = SyntaxHighlighter::toml(SyntaxPalette::dark());
         let text = TextSnapshot::from_text("#[cfg(unix)]\n/// not a doc comment\n");
         assert_eq!(LineMark::find(&syntax, false, &text, 0), None);
+        assert_eq!(LineMark::find(&syntax, false, &text, 1), None);
+        let text = TextSnapshot::from_text("fn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n");
         assert_eq!(LineMark::find(&syntax, false, &text, 1), None);
     }
 }

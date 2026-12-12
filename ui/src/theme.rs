@@ -156,3 +156,23 @@ impl CodeTheme {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use refractor_base::settings::ThemeMode;
+
+    /// The docs crate sits below this one and draws inline code in the marker's pink, so it keeps its own copy of the
+    /// color: this is what stops the two from drifting apart.
+    #[test]
+    fn the_markdown_marker_is_the_marker_of_the_theme() {
+        assert_eq!(
+            refractor_docs::markdown::marker_color(ThemeMode::Dark),
+            CodeTheme::dark().marker
+        );
+        assert_eq!(
+            refractor_docs::markdown::marker_color(ThemeMode::Light),
+            CodeTheme::light().marker
+        );
+    }
+}

@@ -268,6 +268,18 @@ pub fn rust_analyzer_options(target: Option<&str>) -> Value {
             cargo.insert("target".to_owned(), json!(target));
         }
         options.insert("cargo".to_owned(), Value::Object(cargo));
+        // What a name is, and the words of it, are the card of a hover: its size and alignment in memory, and whether it has drop glue,
+        // are a line more under it that few are looking for, and the server has to lay the type out to say it.
+        // An item that is imported has the line `use path::Item;` of its own, also in a file that has its imports in braces, which the
+        // server would otherwise follow: what is merged is a line of the file that is changed that is not the one that is wanted.
+        options.insert(
+            "imports".to_owned(),
+            json!({"granularity": {"group": "item", "enforce": true}}),
+        );
+        options.insert(
+            "hover".to_owned(),
+            json!({"memoryLayout": {"enable": false}, "dropGlue": {"enable": false}}),
+        );
     }
     options
 }
@@ -2103,6 +2115,32 @@ mod tests {
         let targeted = server_options(Some("wasm32-unknown-unknown"));
         assert_eq!(targeted["cargo"]["targetDir"], json!(true));
         assert_eq!(targeted["cargo"]["target"], json!("wasm32-unknown-unknown"));
+    }
+
+    #[test]
+    fn the_server_is_not_asked_for_the_memory_layout_of_a_type_in_its_hover() {
+        // The `size = 16, align = 0x4` line under what a type is: the card is the signature and the words of the type.
+        let started = &initialize_params(Path::new("/p"), 1)["initializationOptions"];
+        assert_eq!(started["hover"]["memoryLayout"]["enable"], json!(false));
+        // And the `no Drop` that is left of that line when the layout is not told.
+        assert_eq!(started["hover"]["dropGlue"]["enable"], json!(false));
+        // The same when the options are given again, as they are when the target changes.
+        let again = did_change_configuration_params(Some("wasm32-unknown-unknown"));
+        assert_eq!(again["settings"]["hover"]["memoryLayout"]["enable"], json!(false));
+        // And what else was asked of it is still asked.
+        assert!(started["lens"].is_object() && started["check"].is_object());
+    }
+
+    #[test]
+    fn an_item_that_is_imported_has_a_line_of_its_own_and_is_not_put_in_the_braces_of_another() {
+        // By default the server follows the file: where there is a `use std::{fmt, io};` the item goes in the braces. One `use` for
+        // each item, and for every file, is what is asked.
+        let started = &initialize_params(Path::new("/p"), 1)["initializationOptions"];
+        assert_eq!(started["imports"]["granularity"]["group"], json!("item"));
+        assert_eq!(started["imports"]["granularity"]["enforce"], json!(true));
+        let again = did_change_configuration_params(None);
+        assert_eq!(again["settings"]["imports"]["granularity"]["group"], json!("item"));
+        assert_eq!(again["settings"]["imports"]["granularity"]["enforce"], json!(true));
     }
 
     #[test]

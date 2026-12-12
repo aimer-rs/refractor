@@ -234,7 +234,7 @@ impl State<CompletionCaret> for CompletionCaretState {
                 y: geometry.y,
                 height: geometry.height.max(0.0),
             };
-            stack = stack.add_child(param_hint_layer(&help, anchor, extent, theme, this.mode));
+            stack = stack.add_child(param_hint_layer(&help, anchor, extent, theme, this.mode, ctx));
         }
         stack
     }

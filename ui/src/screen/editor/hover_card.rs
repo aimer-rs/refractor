@@ -78,7 +78,7 @@ impl State<HoverCard> for HoverCardState {
             return ZeroSizedBox.boxed();
         };
         let theme = *CodeTheme::of(ctx);
-        let words = Card::merged(&card.markdown);
+        let words = Card::laid_out(&card.markdown);
         // What is wrong is above the words, and the words are what is scrolled when there is more than the card may be.
         let has_words = !card.markdown.trim().is_empty() || card.problems.is_empty();
         let problems_at_top = problems_height(&card, this.cell.is_expanded());

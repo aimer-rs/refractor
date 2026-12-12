@@ -43,6 +43,14 @@ impl Look {
         }
     }
 
+    const fn bold_underlined(red: u8, green: u8, blue: u8) -> Self {
+        Self {
+            color: Color::Rgb(red, green, blue),
+            bold: true,
+            underline: true,
+        }
+    }
+
     /// The style of the text.
     pub fn style(self) -> SpanStyle {
         let mut style = SpanStyle::new().color(self.color);
@@ -95,6 +103,9 @@ impl Scheme {
             rule("function", &[], Look::plain(0x82, 0xAA, 0xFF)),
             rule("keyword", &[], Look::plain(0xF8, 0x5F, 0xCD)),
             rule("keyword", &["controlFlow"], Look::plain(0x9F, 0x1A, 0xD8)),
+            // A module and a crate, the `std` and the `time` of a path: a muted sand, far from the blue of the method and from the
+            // yellow of the type that a path leads to, so that it reads as the way there and not as what is at the end.
+            rule("namespace", &[], Look::plain(0xDE, 0xBE, 0x96)),
             rule("struct", &[], Look::plain(0xFF, 0xCB, 0x6B)),
             rule("enum", &[], Look::plain(0x08, 0xB7, 0x20)),
             rule("enumMember", &[], Look::plain(0x73, 0xD6, 0x87)),
@@ -117,13 +128,15 @@ impl Scheme {
             rule("const", &[], Look::bold(0xFF, 0x9C, 0xAC)),
             rule("constParameter", &[], Look::plain(0xFF, 0x9C, 0xAC)),
             rule("variable", &["constant"], Look::bold(0xFF, 0x9C, 0xAC)),
-            rule("static", &[], Look::plain(0x7D, 0xCF, 0xFF)),
-            rule("static", &["mutable"], Look::underlined(0x7D, 0xCF, 0xFF)),
-            rule("variable", &["static"], Look::plain(0x7D, 0xCF, 0xFF)),
+            // A static is white and bold, the one name that is neither a color of a kind nor the plain text; a mutable one is underlined, as
+            // every mutable name is.
+            rule("static", &[], Look::bold(255, 255, 255)),
+            rule("static", &["mutable"], Look::bold_underlined(255, 255, 255)),
+            rule("variable", &["static"], Look::bold(255, 255, 255)),
             rule(
                 "variable",
                 &["static", "mutable"],
-                Look::underlined(0x7D, 0xCF, 0xFF),
+                Look::bold_underlined(255, 255, 255),
             ),
         ],
     };
@@ -137,6 +150,7 @@ impl Scheme {
             rule("function", &[], Look::plain(36, 92, 214)),
             rule("keyword", &[], Look::plain(190, 40, 150)),
             rule("keyword", &["controlFlow"], Look::plain(120, 20, 170)),
+            rule("namespace", &[], Look::plain(128, 94, 64)),
             rule("struct", &[], Look::plain(160, 100, 0)),
             rule("enum", &[], Look::plain(10, 130, 30)),
             rule("enumMember", &[], Look::plain(24, 140, 52)),
@@ -155,13 +169,14 @@ impl Scheme {
             rule("const", &[], Look::bold(190, 60, 90)),
             rule("constParameter", &[], Look::plain(190, 60, 90)),
             rule("variable", &["constant"], Look::bold(190, 60, 90)),
-            rule("static", &[], Look::plain(0, 120, 170)),
-            rule("static", &["mutable"], Look::underlined(0, 120, 170)),
-            rule("variable", &["static"], Look::plain(0, 120, 170)),
+            // White is gone on a white page: the static is the dark of the ink, in bold.
+            rule("static", &[], Look::bold(24, 24, 32)),
+            rule("static", &["mutable"], Look::bold_underlined(24, 24, 32)),
+            rule("variable", &["static"], Look::bold(24, 24, 32)),
             rule(
                 "variable",
                 &["static", "mutable"],
-                Look::underlined(0, 120, 170),
+                Look::bold_underlined(24, 24, 32),
             ),
         ],
     };

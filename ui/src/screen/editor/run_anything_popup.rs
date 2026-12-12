@@ -36,7 +36,6 @@ use crate::theme::CodeTheme;
 use refractor_base::settings::Settings;
 use refractor_search::Match;
 use refractor_workspace::actions::{Action, ActionId};
-use refractor_workspace::git_command;
 use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
 use refractor_workspace::shell_complete::{self, Candidate, Word};
 use refractor_workspace::workspace::Workspace;
@@ -99,6 +98,12 @@ impl RunAnythingPopup {
             + 3.0
             + 2.0
     }
+}
+
+/// Runs a line chosen in Run Anything in a new terminal, as it is written, and remembers it among the recent commands. A `git` line is no
+/// different from another: it is the `git` program that answers it.
+fn run_in_terminal(store: &ProviderHandle<Workspace>, line: &str) {
+    store.update(|space| space.run_command_in_terminal(line));
 }
 
 fn dragged(offset: (f32, f32), delta: (f32, f32)) -> (f32, f32) {
@@ -624,7 +629,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                             on_close();
                             run_action::run(&store, &settings, action);
                         } else if let Some(cmd) = state.chosen_command() {
-                            git_command::run_line(&store, &cmd);
+                            run_in_terminal(&store, &cmd);
                             on_close();
                         }
                     });
@@ -807,7 +812,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         true,
                         theme,
                         move || {
-                            git_command::run_line(&run_store, &cmd);
+                            run_in_terminal(&run_store, &cmd);
                             run_close();
                         },
                     ))
@@ -831,7 +836,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         this.selected == Some(idx),
                         theme,
                         move || {
-                            git_command::run_line(&run_store, &cmd);
+                            run_in_terminal(&run_store, &cmd);
                             run_close();
                         },
                     )

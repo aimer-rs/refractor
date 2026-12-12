@@ -2246,6 +2246,24 @@ mod tests {
         assert_eq!(space.recent_commands(), &["echo first", "echo second"]);
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn a_git_line_of_run_anything_is_run_by_the_git_program_in_a_terminal_like_any_other() {
+        let scratch = Scratch::new("run-anything-git");
+        let mut space = workspace(&scratch);
+        for line in ["git commit -m fix", "git push", "git merge --continue"] {
+            space.run_command_in_terminal(line);
+            assert_eq!(space.terminals().last().expect("spawned").title, line, "a terminal runs the line");
+            assert_eq!(space.recent_commands()[0], line);
+        }
+        assert_eq!(space.terminals().len(), 3, "one terminal for each");
+        assert_ne!(
+            space.side_panel_tab,
+            SidePanelTab::Git,
+            "the Git panel is not opened in its place"
+        );
+    }
+
     #[test]
     fn the_text_of_a_file_that_is_open_is_the_editors_with_its_changes_and_a_file_that_is_not_open_has_none()
      {

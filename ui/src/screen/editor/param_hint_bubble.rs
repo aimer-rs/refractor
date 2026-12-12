@@ -10,8 +10,9 @@ use crate::semantic::Scheme;
 use refractor_base::settings::ThemeMode;
 use refractor_text::syntax::SyntaxPalette;
 use crate::theme::CodeTheme;
-use aimer::style::{FontWeight, LayoutSpacing, TextAlign, TextOverflow, TextStyle};
+use aimer::style::{FontWeight, LayoutSpacing, LineHeight, TextAlign, TextOverflow, TextStyle};
 use aimer::{
+    BuildContext, FontStyle,
     AnyWidget, Color, Container, Dimension, Positioned, RichText, SizedBox, SpanStyle, Stack,
     StaticSvg, Svg, SvgStyle, TextSpan, Widget,
 };
@@ -19,10 +20,13 @@ use std::ops::Range;
 
 /// UI font size for parameter labels.
 const FONT_SIZE: u32 = 13;
-/// Estimated average character advance in the UI font at [`FONT_SIZE`].
-const CHAR_WIDTH: f32 = 7.5;
-/// Line height for wrapped parameter lists.
-const LINE_HEIGHT: f32 = 18.0;
+/// The height of a line of text in the UI font at [`FONT_SIZE`]: what the font gives a line by itself, to the pixel.
+const LINE_HEIGHT: f32 = 16.0;
+/// The space between two lines.
+const LINE_GAP: f32 = 3.0;
+/// How far one line is from the next: the line and the space under it. Every line of the bubble is a box this high, so that the
+/// height of the bubble is the number of its lines times this, and the text fills it.
+const ROW_PITCH: f32 = LINE_HEIGHT + LINE_GAP;
 /// Inner padding of the bubble.
 const PAD_X: u32 = 12;
 const PAD_Y: u32 = 7;
@@ -40,8 +44,11 @@ const MAX_WIDTH: f32 = 520.0;
 const INACTIVE_ALPHA: f32 = 0.40;
 /// Separator between parameters when the signature fits on a single line.
 const INLINE_SEP: &str = ", ";
-/// Maximum number of parameter rows shown at once when stacked vertically.
+/// Number of parameter rows shown at once when stacked vertically and the room round the caret is not known.
 const MAX_VISIBLE_PARAMS: usize = 8;
+/// The fewest parameter rows shown, however little room there is: the active one and some of those round it.
+const MIN_VISIBLE_PARAMS: usize = 3;
+
 
 static ARROW_DOWN: StaticSvg = StaticSvg::new(
     "param_hint_arrow_down",
@@ -70,7 +77,7 @@ enum BubbleLayout {
     /// All parameters fit on a single line.
     Inline,
     /// Parameters overflow a single line: render one parameter per line, left-aligned,
-    /// windowed to `range` when there are more than [`MAX_VISIBLE_PARAMS`].
+    /// windowed to `range` when there are more than the room has rows for.
     Stacked {
         range: Range<usize>,
         hidden_before: usize,
@@ -82,22 +89,84 @@ fn ellipsis_label(hidden: usize) -> String {
     format!("… (+{hidden} more)")
 }
 
-fn inline_char_count(help: &SignatureHelp) -> usize {
-    help.parameters
+/// How wide a text is in logical pixels, in the font of the bubble, set bold when the flag is.
+type TextWidth<'a> = &'a dyn Fn(&str, bool) -> f32;
+
+/// How wide the parameters are on one line: each as wide as it is, the active one bold, and the separators between.
+fn inline_width(help: &SignatureHelp, text_width: TextWidth) -> f32 {
+    let parts: f32 = help
+        .parameters
         .iter()
-        .map(|param| param.chars().count())
-        .sum::<usize>()
-        + help.parameters.len().saturating_sub(1) * INLINE_SEP.len()
+        .enumerate()
+        .map(|(index, param)| text_width(param, help.active_parameter == Some(index)))
+        .sum();
+    parts + help.parameters.len().saturating_sub(1) as f32 * text_width(INLINE_SEP, false)
 }
 
-fn plan_layout(help: &SignatureHelp) -> BubbleLayout {
+/// One line of a stacked bubble.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    /// How many parameters are not shown, said where they are missing.
+    Hidden(usize),
+    /// The parameter with this index.
+    Param(usize),
+}
+
+/// The rows of a stacked bubble in order, which measuring it and drawing it both go by, so that they cannot differ.
+fn stacked_rows(
+    help: &SignatureHelp,
+    range: Range<usize>,
+    hidden_before: usize,
+    hidden_after: usize,
+) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(range.len() + 2);
+    if hidden_before > 0 {
+        rows.push(Row::Hidden(hidden_before));
+    }
+    rows.extend(range.map(Row::Param));
+    if hidden_after > 0 {
+        rows.push(Row::Hidden(hidden_after));
+    }
+    rows
+}
+
+/// How wide `row` is: the parameter with its comma, the active one bold, or what says how many are hidden.
+fn row_width(help: &SignatureHelp, row: Row, text_width: TextWidth) -> f32 {
+    match row {
+        Row::Hidden(count) => text_width(&ellipsis_label(count), false),
+        Row::Param(index) => {
+            let comma = if index + 1 < help.parameters.len() { "," } else { "" };
+            text_width(&format!("{}{comma}", help.parameters[index]), help.active_parameter == Some(index))
+        }
+    }
+}
+
+/// How many parameters the bubble shows at most: all of them when the rows for them are in the room above the caret or the room below it,
+/// whichever is more, and when they are not, as many as there are rows for, less the two that say how many are hidden before and after,
+/// but never fewer than [`MIN_VISIBLE_PARAMS`]. When the room is not known, the rows there always were.
+fn max_params(help: &SignatureHelp, anchor: Anchor, extent: Option<(f32, f32)>) -> usize {
+    let Some((_, bottom)) = extent else {
+        return MAX_VISIBLE_PARAMS;
+    };
+    let chrome_y = 2.0 * PAD_Y as f32 + 2.0;
+    let above = anchor.y - GAP - ARROW_H;
+    let below = bottom - (anchor.y + anchor.height + GAP + ARROW_H);
+    let lines = ((above.max(below) - chrome_y) / ROW_PITCH).floor().max(0.0) as usize;
+    if help.parameters.len() <= lines {
+        help.parameters.len()
+    } else {
+        lines.saturating_sub(2).max(MIN_VISIBLE_PARAMS)
+    }
+}
+
+fn plan_layout(help: &SignatureHelp, max_params: usize, text_width: TextWidth) -> BubbleLayout {
     let chrome_x = 2.0 * PAD_X as f32 + 2.0;
-    let max_content_w = (MAX_WIDTH - chrome_x).max(CHAR_WIDTH);
-    if inline_char_count(help) as f32 * CHAR_WIDTH <= max_content_w {
+    let max_content_w = (MAX_WIDTH - chrome_x).max(1.0);
+    if inline_width(help, text_width) <= max_content_w {
         return BubbleLayout::Inline;
     }
     let total = help.parameters.len();
-    if total <= MAX_VISIBLE_PARAMS {
+    if total <= max_params {
         BubbleLayout::Stacked {
             range: 0..total,
             hidden_before: 0,
@@ -106,8 +175,8 @@ fn plan_layout(help: &SignatureHelp) -> BubbleLayout {
     } else {
         let active = help.active_parameter.unwrap_or(0).min(total - 1);
         // Keep up to 2 parameters of context above the active one when possible.
-        let start = active.saturating_sub(2).min(total - MAX_VISIBLE_PARAMS);
-        let end = start + MAX_VISIBLE_PARAMS;
+        let start = active.saturating_sub(2).min(total - max_params);
+        let end = start + max_params;
         BubbleLayout::Stacked {
             range: start..end,
             hidden_before: start,
@@ -116,47 +185,35 @@ fn plan_layout(help: &SignatureHelp) -> BubbleLayout {
     }
 }
 
-/// Estimates the `(width, height)` of the bubble box (excluding the pointer arrow) for `help`.
-pub fn measure_bubble(help: &SignatureHelp) -> (f32, f32) {
+/// The `(width, height)` of the bubble box (excluding the pointer arrow) for `help`, showing at most `max_params` of its parameters:
+/// as wide as its widest line is in the font, and as high as its lines are.
+fn measure_bubble(help: &SignatureHelp, max_params: usize, text_width: TextWidth) -> (f32, f32) {
     let chrome_x = 2.0 * PAD_X as f32 + 2.0;
     let chrome_y = 2.0 * PAD_Y as f32 + 2.0;
-    let max_content_w = (MAX_WIDTH - chrome_x).max(CHAR_WIDTH);
+    let max_content_w = (MAX_WIDTH - chrome_x).max(1.0);
 
-    let (width, lines) = match plan_layout(help) {
-        BubbleLayout::Inline => {
-            let raw_content_w = inline_char_count(help) as f32 * CHAR_WIDTH;
-            (
-                (raw_content_w + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH),
-                1usize,
-            )
-        }
+    let (width, lines) = match plan_layout(help, max_params, text_width) {
+        BubbleLayout::Inline => (
+            (inline_width(help, text_width) + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH),
+            1usize,
+        ),
         BubbleLayout::Stacked {
             range,
             hidden_before,
             hidden_after,
         } => {
-            let chars_per_line = (max_content_w / CHAR_WIDTH).floor().max(1.0) as usize;
-            let mut max_line_chars = 0usize;
+            let mut widest = 0.0f32;
             let mut total_lines = 0usize;
-            let mut add_line = |chars: usize| {
-                max_line_chars = max_line_chars.max(chars);
-                total_lines += chars.div_ceil(chars_per_line).max(1);
-            };
-            if hidden_before > 0 {
-                add_line(ellipsis_label(hidden_before).chars().count());
+            // A line that is wider than the room goes on to the next, as many as it needs.
+            for row in stacked_rows(help, range, hidden_before, hidden_after) {
+                let wide = row_width(help, row, text_width);
+                widest = widest.max(wide);
+                total_lines += (wide / max_content_w).ceil().max(1.0) as usize;
             }
-            for index in range {
-                let trailing_comma = usize::from(index + 1 < help.parameters.len());
-                add_line(help.parameters[index].chars().count() + trailing_comma);
-            }
-            if hidden_after > 0 {
-                add_line(ellipsis_label(hidden_after).chars().count());
-            }
-            let width = (max_line_chars as f32 * CHAR_WIDTH + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH);
-            (width, total_lines.max(1))
+            ((widest + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH), total_lines.max(1))
         }
     };
-    let height = lines as f32 * LINE_HEIGHT + chrome_y;
+    let height = lines as f32 * ROW_PITCH + chrome_y;
     (width.ceil(), height.ceil())
 }
 
@@ -206,9 +263,21 @@ pub fn param_hint_layer(
     extent: Option<(f32, f32)>,
     theme: CodeTheme,
     mode: ThemeMode,
+    ctx: &BuildContext,
 ) -> AnyWidget {
-    let layout = plan_layout(help);
-    let (width, height) = measure_bubble(help);
+    // The width of the text in the window's font, normal or bold, so that the box fits what is in it.
+    let text_width = |text: &str, bold: bool| {
+        ctx.canvas.measure_text_styled(
+            text,
+            FONT_SIZE as f32 * ctx.scale,
+            fonts::ui_family(),
+            FontStyle::Normal,
+            if bold { 700 } else { 400 },
+        ) / ctx.scale
+    };
+    let max_params = max_params(help, anchor, extent);
+    let layout = plan_layout(help, max_params, &text_width);
+    let (width, height) = measure_bubble(help, max_params, &text_width);
     let placement = place_bubble(anchor, (width, height), extent);
     let rel_left = placement.left - anchor.x;
     let rel_top = placement.top - anchor.y;
@@ -240,31 +309,29 @@ pub fn param_hint_layer(
             let ellipsis_style = SpanStyle::new()
                 .font_weight(FontWeight::Normal)
                 .color(theme.code.with_alpha(INACTIVE_ALPHA * 0.8));
-            let mut first_line = true;
-            if hidden_before > 0 {
-                spans.push(TextSpan::new(ellipsis_label(hidden_before)).style(ellipsis_style));
-                first_line = false;
-            }
-            for index in range {
-                if !first_line {
+            for (position, row) in stacked_rows(help, range, hidden_before, hidden_after)
+                .into_iter()
+                .enumerate()
+            {
+                if position > 0 {
                     spans.push(TextSpan::new("\n").style(muted_style));
                 }
-                first_line = false;
-                let param = &help.parameters[index];
-                if help.active_parameter == Some(index) {
-                    push_colored_param(&mut spans, param, theme, mode);
-                } else {
-                    spans.push(TextSpan::new(param.as_str()).style(muted_style));
+                match row {
+                    Row::Hidden(count) => {
+                        spans.push(TextSpan::new(ellipsis_label(count)).style(ellipsis_style));
+                    }
+                    Row::Param(index) => {
+                        let param = &help.parameters[index];
+                        if help.active_parameter == Some(index) {
+                            push_colored_param(&mut spans, param, theme, mode);
+                        } else {
+                            spans.push(TextSpan::new(param.as_str()).style(muted_style));
+                        }
+                        if index + 1 < help.parameters.len() {
+                            spans.push(TextSpan::new(",").style(muted_style));
+                        }
+                    }
                 }
-                if index + 1 < help.parameters.len() {
-                    spans.push(TextSpan::new(",").style(muted_style));
-                }
-            }
-            if hidden_after > 0 {
-                if !first_line {
-                    spans.push(TextSpan::new("\n").style(muted_style));
-                }
-                spans.push(TextSpan::new(ellipsis_label(hidden_after)).style(ellipsis_style));
             }
             TextAlign::MidLeft
         }
@@ -284,6 +351,8 @@ pub fn param_hint_layer(
         .child(
             RichText::new(TextSpan::root(spans))
                 .text_align(text_align)
+                // The text is laid out in device pixels, and a fixed line height is in those too: it is the pitch in logical pixels times the scale.
+                .line_height(LineHeight::Px(ROW_PITCH * ctx.scale))
                 .text_style(
                     TextStyle::new()
                         .font_family(fonts::ui_family())
@@ -464,11 +533,27 @@ fn find_param_colon(param: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// A guess of how wide a text is, what the sizing was before it was given the font: each character the same.
+    const CHAR_WIDTH: f32 = 7.5;
+
+    fn chars(text: &str, _bold: bool) -> f32 {
+        text.chars().count() as f32 * CHAR_WIDTH
+    }
+
     fn sig(params: &[&str], active: Option<usize>) -> SignatureHelp {
         SignatureHelp {
             parameters: params.iter().map(|s| (*s).to_owned()).collect(),
             active_parameter: active,
         }
+    }
+
+    /// The size of the bubble when there are as many rows as there are when the room is not known.
+    fn measure(help: &SignatureHelp) -> (f32, f32) {
+        measure_bubble(help, MAX_VISIBLE_PARAMS, &chars)
+    }
+
+    fn many(count: usize) -> Vec<String> {
+        (0..count).map(|i| format!("param_{i}: SomeLongTypeName")).collect()
     }
 
     fn anchor(x: f32, y: f32) -> Anchor {
@@ -477,7 +562,7 @@ mod tests {
 
     #[test]
     fn bubble_prefers_centered_above_caret_with_arrow_pointing_at_caret() {
-        let size = measure_bubble(&sig(&["value: T"], Some(0)));
+        let size = measure(&sig(&["value: T"], Some(0)));
         let placed = place_bubble(anchor(200.0, 100.0), size, Some((800.0, 600.0)));
         assert!(placed.above);
         assert_eq!(placed.top, 100.0 - GAP - ARROW_H - size.1);
@@ -489,7 +574,7 @@ mod tests {
 
     #[test]
     fn bubble_flips_below_when_near_top_edge_of_viewport() {
-        let size = measure_bubble(&sig(&["a: i32", "b: &str"], Some(1)));
+        let size = measure(&sig(&["a: i32", "b: &str"], Some(1)));
         let placed = place_bubble(anchor(200.0, 8.0), size, Some((800.0, 600.0)));
         assert!(!placed.above);
         assert_eq!(placed.top, 8.0 + 20.0 + GAP + ARROW_H);
@@ -497,7 +582,7 @@ mod tests {
 
     #[test]
     fn bubble_clamps_horizontally_inside_viewport_and_keeps_arrow_within_corners() {
-        let size = measure_bubble(&sig(
+        let size = measure(&sig(
             &["first: i32", "second: &str", "third: bool"],
             Some(0),
         ));
@@ -512,8 +597,8 @@ mod tests {
 
     #[test]
     fn long_parameter_list_stacks_vertically_within_max_width() {
-        let one = measure_bubble(&sig(&["x: i32"], Some(0)));
-        let many = measure_bubble(&sig(
+        let one = measure(&sig(&["x: i32"], Some(0)));
+        let many = measure(&sig(
             &[
                 "alpha: String",
                 "beta: Vec<usize>",
@@ -529,8 +614,8 @@ mod tests {
 
     #[test]
     fn single_very_long_parameter_caps_at_max_width_and_wraps() {
-        let one = measure_bubble(&sig(&["x: i32"], Some(0)));
-        let huge = measure_bubble(&sig(
+        let one = measure(&sig(&["x: i32"], Some(0)));
+        let huge = measure(&sig(
             &["very_long_parameter_name: HashMap<String, Vec<Option<Arc<Mutex<PathBuf>>>>>"],
             Some(0),
         ));
@@ -540,7 +625,7 @@ mod tests {
 
     #[test]
     fn many_parameters_window_height_stays_bounded() {
-        let six = measure_bubble(&sig(
+        let six = measure(&sig(
             &["a: i32", "b: i32", "c: i32", "d: i32", "e: i32", "f: i32", "g: String", "h: String"],
             Some(0),
         ));
@@ -548,17 +633,17 @@ mod tests {
             .map(|i| format!("param_{i}: SomeLongTypeName"))
             .collect();
         let twenty_refs: Vec<&str> = twenty_params.iter().map(String::as_str).collect();
-        let twenty_at_start = measure_bubble(&sig(&twenty_refs, Some(0)));
-        let twenty_in_middle = measure_bubble(&sig(&twenty_refs, Some(10)));
+        let twenty_at_start = measure(&sig(&twenty_refs, Some(0)));
+        let twenty_in_middle = measure(&sig(&twenty_refs, Some(10)));
         // At start: 6 params + 1 bottom ellipsis = 7 lines; in middle: 6 params + 2 ellipses = 8 lines.
-        assert!(twenty_at_start.1 <= six.1 + LINE_HEIGHT);
-        assert_eq!(twenty_in_middle.1, twenty_at_start.1 + LINE_HEIGHT);
+        assert!(twenty_at_start.1 <= six.1 + ROW_PITCH);
+        assert_eq!(twenty_in_middle.1, twenty_at_start.1 + ROW_PITCH);
     }
 
     #[test]
     fn plan_layout_keeps_short_lists_inline_and_windows_long_lists_around_active() {
         assert_eq!(
-            plan_layout(&sig(&["a: i32", "b: &str"], Some(0))),
+            plan_layout(&sig(&["a: i32", "b: &str"], Some(0)), 6, &chars),
             BubbleLayout::Inline
         );
 
@@ -568,7 +653,7 @@ mod tests {
         let refs: Vec<&str> = params.iter().map(String::as_str).collect();
 
         assert_eq!(
-            plan_layout(&sig(&refs, Some(0))),
+            plan_layout(&sig(&refs, Some(0)), 6, &chars),
             BubbleLayout::Stacked {
                 range: 0..6,
                 hidden_before: 0,
@@ -576,7 +661,7 @@ mod tests {
             }
         );
         assert_eq!(
-            plan_layout(&sig(&refs, Some(3))),
+            plan_layout(&sig(&refs, Some(3)), 6, &chars),
             BubbleLayout::Stacked {
                 range: 1..7,
                 hidden_before: 1,
@@ -584,7 +669,7 @@ mod tests {
             }
         );
         assert_eq!(
-            plan_layout(&sig(&refs, Some(7))),
+            plan_layout(&sig(&refs, Some(7)), 6, &chars),
             BubbleLayout::Stacked {
                 range: 2..8,
                 hidden_before: 2,
@@ -592,12 +677,113 @@ mod tests {
             }
         );
         assert_eq!(
-            plan_layout(&sig(&refs, None)),
+            plan_layout(&sig(&refs, None), 6, &chars),
             BubbleLayout::Stacked {
                 range: 0..6,
                 hidden_before: 0,
                 hidden_after: 2,
             }
         );
+    }
+
+    #[test]
+    fn every_parameter_is_shown_when_there_is_room_for_all_of_them() {
+        let params = many(12);
+        let refs: Vec<&str> = params.iter().map(String::as_str).collect();
+        let help = sig(&refs, Some(1));
+        assert_eq!(
+            plan_layout(&help, 12, &chars),
+            BubbleLayout::Stacked { range: 0..12, hidden_before: 0, hidden_after: 0 },
+            "twelve of twelve"
+        );
+        assert_eq!(
+            plan_layout(&help, 100, &chars),
+            BubbleLayout::Stacked { range: 0..12, hidden_before: 0, hidden_after: 0 },
+            "and more room is no more than all"
+        );
+        assert_eq!(
+            plan_layout(&help, 8, &chars),
+            BubbleLayout::Stacked { range: 0..8, hidden_before: 0, hidden_after: 4 },
+            "with room for eight, four wait"
+        );
+    }
+
+    #[test]
+    fn the_rows_that_fit_are_the_room_above_or_below_the_caret_whichever_is_more() {
+        let params = many(12);
+        let refs: Vec<&str> = params.iter().map(String::as_str).collect();
+        let help = sig(&refs, Some(1));
+        let chrome = 2.0 * PAD_Y as f32 + 2.0;
+        let room_for = |lines: usize| lines as f32 * ROW_PITCH + chrome + GAP + ARROW_H;
+        // The room is not known: the rows there always were.
+        assert_eq!(max_params(&help, anchor(200.0, 300.0), None), MAX_VISIBLE_PARAMS);
+        // Above the caret there is room for 12 rows, and that is all of them.
+        assert_eq!(max_params(&help, anchor(200.0, room_for(12)), Some((800.0, 400.0))), 12);
+        // Below is more than above: the bubble goes where there is more.
+        assert_eq!(max_params(&help, anchor(200.0, 10.0), Some((800.0, 10.0 + 20.0 + room_for(12)))), 12);
+        // With room for 9 rows, 7 are params, and the 2 that are left are for the rows that say how many are hidden.
+        assert_eq!(max_params(&help, anchor(200.0, room_for(9)), Some((800.0, 100.0))), 7);
+        // With almost no room, a few are shown, and the active one is among them.
+        assert_eq!(max_params(&help, anchor(200.0, room_for(1)), Some((800.0, 100.0))), MIN_VISIBLE_PARAMS);
+        // One row short of all of them: the rows for the ones that wait are taken from the rows there are.
+        assert_eq!(max_params(&help, anchor(200.0, room_for(11)), Some((800.0, 100.0))), 9);
+    }
+
+    #[test]
+    fn the_rows_of_a_stacked_bubble_are_its_parameters_with_those_that_are_hidden_said_where_they_are_missing() {
+        let help = sig(&["id: u32", "name: String", "age: u8"], Some(1));
+        assert_eq!(stacked_rows(&help, 0..3, 0, 0), [Row::Param(0), Row::Param(1), Row::Param(2)]);
+        assert_eq!(
+            stacked_rows(&help, 1..2, 1, 1),
+            [Row::Hidden(1), Row::Param(1), Row::Hidden(1)]
+        );
+    }
+
+    #[test]
+    fn a_bubble_that_has_all_twelve_parameters_is_as_tall_as_twelve_rows() {
+        let params = many(12);
+        let refs: Vec<&str> = params.iter().map(String::as_str).collect();
+        let help = sig(&refs, Some(1));
+        let (_, all) = measure_bubble(&help, 12, &chars);
+        let (_, some) = measure_bubble(&help, 8, &chars);
+        let chrome = 2.0 * PAD_Y as f32 + 2.0;
+        assert_eq!(all, (12.0 * ROW_PITCH + chrome).ceil(), "twelve");
+        assert_eq!(some, (9.0 * ROW_PITCH + chrome).ceil(), "eight, and one that says four wait");
+    }
+
+    #[test]
+    fn a_line_is_the_height_of_its_text_and_three_pixels_of_space() {
+        assert_eq!(ROW_PITCH - LINE_HEIGHT, 3.0);
+        let chrome = 2.0 * PAD_Y as f32 + 2.0;
+        let help = sig(&["alpha: String", "beta: Vec<usize>", "gamma: HashMap<String, i64>", "delta: Option<PathBuf>", "epsilon: Duration"], Some(0));
+        assert_eq!(measure(&help).1, (5.0 * ROW_PITCH + chrome).ceil());
+    }
+
+    #[test]
+    fn the_box_is_as_wide_as_its_widest_line_in_the_font_and_not_as_one_that_is_guessed() {
+        let chrome_x = 2.0 * PAD_X as f32 + 2.0;
+        // Six pixels a character, and a bold one is ten wider: the active parameter is the widest here only because it is bold.
+        let font = |text: &str, bold: bool| text.chars().count() as f32 * 6.0 + if bold { 10.0 } else { 0.0 };
+        let help = sig(
+            &["alpha: String", "beta: Vec<usize>", "gamma: HashMap<String, i64>", "delta: Option<PathBuf>", "epsilon: Duration"],
+            Some(4),
+        );
+        let (width, _) = measure_bubble(&help, 8, &font);
+        // The longest line is `gamma: HashMap<String, i64>,` of 28 characters with its comma, which is 168; `epsilon: Duration` is 17 and bold 112.
+        assert_eq!(width, (28.0 * 6.0 + chrome_x).ceil());
+        let bold_is_wider = sig(&["a: u8", "an_active_name: SomeLongType", "c: u8", "d: u8", "e: u8", "f: u8", "g: u8", "h: u8", "i: u8", "j: u8", "k: u8", "l: u8", "m: u8"], Some(1));
+        let (width, _) = measure_bubble(&bold_is_wider, 20, &font);
+        assert_eq!(width, (("an_active_name: SomeLongType,".chars().count() as f32) * 6.0 + 10.0 + chrome_x).ceil());
+    }
+
+    #[test]
+    fn a_list_that_fits_on_one_line_is_one_line_as_wide_as_its_parts_in_the_font() {
+        let chrome_x = 2.0 * PAD_X as f32 + 2.0;
+        let font = |text: &str, _bold: bool| text.chars().count() as f32 * 6.0;
+        let help = sig(&["a: i32", "b: &str"], Some(0));
+        assert_eq!(plan_layout(&help, 8, &font), BubbleLayout::Inline);
+        let (width, height) = measure_bubble(&help, 8, &font);
+        assert_eq!(width, (("a: i32, b: &str".chars().count() as f32) * 6.0 + chrome_x).clamp(MIN_WIDTH, MAX_WIDTH).ceil());
+        assert_eq!(height, (ROW_PITCH + 2.0 * PAD_Y as f32 + 2.0).ceil());
     }
 }

@@ -152,11 +152,7 @@ impl SyntaxPalette {
                     .color(self.constant)
                     .font_weight(FontWeight::Bold),
             ),
-            "comment" => Some(
-                SpanStyle::new()
-                    .color(self.comment)
-                    .font_style(FontStyle::Italic),
-            ),
+            "comment" => color(self.comment),
             "property" | "field" | "tag" => color(self.property),
             "operator" | "special" => color(self.operator),
             "punctuation" | "delimiter" | "tag.delimiter" | "markup.heading.marker"
@@ -347,16 +343,16 @@ mod tests {
     }
 
     #[test]
-    fn comments_are_italic_and_the_rest_are_not() {
-        let palette = SyntaxPalette::dark();
+    fn comments_are_upright_in_their_color_like_the_rest() {
+        for palette in [SyntaxPalette::dark(), SyntaxPalette::light()] {
+            for capture in ["comment", "comment.documentation", "comment.line", "comment.block"] {
+                let style = palette.style_for(capture).expect(capture);
+                assert_eq!(style.font_style, None, "{capture} is not italic");
+                assert_eq!(style.color, Some(palette.comment), "{capture} keeps its color");
+            }
+        }
         assert_eq!(
-            palette
-                .style_for("comment.documentation")
-                .and_then(|style| style.font_style),
-            Some(FontStyle::Italic)
-        );
-        assert_eq!(
-            palette
+            SyntaxPalette::dark()
                 .style_for("keyword")
                 .and_then(|style| style.font_style),
             None

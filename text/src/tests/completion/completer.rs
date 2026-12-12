@@ -902,8 +902,8 @@ fn an_item_that_could_not_be_resolved_is_put_in_as_it_is_and_is_not_asked_for_ag
 // --- Comfort: what a word that is typed whole does, how fast the menu follows, and a click.
 
 #[test]
-fn return_after_a_word_that_is_typed_whole_is_a_new_line_and_not_a_longer_item() {
-    // `as` is a keyword and begins `async`: Return must not turn the one into the other.
+fn return_after_a_word_that_is_typed_whole_takes_the_item_and_is_not_a_new_line() {
+    // `as` is a keyword and begins `async`: the item that is chosen is `as`, the word itself, so Return takes that one.
     let (completer, controller, _listener) = typing("");
     controller.replace_range(0..0, "as");
     assert_eq!(
@@ -912,10 +912,10 @@ fn return_after_a_word_that_is_typed_whole_is_a_new_line_and_not_a_longer_item()
         "the word itself is the item that is chosen"
     );
     assert!(
-        !completer.handle_key(&NamedKey::Enter),
-        "the key is the text's, which makes the new line"
+        completer.handle_key(&NamedKey::Enter),
+        "the key is the menu's, so that the text does not make a new line too"
     );
-    assert_eq!(controller.value().text(), "as");
+    assert_eq!(controller.value().text(), "as", "the item is the word, and the text is as it was");
     assert!(!completer.menu().is_open());
 
     // The longer item is one key away, and then Return is for it.
@@ -947,8 +947,8 @@ fn a_word_that_is_typed_whole_is_the_first_of_what_the_server_offers_and_is_not_
         "AnyElement has the three letters, none of them at the start of a word"
     );
     assert!(
-        !completer.handle_key(&NamedKey::Enter),
-        "Return is a new line"
+        completer.handle_key(&NamedKey::Enter),
+        "Return is the menu's, and is not a new line too"
     );
     assert_eq!(
         controller.value().text(),
@@ -1449,4 +1449,98 @@ fn an_item_that_leaves_the_caret_at_its_end_is_asked_about_again() {
     assert!(completer.handle_key(&NamedKey::Enter));
     assert_eq!(controller.value().text(), "include_str!(\"assets/");
     assert_eq!(fake.asked.get(), 2, "what is in the folder");
+}
+
+// --- Items of the standard library that cannot be used: the server offers them, and a program that has them does not build.
+
+/// What the sources of the toolchain say of `core::str::pattern`, as far as the tests ask: every test of the process has the same.
+fn the_standard_library_with_an_unstable_module() {
+    let mut index = unstable::UnstableStd::default();
+    index.parse(
+        "core::str",
+        "#[unstable(feature = \"pattern\", issue = \"27721\")]\npub mod pattern;\n",
+    );
+    let _ = unstable::install(index);
+}
+
+/// An item that is to be imported from `path`, as the server says it.
+fn imported_from(label: &str, path: &str, start: usize) -> Item {
+    Item {
+        resolve: Some(serde_json::json!({
+            "label": label,
+            "data": {"imports": [{"full_import_path": path, "imported_name": label}]},
+        })),
+        ..item(label, start)
+    }
+}
+
+#[test]
+fn an_item_that_is_imported_from_an_unstable_module_is_not_offered_and_the_others_are() {
+    the_standard_library_with_an_unstable_module();
+    let (completer, controller, _listener, fake) = served("fn main() {\n    let x = ");
+    let at = controller.value().text().len();
+    controller.replace_range(at..at, "Pat");
+    fake.answer(answer_of(vec![
+        imported_from("Pattern", "std::str::pattern::Pattern", at),
+        imported_from("StringPattern", "std::str::pattern::Utf8Pattern::StringPattern", at),
+        imported_from("PathBuf", "std::path::PathBuf", at),
+        imported_from("Pattern", "my_crate::str::pattern::Pattern", at),
+        item("Pat", at),
+    ]));
+    assert_eq!(
+        all(&completer),
+        ["Pat", "PathBuf", "Pattern"],
+        "the unstable are gone, and the one of a crate that is not the standard library is not one of them"
+    );
+}
+
+#[test]
+fn an_item_that_is_unstable_is_offered_where_the_file_enables_its_feature() {
+    the_standard_library_with_an_unstable_module();
+    let (completer, controller, _listener, fake) =
+        served("#![feature(pattern)]\n\nfn main() {\n    let x = ");
+    let at = controller.value().text().len();
+    controller.replace_range(at..at, "Pat");
+    fake.answer(answer_of(vec![imported_from(
+        "Pattern",
+        "std::str::pattern::Pattern",
+        at,
+    )]));
+    assert_eq!(all(&completer), ["Pattern"]);
+
+    // Another feature is not that one.
+    let (completer, controller, _listener, fake) =
+        served("#![feature(other)]\n\nfn main() {\n    let x = ");
+    let at = controller.value().text().len();
+    controller.replace_range(at..at, "Pat");
+    fake.answer(answer_of(vec![
+        imported_from("Pattern", "std::str::pattern::Pattern", at),
+        item("Pat", at),
+        item("Patch", at),
+    ]));
+    assert_eq!(all(&completer), ["Pat", "Patch"]);
+}
+
+#[test]
+fn what_is_typed_after_the_path_of_an_unstable_module_is_not_offered_either() {
+    the_standard_library_with_an_unstable_module();
+    let (completer, controller, _listener, fake) = served("use std::str::");
+    let at = controller.value().text().len();
+    controller.replace_range(at..at, "p");
+    // As rust-analyzer says what is in a module: a name, and nothing to import.
+    fake.answer(answer_of(vec![item("pattern", at), item("pub_in_std", at)]));
+    assert_eq!(all(&completer), ["pub_in_std"], "the module is the unstable item");
+
+    let (completer, controller, _listener, fake) = served("use std::str::pattern::");
+    let at = controller.value().text().len();
+    controller.replace_range(at..at, "P");
+    fake.answer(answer_of(vec![item("Pattern", at)]));
+    assert!(all(&completer).is_empty(), "and what is in it");
+
+    // A path that is not the standard library's is none of this.
+    let (completer, controller, _listener, fake) = served("use shapes::str::pattern::");
+    let at = controller.value().text().len();
+    controller.replace_range(at..at, "P");
+    fake.answer(answer_of(vec![item("Pattern", at)]));
+    assert_eq!(all(&completer), ["Pattern"]);
 }

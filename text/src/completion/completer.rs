@@ -10,6 +10,7 @@ use super::call::Call;
 use super::keywords::rust_keywords;
 use super::menu::{CompletionDoc, Menu, MenuCell};
 use super::rank::rank;
+use super::unstable::{self, UnstableStd};
 use super::word::{Word, WordRules, word_before_with};
 use refractor_base::language::Language;
 use refractor_lsp::{Answer, Item, ResolvedItem};
@@ -313,6 +314,10 @@ impl Completer {
                 .as_ref()
                 .is_none_or(|range| range.start == word.start)
         });
+        // The server offers what a toolchain that is not nightly does not allow, and what the file has not asked for.
+        if let Some(index) = unstable::installed() {
+            self.without_unstable(index, word.start, &mut items);
+        }
         if items.is_empty() {
             *self.cache.borrow_mut() = None;
             self.menu.set(None);
@@ -508,18 +513,8 @@ impl Completer {
             NamedKey::PageDown => self.menu.page(true),
             NamedKey::PageUp => self.menu.page(false),
             NamedKey::Escape => self.close(),
-            // A word that is typed whole, and is the item that is chosen, is not completed by Return: it is what
-            // Return would have been without the menu, which is a new line.
-            NamedKey::Enter
-                if self.menu.with(|menu| {
-                    menu.is_some_and(|menu| {
-                        self.changes_nothing(menu.chosen(), menu.word(), menu.start())
-                    })
-                }) =>
-            {
-                self.close();
-                return false;
-            }
+            // Return takes the item that is chosen, also when it is the word that is typed whole and puts in nothing:
+            // the menu was asked, so the key is its, and the text does not make a new line too.
             NamedKey::Enter | NamedKey::Tab => self.accept(),
             _ => return false,
         }
@@ -604,6 +599,32 @@ impl Completer {
         }
     }
 
+    /// How many lines that begin a file are looked at for the attributes of it.
+    const ATTRIBUTE_LINES: usize = 60;
+
+    /// Takes out of `items`, the answer for a word that starts at `start`, those of the standard library that are unstable, and the file
+    /// does not enable the feature of: what an item is imported from says it for one that is not in scope, and the path before the
+    /// word for one that is in a module.
+    fn without_unstable(&self, index: &UnstableStd, start: usize, items: &mut Vec<Item>) {
+        let snapshot = self.controller.snapshot();
+        let path = path_before(&snapshot, start);
+        // What the file enables is read when an item that needs it is found, and once.
+        let mut enabled = None;
+        items.retain(|item| {
+            let Some(feature) = unstable_feature(index, item, path.as_deref()) else {
+                return true;
+            };
+            enabled
+                .get_or_insert_with(|| {
+                    unstable::enabled_features(
+                        (0..snapshot.line_count().min(Self::ATTRIBUTE_LINES))
+                            .map(|line| snapshot.slice(snapshot.line_range(line)).into_owned()),
+                    )
+                })
+                .contains(feature)
+        });
+    }
+
     /// Whether putting `item` in place of `word` (starting at `start`) would do nothing: it is the word,
     /// has no extra or unresolved edits, and would not add the brackets of a call.
     fn changes_nothing(&self, item: &Item, word: &str, start: usize) -> bool {
@@ -614,6 +635,46 @@ impl Completer {
         let snapshot = self.controller.snapshot();
         Call::brackets(item, snapshot.byte_at(caret), &line_start(&snapshot, start)).is_none()
     }
+}
+
+/// The feature that the standard library asks for the item, if it is unstable: where it is imported from, for an item that is to be
+/// imported, and else the module that the path before the word is, with the item in it. An item that has more than one place to be
+/// imported from is not unstable where there is one that is not.
+fn unstable_feature<'a>(index: &'a UnstableStd, item: &Item, path: Option<&str>) -> Option<&'a str> {
+    let imports = item
+        .resolve
+        .as_ref()
+        .and_then(|resolve| resolve.pointer("/data/imports"))
+        .and_then(|imports| imports.as_array())
+        .filter(|imports| !imports.is_empty());
+    if let Some(imports) = imports {
+        let mut feature = None;
+        for import in imports {
+            let from = import.get("full_import_path")?.as_str()?;
+            feature = Some(index.feature_of(from)?);
+        }
+        return feature;
+    }
+    let path = path?;
+    index.feature_of(&format!("{path}::{}", item.label.trim_end_matches("::")))
+}
+
+/// The path that ends before `at` with a `::`, such as `std::str` in `std::str::|`: the names and the `::` between them as far back
+/// as there are any, and none for a word that is not after a path.
+fn path_before(text: &TextSnapshot, at: usize) -> Option<String> {
+    // A path is not a long word, and a line may be: only as far back as a path goes.
+    const LONGEST: usize = 256;
+    let at = at.min(text.len());
+    let mut from = at;
+    while from > 0 && at - from < LONGEST {
+        match text.byte_at(from - 1) {
+            Some(byte) if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b':' => from -= 1,
+            _ => break,
+        }
+    }
+    let path = text.slice(from..at);
+    let path = path.strip_suffix("::")?.trim_start_matches(':');
+    (!path.is_empty()).then(|| path.to_owned())
 }
 
 /// The start of the line that `at` is on, up to `at`, as far as [`Call::IMPORT_LOOKBEHIND`] bytes of it: what tells that the

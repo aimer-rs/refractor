@@ -273,9 +273,49 @@ pub fn parse_host_target(stdout: &str) -> Option<String> {
     })
 }
 
+/// The folder of the active toolchain for `root`, as `rustc --print sysroot` says: where its libraries and, when the `rust-src`
+/// component is installed, the sources of the standard library are.
+///
+/// `None` if `rustc` is not installed, fails to run or says nothing.
+pub fn sysroot(root: &Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let program = locate::resolve("rustc", std::env::var_os("PATH"), home.as_deref());
+    let mut command = Command::new(&program);
+    command.args(["--print", "sysroot"]);
+    if root.is_dir() {
+        command.current_dir(root);
+    }
+    let output = command.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_sysroot(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The folder that the output of `rustc --print sysroot` names: its first line, with no white space around it.
+pub fn parse_sysroot(stdout: &str) -> Option<PathBuf> {
+    let line = stdout.lines().next()?.trim();
+    (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sysroot_is_the_first_line_of_what_rustc_says() {
+        assert_eq!(
+            parse_sysroot("/home/me/.rustup/toolchains/stable-x86_64\n"),
+            Some(PathBuf::from("/home/me/.rustup/toolchains/stable-x86_64"))
+        );
+        assert_eq!(
+            parse_sysroot("  /with space/tool chain \r\nignored\n"),
+            Some(PathBuf::from("/with space/tool chain"))
+        );
+        assert_eq!(parse_sysroot(""), None, "nothing said");
+        assert_eq!(parse_sysroot("\n\n"), None, "only blank lines");
+        assert_eq!(parse_sysroot("   \n"), None);
+    }
 
     #[test]
     fn detects_target_related_outer_and_inner_cfg_attributes() {

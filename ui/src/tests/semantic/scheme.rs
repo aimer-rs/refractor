@@ -23,7 +23,7 @@ fn the_kinds_of_the_scheme_have_its_colors() {
         dark("constParameter", &[]).unwrap().color,
         rgb(0xFF, 0x9C, 0xAC)
     );
-    assert_eq!(dark("static", &[]).unwrap().color, rgb(0x7D, 0xCF, 0xFF));
+    assert_eq!(dark("static", &[]).unwrap().color, rgb(255, 255, 255));
 }
 
 #[test]
@@ -80,15 +80,16 @@ fn a_trait_is_bold_and_a_constant_is_bold_and_the_mutable_are_underlined() {
         (constant.color, constant.bold, constant.underline),
         (rgb(0xFF, 0x9C, 0xAC), true, false)
     );
-    for (kind, mutable) in [
-        ("variable", rgb(0xFF, 0x6B, 0x81)),
-        ("parameter", rgb(0xFF, 0x6B, 0x81)),
-        ("static", rgb(0x7D, 0xCF, 0xFF)),
+    for (kind, mutable, bold) in [
+        ("variable", rgb(0xFF, 0x6B, 0x81), false),
+        ("parameter", rgb(0xFF, 0x6B, 0x81), false),
+        // A mutable static is the white bold of a static, underlined as every mutable name is.
+        ("static", rgb(255, 255, 255), true),
     ] {
         let look = dark(kind, &["mutable"]).unwrap();
         assert_eq!(
             (look.color, look.underline, look.bold),
-            (mutable, true, false),
+            (mutable, true, bold),
             "{kind}"
         );
     }
@@ -109,7 +110,7 @@ fn the_rule_that_asks_for_the_most_modifiers_of_those_a_token_has_is_the_one() {
         dark("variable", &["static", "mutable"])
             .unwrap()
             .color,
-        rgb(0x7D, 0xCF, 0xFF)
+        rgb(255, 255, 255)
     );
     assert!(
         dark("variable", &["static", "mutable"])
@@ -118,7 +119,7 @@ fn the_rule_that_asks_for_the_most_modifiers_of_those_a_token_has_is_the_one() {
     );
     assert_eq!(
         dark("variable", &["static"]).unwrap().color,
-        rgb(0x7D, 0xCF, 0xFF)
+        rgb(255, 255, 255)
     );
     assert!(!dark("variable", &["static"]).unwrap().underline);
     assert_eq!(
@@ -152,7 +153,6 @@ fn what_no_rule_is_for_is_left_to_the_grammar() {
         "comment",
         "number",
         "operator",
-        "namespace",
         "unknownKind",
         "",
     ] {
@@ -206,4 +206,75 @@ fn the_light_scheme_has_the_same_rules_in_colors_that_read_on_a_white_page() {
         let luma = 0.299 * f32::from(red) + 0.587 * f32::from(green) + 0.114 * f32::from(blue);
         assert!(luma < 160.0, "{} on white: {luma}", light_rule.kind);
     }
+}
+
+/// The `std` and the `time` of `std::time::Duration`: rust-analyzer says `namespace` of a module and of a crate, and with no rule they
+/// were left as plain as the text beside them.
+#[test]
+fn a_module_and_a_crate_have_a_color_of_their_own_in_both_modes() {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let scheme = Scheme::for_mode(mode);
+        let rule = scheme
+            .rule_of("namespace", &[])
+            .unwrap_or_else(|| panic!("{mode:?}: a module has a rule"));
+        assert!(!rule.look.bold && !rule.look.underline, "{mode:?}: it is a color and nothing else");
+        // A crate is a namespace with more to say about it, and is not told from a module.
+        assert_eq!(
+            scheme.rule_of("namespace", &["crateRoot", "library"]).map(|rule| rule.look.color),
+            Some(rule.look.color),
+            "{mode:?}"
+        );
+        assert!(
+            scheme
+                .rules
+                .iter()
+                .filter(|other| other.kind != "namespace")
+                .all(|other| other.look.color != rule.look.color),
+            "{mode:?}: no other kind of name has the color of a module"
+        );
+        assert!(scheme.style_for("namespace", &[]).is_some());
+        // Far enough from every other color, and farther from the blue of a method, which a path leads to: a `time::` that looks like a
+        // `from_millis(` is read as one.
+        for other in scheme.rules.iter().filter(|other| other.kind != "namespace") {
+            let floor = if matches!(other.kind, "function" | "method") { 100.0 } else { 45.0 };
+            let distance = distance(rule.look.color, other.look.color);
+            assert!(distance >= floor, "{mode:?}: a module is {distance:.0} from {} and must be {floor} at least", other.kind);
+        }
+    }
+}
+
+/// How far apart two colors are, as the length of the line between them in red, green and blue.
+fn distance(a: Color, b: Color) -> f32 {
+    let (a, b) = (a.to_rgba(), b.to_rgba());
+    let part = |a: u8, b: u8| (f32::from(a) - f32::from(b)).powi(2);
+    (part(a.0, b.0) + part(a.1, b.1) + part(a.2, b.2)).sqrt()
+}
+
+/// A `static`, whether the server says it is a `static` or a variable that is static, and whether or not it is mutable: bold, and the
+/// white of the dark page. On a white page it is the dark of the ink, which is what white is there: white itself would be gone.
+#[test]
+fn a_static_is_bold_and_white_on_the_dark_page_and_as_dark_as_the_ink_on_the_light_one() {
+    for (mode, ink) in [(ThemeMode::Dark, rgb(255, 255, 255)), (ThemeMode::Light, rgb(24, 24, 32))] {
+        let scheme = Scheme::for_mode(mode);
+        for (kind, modifiers) in [
+            ("static", &[][..]),
+            ("static", &["mutable"][..]),
+            ("static", &["declaration", "readonly"][..]),
+            ("variable", &["static"][..]),
+            ("variable", &["static", "mutable"][..]),
+            ("variable", &["declaration", "static"][..]),
+        ] {
+            let look = scheme.rule_of(kind, modifiers).unwrap_or_else(|| panic!("{mode:?} {kind} {modifiers:?}")).look;
+            assert_eq!(look.color, ink, "{mode:?} {kind} {modifiers:?}");
+            assert!(look.bold, "{mode:?} {kind} {modifiers:?} is bold");
+            assert_eq!(look.underline, modifiers.contains(&"mutable"), "{mode:?} {kind} {modifiers:?}: only a mutable one is underlined");
+        }
+    }
+    // It is read on the page it is on: the light one is far from white, and the dark one is far from black.
+    let light = scheme_color(ThemeMode::Light).to_rgba();
+    assert!([light.0, light.1, light.2].iter().all(|channel| *channel < 80), "{light:?}");
+}
+
+fn scheme_color(mode: ThemeMode) -> Color {
+    Scheme::for_mode(mode).rule_of("static", &[]).expect("a rule").look.color
 }

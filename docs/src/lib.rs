@@ -3,5 +3,6 @@
 
 pub mod doc_comments;
 pub mod fonts;
+pub mod keywords;
 pub mod markdown;
 pub mod markdown_format;

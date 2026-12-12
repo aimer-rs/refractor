@@ -207,7 +207,10 @@ impl State<EditorPane> for EditorPaneState {
                 .clone()
                 .listen(move |_| {
                     // Nothing is offered where nothing can be put in: a read-only file changes when the disk does.
-                    if completed.upgrade().is_some_and(|document| !document.is_read_only()) {
+                    if completed
+                        .upgrade()
+                        .is_some_and(|document| !document.is_read_only())
+                    {
                         completer.refresh();
                     }
                     if let Some(param_hint) = &param_hint {
@@ -360,15 +363,13 @@ impl State<EditorPane> for EditorPaneState {
         }
         let mut area = TextArea::new()
             // The mark of the language server floats over the top-right of the text: the pointer is an arrow there.
-            .pointer_holes(Rc::new(|width, _| super::lsp_badge::covered(width))
-                as aimer::input::input::PointerHoles)
+            .pointer_holes(Rc::new(|width, _| super::lsp_badge::covered(width))as aimer::input::input::PointerHoles)
             .controller(this.document.controller.clone())
             .focus_node(this.document.focus.clone())
             .read_only(locked)
             .expand(true)
             .min_lines(1)
-            // Code scrolls sideways; prose wraps.
-            .wrap(this.document.language == Language::Markdown)
+            .wrap(this.document.language == Language::Markdown)   /* Code scrolls sideways; prose wraps.*/
             .decoration(Color::Transparent)
             .text_style(
                 TextStyle::new()
@@ -378,14 +379,12 @@ impl State<EditorPane> for EditorPaneState {
             )
             .selection_color(theme.selection.with_alpha(0.13))
             .selection_radius(CodeTheme::SELECTION_RADIUS)
-            // The mark that shows where a jump landed is in the color of the theme that marks what is current.
-            .locate_color(theme.marker)
+            .locate_color(theme.marker)     /*The mark that shows where a jump landed is in the color of the theme that marks what is current.*/
             .line_numbers(
                 LineNumbers::new()
                     .color(theme.line_number)
                     .active_color(theme.line_number_active)
-                    // Numbers are centered in their column, so one and three digit numbers sit on the same axis.
-                    .align(LineNumberAlign::Center)
+                    .align(LineNumberAlign::Center) // Numbers are centered in their column, so one and three digit numbers sit on the same axis.
                     .gaps(16, 16),
             )
             .current_line(theme.current_line)
@@ -525,7 +524,10 @@ impl State<EditorPane> for EditorPaneState {
                 };
                 // Backspace and Delete at the edge of a comment join the code beside it to the comment,
                 // which the caret there does not say.
-                let (text, selection) = (snapshots.of(&controller), controller.value().selection().range());
+                let (text, selection) = (
+                    snapshots.of(&controller),
+                    controller.value().selection().range(),
+                );
                 if guard.refuses_deletion(&text, selection.clone(), backwards)
                     || expanded
                         .expansions
@@ -724,6 +726,19 @@ impl State<EditorPane> for EditorPaneState {
             // Only a name is something to jump from: a word of a comment, a string or a raw string is not, and neither
             // is a keyword or a number. The syntax says which, from the parse the highlighting already keeps.
             if let Some(syntax) = &this.document.syntax {
+                // The words of a keyword are those of Rust, and are for a file of Rust only: another language has other keywords, and
+                // some of them are written as these are.
+                let rust = this.document.language == Language::Rust;
+                if rust {
+                    // What the standard library says of them is read from the sources of the toolchain, off this thread, once.
+                    refractor_workspace::keyword_docs::load_in_background(
+                        hover_store.read().root.clone(),
+                    );
+                    // And which items of it are unstable, so that the menu of completions does not offer what cannot be used.
+                    refractor_text::completion::unstable::load_in_background(
+                        hover_store.read().root.clone(),
+                    );
+                }
                 let (syntax, controller, snapshots) = (
                     syntax.clone(),
                     this.document.controller.clone(),
@@ -746,18 +761,35 @@ impl State<EditorPane> for EditorPaneState {
                 area =
                     area.link_range(move |byte| syntax.link_at(&snapshots.of(&controller), byte));
                 // What is written of a name, which the server says, is shown in a card when the pointer rests on one. Only a name
-                // that can be jumped from has anything to say: not a comment, a string, a keyword or a number.
+                // that can be jumped from, or a keyword, has anything to say: not a comment, a string or a number.
                 let (ask_store, cancel_store, hover_path) =
                     (hover_store.clone(), hover_store, this.document.path.clone());
                 let (dismissed, shut) = (Rc::clone(&this.hover), Rc::clone(&this.usages));
                 // What is shown of a place is what is wrong there, with what can be done about it, and the words of the name.
-                let source = Rc::new(hover::CardSource::new(
-                    Rc::clone(&this.problem_lines),
-                    Rc::new(move || ask_store.read().lsp()),
-                    hover_path,
-                    this.document.controller.clone(),
-                )
-                .read_only(locked));
+                let source = Rc::new(
+                    hover::CardSource::new(
+                        Rc::clone(&this.problem_lines),
+                        Rc::new(move || ask_store.read().lsp()),
+                        hover_path,
+                        this.document.controller.clone(),
+                    )
+                    .keywords({
+                        let (syntax, controller, snapshots) = (
+                            named.clone(),
+                            named_controller.clone(),
+                            named_snapshots.clone(),
+                        );
+                        Rc::new(move |byte| {
+                            if !rust {
+                                return None;
+                            }
+                            let text = snapshots.of(&controller);
+                            let word = text.slice(syntax.keyword_at(&text, byte)?);
+                            refractor_docs::keywords::docs(&word)
+                        })
+                    })
+                    .read_only(locked),
+                );
                 let menu_source = Rc::clone(&source);
                 let asking = Rc::clone(&source);
                 let follow = hover::follow_with(
@@ -790,7 +822,12 @@ impl State<EditorPane> for EditorPaneState {
                                     return Some(range);
                                 }
                             }
-                            named.link_at(&named_snapshots.of(&named_controller), byte)
+                            let text = named_snapshots.of(&named_controller);
+                            // A keyword has words too, which the server has from the standard library.
+                            named.link_at(&text, byte).or_else(|| {
+                                rust.then(|| named.keyword_at(&text, byte))
+                                    .flatten()
+                            })
                         })
                         .on_dismiss(move || {
                             dismissed.hide();
@@ -1272,7 +1309,9 @@ fn guard_of(document: &Document, syntax: &SyntaxHighlighter, snapshots: &Snapsho
     let text = snapshots.of(&document.controller);
     let selection = document.controller.value().selection().range();
     syntax.protects(&text, selection.clone())
-        || document.expansions.protects(&text, syntax, selection)
+        || document
+            .expansions
+            .protects(&text, syntax, selection)
 }
 
 /// The buttons before the line numbers: a book/pen on the first line of each doc comment to toggle
@@ -1289,13 +1328,13 @@ fn gutter_markers(
     let snapshots = Rc::clone(&this.snapshots);
     let cache = Rc::clone(&this.gutter);
     let pointer = Rc::clone(&this.pointer);
-    let book_scene = tinted(Icons::EYE, theme.marker)
-        .scene()
-        .clone();
+    let book_scene = tinted(Icons::EYE, theme.marker).scene().clone();
     let pen_scene = tinted(Icons::PEN_LINE, theme.marker)
         .scene()
         .clone();
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
+    // A `return` or a `?` that leaves before the end is told, and is not a button: it is quiet, as what is only said is.
+    let exit_scene = is_rust.then(|| tinted(Icons::CORNER_LEFT_UP, theme.muted).scene().clone());
     let macros = is_rust.then(|| {
         MacroMarkers::new(
             Rc::clone(&this.document),
@@ -1314,7 +1353,10 @@ fn gutter_markers(
         }
         let text = snapshots.of(&document.controller);
         // The first line of an expanded macro has the way back to it as written.
-        if let Some(button) = macros.as_ref().and_then(|macros| macros.expanded(&text, line)) {
+        if let Some(button) = macros
+            .as_ref()
+            .and_then(|macros| macros.expanded(&text, line))
+        {
             return Some(button);
         }
         let mark = cache.mark_of(&text, line, || {
@@ -1336,6 +1378,7 @@ fn gutter_markers(
                 }))
             }
             LineMark::Attribute { start, end } => macros.as_ref()?.unexpanded(&text, start..end),
+            LineMark::EarlyReturn => Some(GutterMarker::new(exit_scene.clone()?, || {})),
             LineMark::TargetCfg => {
                 let pointer = Rc::clone(&pointer);
                 let store = store.clone();
@@ -1401,7 +1444,11 @@ fn line_bars(
             IndentGuides::bars(&text, line, block.as_ref(), &style, bars);
         }
         // Beside the line numbers, whatever the indent of the macro is.
-        if document.expansions.starting_on(&text, &syntax, line).is_some() {
+        if document
+            .expansions
+            .starting_on(&text, &syntax, line)
+            .is_some()
+        {
             bars.push(LineBar::new(macro_color, 0));
         }
         if let Some(indent) = syntax.doc_bar(&text, line) {

@@ -11,6 +11,7 @@ mod cache;
 mod grammar;
 mod macros;
 mod palette;
+mod returns;
 
 use refractor_base::language::Language as AppLanguage;
 use refractor_docs::doc_comments::{self, DocRenderer};
@@ -23,6 +24,7 @@ use std::sync::Arc;
 use self::brackets::Brackets;
 use self::cache::{HighlightCache, clip};
 use self::grammar::CompiledGrammar;
+use self::returns::EarlyReturns;
 
 use aimer::MarkdownTheme;
 use aimer::input::input::{
@@ -392,6 +394,25 @@ impl SyntaxHighlighter {
     /// beside the name. It is what the jump key shows as a link.
     pub fn link_at(&self, text: &TextSnapshot, at: usize) -> Option<Range<usize>> {
         self.engine.borrow_mut().link_at(text, at)
+    }
+
+    /// The bytes of the keyword of Rust that the byte `at` is in: `const`, `fn`, `pub`, `match`. `None` for any other word, and for a
+    /// comment or a string that has the word in it. It is for the grammar of Rust, where the words of this list are the keywords.
+    pub fn keyword_at(&self, text: &TextSnapshot, at: usize) -> Option<Range<usize>> {
+        self.engine.borrow_mut().keyword_at(text, at)
+    }
+
+    /// Whether a `return` begins on the line `line` that is not the last thing that its function, or its closure, does, or a `?` is
+    /// written on it: a way out before the end. `false` for a line that has none, that the text does not have, or whose text is not parsed.
+    pub fn has_early_return(&self, text: &TextSnapshot, line: usize) -> bool {
+        if line >= text.line_count() {
+            return false;
+        }
+        let bytes = text.line_range(line);
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| Some(EarlyReturns::begins_in(tree, bytes)))
+            .unwrap_or(false)
     }
 
     /// The use of a macro that the byte `at` of `text` is in. `None` where it is in none, or where the text is not parsed.
@@ -903,6 +924,23 @@ impl Engine {
                 | "shorthand_field_identifier"
                 | "property_identifier"
         )
+        .then(|| node.byte_range())
+    }
+
+    fn keyword_at(&mut self, text: &TextSnapshot, at: usize) -> Option<Range<usize>> {
+        if at >= text.len() || text.len() > MAX_HIGHLIGHTED_BYTES {
+            return None;
+        }
+        self.sync(text);
+        let node = self
+            .tree
+            .as_ref()?
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)?;
+        // A leaf: a comment or a string has the same word in it, but as part of a leaf of its own kind, and a name is an `identifier`.
+        // The grammar names a keyword leaf by the word itself; `mut` is the one it names for what it is.
+        (node.child_count() == 0
+            && (node.kind() == "mutable_specifier" || refractor_docs::keywords::is_keyword(node.kind())))
         .then(|| node.byte_range())
     }
 
