@@ -7,10 +7,11 @@ use std::rc::Rc;
 use aimer::input::button::{Button, ButtonVisualState};
 use aimer::style::Theme;
 use aimer::{
-    AnyElement, AnyWidget, BuildContext, Center, Color, Container, Drawable, Element,
-    EventElement, LayoutElement, Rebuildable, ResolvedSize, Row, Size, State, StateView,
-    StatefulWidget, Svg, SvgDocument, SvgStyle, VisitorElement, Widget, WindowId,
+    AnyElement, AnyWidget, BuildContext, Center, Color, Container, Drawable, Element, EventElement, LayoutElement,
+    Rebuildable, ResolvedSize, Row, Size, State, StateView, StatefulWidget, VisitorElement, Widget,
 };
+use aimer::quiver::WindowId;
+use aimer::svg::{Svg, SvgDocument, SvgStyle};
 
 use crate::theme::CodeTheme;
 
@@ -349,7 +350,8 @@ mod tests {
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
     use aimer::time::Duration;
-    use aimer::{AimerApp, HeadlessOptions, SizedBox};
+    use aimer::{AimerApp, SizedBox};
+    use aimer::quiver::HeadlessOptions;
 
     #[test]
     fn all_caption_button_svgs_parse_cleanly() {
@@ -379,7 +381,7 @@ mod tests {
         app.pump_frames(2);
         drain();
 
-        let click_at = |app: &mut aimer::HeadlessAimerApp<_>, x: f64, y: f64| {
+        let click_at = |app: &mut aimer::quiver::HeadlessAimerApp<_>, x: f64, y: f64| {
             let device_id = DeviceId::dummy();
             app.send_window_event(WindowEvent::CursorMoved {
                 device_id,

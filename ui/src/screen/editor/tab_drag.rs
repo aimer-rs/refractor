@@ -16,11 +16,12 @@ use aimer::input::gesture::{LONG_PRESS_DURATION, MOUSE_TAP_TOLERANCE, TAP_SLOP};
 use aimer::modal::ModalScope;
 use aimer::style::{LayoutSpacing, TextOverflow};
 use aimer::{
-    AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement,
-    EventResult, EventTreeRole, FollowUp, InteractionBounds, InteractionDisagreement,
-    InteractionSource, LayoutElement, PointerKey, Rebuildable, ResolvedSize, Row as Line,
-    ScrollController, Size, Text, Vec2d, Venus, VisitorElement, Widget, claim_pointer, list,
+    AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement, EventResult,
+    EventTreeRole, FollowUp, InteractionBounds, InteractionDisagreement, InteractionSource, LayoutElement, PointerKey,
+    Rebuildable, ResolvedSize, Row as Line, ScrollController, Size, Vec2d, Venus, VisitorElement, Widget, claim_pointer,
+    list,
 };
+use aimer::text::Text;
 
 use crate::components::icon::material;
 use crate::components::popup::Popup;
@@ -737,7 +738,8 @@ mod tests {
     fn right_click_on_tab_fires_on_press_down_and_not_again_on_release() {
         use aimer::quiver::winit::dpi::PhysicalPosition;
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-        use aimer::{AimerApp, HeadlessOptions, SizedBox};
+        use aimer::{AimerApp, SizedBox};
+        use aimer::quiver::HeadlessOptions;
 
         DragSession::cancel_any();
         DragOverlay::hide();

@@ -9,9 +9,10 @@ use aimer::input::button::Button;
 use aimer::input::input::TextField;
 use aimer::style::{BorderRadius, BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing};
 use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle,
-    Row, Scrollable, SizedBox, StateUpdater, StateView, Text, Widget,
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row, Scrollable,
+    SizedBox, StateUpdater, StateView, Widget,
 };
+use aimer::text::Text;
 use refractor_base::settings::Settings;
 use refractor_lsp::{ServerConfig, locate};
 use refractor_workspace::workspace::Workspace;
@@ -76,8 +77,8 @@ pub(super) fn detail_panel(
         let map_pat_ctrl = this.mapping_pattern.clone();
         let map_lang_ctrl = this.mapping_lang.clone();
         let updater = updater.clone();
-        let settings_store = settings_store.clone();
-        let workspace_store = workspace_store.clone();
+        let settings_store = settings_store;
+        let workspace_store = workspace_store;
         move || {
             save_current_server(
                 original_id.as_deref(),
@@ -106,8 +107,8 @@ pub(super) fn detail_panel(
         && e.origin == ServerOrigin::ModifiedBuiltin
     {
         let target_id = e.config.id.clone();
-        let settings_store = settings_store.clone();
-        let workspace_store = workspace_store.clone();
+        let settings_store = settings_store;
+        let workspace_store = workspace_store;
         let updater = updater.clone();
         action_buttons.push(
             subtle_button(
@@ -178,8 +179,8 @@ pub(super) fn detail_panel(
             ServerOrigin::Custom => "Remove",
             ServerOrigin::Builtin | ServerOrigin::ModifiedBuiltin => "Disable",
         };
-        let settings_store = settings_store.clone();
-        let workspace_store = workspace_store.clone();
+        let settings_store = settings_store;
+        let workspace_store = workspace_store;
         let updater = updater.clone();
         action_buttons.push(
             subtle_button(
@@ -345,7 +346,7 @@ pub(super) fn detail_panel(
 
 fn feedback_banner(
     message: String,
-    svg: &'static aimer::StaticSvg,
+    svg: &'static aimer::svg::StaticSvg,
     color: Color,
 ) -> impl Widget + use<> {
     Container::new().padding(pad(10, 20, 0, 20)).child(

@@ -3,9 +3,9 @@ use refractor_search::Preview;
 use crate::theme::CodeTheme;
 use aimer::style::{LayoutSpacing, TextAlign, TextOverflow, TextStyle, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Row, SizedBox,
-    StatelessWidget, Text, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Row, SizedBox, StatelessWidget, Widget,
 };
+use aimer::text::Text;
 use std::rc::Rc;
 
 /// How tall a line of the preview is, and the part the line numbers take.

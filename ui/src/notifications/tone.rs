@@ -3,7 +3,9 @@
 use aimer::decoration::Decoration;
 use aimer::style::BorderRadius;
 use aimer::style::TextStyle;
-use aimer::{AnyWidget, Color, Container, Icons, SizedBox, StaticSvg, Text, Widget};
+use aimer::{AnyWidget, Color, Container, Icons, SizedBox, Widget};
+use aimer::svg::StaticSvg;
+use aimer::text::Text;
 use refractor_workspace::notifications::{Level, Notification};
 
 use crate::components::icon::icon;

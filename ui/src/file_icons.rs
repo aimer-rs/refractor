@@ -2,7 +2,7 @@
 //!
 //! The icons are in `assets/icons` and are embedded when something asks for them: each is parsed on its first use and shared.
 
-use aimer::StaticSvg;
+use aimer::svg::StaticSvg;
 
 /// An embedded icon of `assets/icons`, by file name without the extension.
 macro_rules! icon {

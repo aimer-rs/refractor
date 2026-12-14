@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use aimer::input::input::{GutterMarker, GutterRule, LineLabel};
 use aimer::input::{ControllerListener, TextEditingController};
-use aimer::{Color, Icons, StaticSvg};
+use aimer::{Color, Icons};
+use aimer::svg::StaticSvg;
 
 use crate::components::marker::tinted;
 use crate::fonts;

@@ -15,32 +15,38 @@ pub struct EarlyReturns;
 impl EarlyReturns {
     /// Whether an early `return`, or a `?`, is in `bytes`, the bytes of a line: a `return` where it begins.
     pub fn begins_in(tree: &Tree, bytes: Range<usize>) -> bool {
-        !bytes.is_empty() && Self::search(tree.root_node(), &bytes)
+        Self::first_in(tree, bytes).is_some()
+    }
+
+    /// The bytes of the first of them in `bytes`: a `return` with what it returns, or a `?`.
+    pub fn first_in(tree: &Tree, bytes: Range<usize>) -> Option<Range<usize>> {
+        if bytes.is_empty() {
+            return None;
+        }
+        Self::search(tree.root_node(), &bytes).map(|node| node.byte_range())
     }
 
     /// Looks for one in `node`, and in the nodes inside it that reach into `bytes`, and in no other: a long block is not read whole for
     /// a line of it.
-    fn search(node: Node<'_>, bytes: &Range<usize>) -> bool {
+    fn search<'tree>(node: Node<'tree>, bytes: &Range<usize>) -> Option<Node<'tree>> {
         if node.kind() == "return_expression" && bytes.contains(&node.start_byte()) && Self::is_early(node) {
-            return true;
+            return Some(node);
         }
         if node.kind() == "?" && bytes.contains(&node.start_byte()) && Self::is_try(node) {
-            return true;
+            return Some(node);
         }
         let mut cursor = node.walk();
-        if cursor.goto_first_child_for_byte(bytes.start).is_none() {
-            return false;
-        }
+        cursor.goto_first_child_for_byte(bytes.start)?;
         loop {
             let child = cursor.node();
             if child.start_byte() >= bytes.end {
-                return false;
+                return None;
             }
-            if Self::search(child, bytes) {
-                return true;
+            if let Some(found) = Self::search(child, bytes) {
+                return Some(found);
             }
             if !cursor.goto_next_sibling() {
-                return false;
+                return None;
             }
         }
     }

@@ -7,10 +7,11 @@ use aimer::input::{ControllerListener, TextEditingController};
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key, PanController,
-    PanListener, PanRegion, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, Svg, SvgDocument, Text,
-    Venus, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key, PanController, PanListener,
+    PanRegion, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox,
 };
+use aimer::svg::{Svg, SvgDocument};
+use aimer::text::Text;
 use refractor_text::document::Document;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

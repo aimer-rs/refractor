@@ -7,9 +7,10 @@ use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BoxDecoration, LayoutSpacing, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, FontWeight, Icons,
-    Key, Row, State, StateView, StatefulWidget, Text, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, FontWeight, Icons, Key, Row, State,
+    StateView, StatefulWidget, Widget,
 };
+use aimer::text::Text;
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;

@@ -9,9 +9,10 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Color, Container, Icons, Key, ProviderContext, ProviderHandle, Row,
-    State, StateView, StatefulWidget, Text, Widget,
+    BoxAlignment, BuildContext, Color, Container, Icons, Key, ProviderContext, ProviderHandle, Row, State, StateView,
+    StatefulWidget, Widget,
 };
+use aimer::text::Text;
 use refractor_workspace::workspace::Workspace;
 
 /// The button in the status bar for an SVG file that shows the picture beside the text, or takes it away. It is lit while the picture

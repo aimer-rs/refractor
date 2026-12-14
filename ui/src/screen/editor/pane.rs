@@ -140,12 +140,16 @@ struct EditorPaneState {
 
 impl State<EditorPane> for EditorPaneState {
     fn create(widget: EditorPane) -> Self {
+        let completer = Completer::new(
+            widget.document.language,
+            widget.document.controller.clone(),
+            widget.document.completions(),
+        );
+        if let Some(syntax) = &widget.document.syntax {
+            completer.set_syntax(syntax.clone());
+        }
         Self {
-            completer: Completer::new(
-                widget.document.language,
-                widget.document.controller.clone(),
-                widget.document.completions(),
-            ),
+            completer,
             document: widget.document,
             updater: Rc::default(),
             toggles: 0,
@@ -398,7 +402,7 @@ impl State<EditorPane> for EditorPaneState {
         // The text loses the focus when the user goes to something else: the files may be saved for that, as the settings say.
         {
             let workspace = ProviderHandle::<Workspace>::of(ctx);
-            let focus_workspace = workspace.clone();
+            let focus_workspace = workspace;
             area = area
                 .on_focus(move |_: String| {
                     if !focus_workspace
@@ -680,11 +684,11 @@ impl State<EditorPane> for EditorPaneState {
             // comes, which is not inside this: the workspace is only changed from an update of it.
             let store = ProviderHandle::<Workspace>::of(ctx);
             let path = this.document.path.clone();
-            let hover_store = store.clone();
-            let force_store = store.clone();
+            let hover_store = store;
+            let force_store = store;
             let go = move |offset: usize| {
                 let lsp = store.read().lsp();
-                let store = store.clone();
+                let store = store;
                 find_definition(&lsp, &path, offset, move |place| {
                     let notify = notifier(&store);
                     store.update(|space| {
@@ -703,7 +707,7 @@ impl State<EditorPane> for EditorPaneState {
             let usages_or_definition: Rc<dyn Fn(usize, FieldSpot)> =
                 Rc::new(move |offset, spot| {
                     let lsp = force_store.read().lsp();
-                    let store = force_store.clone();
+                    let store = force_store;
                     go_to_definition_or_usages(
                         &lsp,
                         &force_usages,
@@ -763,7 +767,7 @@ impl State<EditorPane> for EditorPaneState {
                 // What is written of a name, which the server says, is shown in a card when the pointer rests on one. Only a name
                 // that can be jumped from, or a keyword, has anything to say: not a comment, a string or a number.
                 let (ask_store, cancel_store, hover_path) =
-                    (hover_store.clone(), hover_store, this.document.path.clone());
+                    (hover_store, hover_store, this.document.path.clone());
                 let (dismissed, shut) = (Rc::clone(&this.hover), Rc::clone(&this.usages));
                 // What is shown of a place is what is wrong there, with what can be done about it, and the words of the name.
                 let source = Rc::new(
@@ -1333,7 +1337,8 @@ fn gutter_markers(
         .scene()
         .clone();
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
-    // A `return` or a `?` that leaves before the end is told, and is not a button: it is quiet, as what is only said is.
+    // A `return` or a `?` that leaves before the end: a press points it out on its line, as a jump points out where it
+    // landed. It is quiet, as what only says something is.
     let exit_scene = is_rust.then(|| tinted(Icons::CORNER_LEFT_UP, theme.muted).scene().clone());
     let macros = is_rust.then(|| {
         MacroMarkers::new(
@@ -1378,12 +1383,22 @@ fn gutter_markers(
                 }))
             }
             LineMark::Attribute { start, end } => macros.as_ref()?.unexpanded(&text, start..end),
-            LineMark::EarlyReturn => Some(GutterMarker::new(exit_scene.clone()?, || {})),
+            LineMark::EarlyReturn => {
+                let (syntax, document, snapshots) =
+                    (syntax.clone(), Rc::clone(&document), Rc::clone(&snapshots));
+                Some(GutterMarker::new(exit_scene.clone()?, move || {
+                    let text = snapshots.of(&document.controller);
+                    if let Some(range) = syntax.early_return_at(&text, line) {
+                        document.controller.pulse(range);
+                        aimer::events::window::request_animation_frame();
+                    }
+                }))
+            }
             LineMark::TargetCfg => {
                 let pointer = Rc::clone(&pointer);
-                let store = store.clone();
+                let store = store;
                 Some(GutterMarker::new(cpu_scene.clone()?, move || {
-                    show_target_menu(theme, pointer.get(), store.clone());
+                    show_target_menu(theme, pointer.get(), store);
                 }))
             }
         }

@@ -15,10 +15,11 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{BorderRadius, TextAlign, Theme};
 use aimer::{
-    BuildContext, ChildBuilder, Color, Column, Container, Dimension, Expanded, FocusNode, Focusable,
-    NumberExt, ProviderContext, ProviderHandle, ScrollBehavior, ScrollController, Scrollable,
-    Shortcuts, SizedBox, Stack, State, StateView, StatefulWidget, Text, Vec2d, Widget, list,
+    BuildContext, ChildBuilder, Color, Column, Container, Dimension, Expanded, FocusNode, Focusable, NumberExt,
+    ProviderContext, ProviderHandle, ScrollBehavior, ScrollController, Scrollable, Shortcuts, SizedBox, Stack, State,
+    StateView, StatefulWidget, Vec2d, Widget, list,
 };
+use aimer::text::Text;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -105,11 +106,11 @@ impl State<FileTree> for FileTreeState {
         let root = store.read().root.clone();
         let check_root = root.clone();
         let import_root = root.clone();
-        let drop_store = store.clone();
-        let import_store = store.clone();
-        let (outer_root, outer_store) = (import_root.clone(), import_store.clone());
+        let drop_store = store;
+        let import_store = store;
+        let (outer_root, outer_store) = (import_root.clone(), import_store);
         // Clicking blank space focuses the tree and clears any selection; right-clicking also opens the menu for the workspace root.
-        let blank_store = store.clone();
+        let blank_store = store;
         let blank_focus = focus.clone();
         let blank = GestureDetector::new()
             .on_gesture(move |event: GestureEvent| match event {
@@ -120,7 +121,7 @@ impl State<FileTree> for FileTreeState {
                     if !blank_store.read().selected_entries.is_empty() {
                         blank_store.update(|space| space.clear_selection());
                     }
-                    show_tree_menu(theme, pointer.pos, None, blank_store.clone());
+                    show_tree_menu(theme, pointer.pos, None, blank_store);
                 }
                 GestureEvent::Tap { pointer }
                     if pointer.button != PointerButton::Secondary =>
@@ -149,7 +150,7 @@ impl State<FileTree> for FileTreeState {
                 accept_drop(dragged, &root, &drop_store);
             })
             .child(move |drop_state: DragTargetState| {
-                let (child, zone_store, zone_root) = (child.clone(), import_store.clone(), import_root.clone());
+                let (child, zone_store, zone_root) = (child.clone(), import_store, import_root.clone());
                 // Files dragged in from another application are copied into the workspace folder when they land here, outside any row.
                 DropZone::new()
                     .on_drop(move |paths: Vec<PathBuf>| {
@@ -202,7 +203,7 @@ impl State<FileTree> for FileTreeState {
             );
 
         let step = |delta: isize, extend: bool| {
-            let (store, scroll) = (store.clone(), this.scroll.clone());
+            let (store, scroll) = (store, this.scroll.clone());
             move || {
                 let mut landed = None;
                 let mut count = 0;
@@ -216,7 +217,7 @@ impl State<FileTree> for FileTreeState {
             }
         };
         let edge = |end: bool, extend: bool| {
-            let (store, scroll) = (store.clone(), this.scroll.clone());
+            let (store, scroll) = (store, this.scroll.clone());
             move || {
                 let mut landed = None;
                 let mut count = 0;
@@ -230,7 +231,7 @@ impl State<FileTree> for FileTreeState {
             }
         };
         let right = {
-            let (store, scroll) = (store.clone(), this.scroll.clone());
+            let (store, scroll) = (store, this.scroll.clone());
             move || {
                 let mut landed = None;
                 let mut count = 0;
@@ -244,7 +245,7 @@ impl State<FileTree> for FileTreeState {
             }
         };
         let left = {
-            let (store, scroll) = (store.clone(), this.scroll.clone());
+            let (store, scroll) = (store, this.scroll.clone());
             move || {
                 let mut landed = None;
                 let mut count = 0;
@@ -258,25 +259,25 @@ impl State<FileTree> for FileTreeState {
             }
         };
         let activate = |focus_editor: bool| {
-            let store = store.clone();
+            let store = store;
             move || {
                 let notify = notifier(&store);
                 store.update(|space| space.activate_selected_tree_row(notify, focus_editor));
             }
         };
         let tree_cmd = |action: TreeAction| {
-            let store = store.clone();
+            let store = store;
             move || {
                 let target = store.read().target_for_menu_bar();
                 run_tree_action(action, target, &store);
             }
         };
         let select_all = {
-            let store = store.clone();
+            let store = store;
             move || store.update(|space| space.select_all_tree())
         };
         let clear = {
-            let store = store.clone();
+            let store = store;
             move || {
                 if !store.read().selected_entries.is_empty() {
                     store.update(|space| space.clear_selection());
@@ -326,7 +327,8 @@ mod bench {
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::style::AnimatedTheme;
     use aimer::time::{Duration, Instant};
-    use aimer::{AimerApp, AnyWidget, HeadlessAimerApp, HeadlessOptions, Provider, StatelessWidget};
+    use aimer::{AimerApp, AnyWidget, Provider, StatelessWidget};
+    use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
     use refractor_base::scratch::Scratch;
     use refractor_base::settings::Settings;
     use std::cell::RefCell;
@@ -374,7 +376,8 @@ mod bench {
             .child(
                 Provider::new()
                     .create(Settings::default)
-                    .child(Provider::new().create(move || space.clone()).child(capture)),
+                    .create(move || space.clone())
+                    .child(capture),
             )
             .boxed();
         let started = Instant::now();
@@ -387,7 +390,7 @@ mod bench {
         );
         app.pump_frames(2);
         let first_frames = started.elapsed().as_secs_f64() * 1000.0;
-        let store = slot.borrow().clone().expect("the tree was built");
+        let store = (*slot.borrow()).expect("the tree was built");
         Opened {
             app,
             store,

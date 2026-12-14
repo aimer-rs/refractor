@@ -38,7 +38,7 @@ pub fn run(
             match Venus::current() {
                 // It writes to the disk: off the thread that draws.
                 Some(venus) => {
-                    let store = store.clone();
+                    let store = *store;
                     let blocking = venus.clone();
                     venus.spawn(async move {
                         let (level, said) = blocking.spawn_blocking(install_shell_script).await;

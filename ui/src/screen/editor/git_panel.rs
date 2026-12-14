@@ -12,11 +12,12 @@ use aimer::style::{
     TextStyle, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
-    FontWeight, Icons, Margin, Padding, ProviderContext, ProviderHandle, Row, ScrollBehavior,
-    Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, StaticSvg, SvgDocument,
-    Text, Venus, Widget, ZeroSizedBox, list,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons,
+    Margin, Padding, ProviderContext, ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, Stack, State,
+    StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox, list,
 };
+use aimer::svg::{StaticSvg, SvgDocument};
+use aimer::text::Text;
 
 use super::git_conflict_row::GitConflictRow;
 use super::git_section_header::{GitSectionHeader, HeaderCheck};
@@ -172,7 +173,7 @@ impl State<GitPanel> for GitPanelState {
 
         // Commit message input
         let on_key = {
-            let (prompt, store) = (Rc::clone(&prompt), store.clone());
+            let (prompt, store) = (Rc::clone(&prompt), store);
             move |key: &NamedKey, modifiers: &aimer::events::element::Modifiers| match key {
                 NamedKey::Enter => {
                     submit_commit(&prompt, &store, modifiers.shift);
@@ -209,7 +210,7 @@ impl State<GitPanel> for GitPanelState {
             );
 
         let commit_btn = {
-            let (prompt, store) = (Rc::clone(&prompt), store.clone());
+            let (prompt, store) = (Rc::clone(&prompt), store);
             sidebar_button(
                 match (busy, merge.is_some()) {
                     (true, _) => "Working\u{2026}",
@@ -230,7 +231,7 @@ impl State<GitPanel> for GitPanelState {
         };
 
         let commit_push_btn = {
-            let (prompt, store) = (Rc::clone(&prompt), store.clone());
+            let (prompt, store) = (Rc::clone(&prompt), store);
             sidebar_button(
                 if merge.is_some() {
                     "Commit Merge & Push"
@@ -282,7 +283,7 @@ impl State<GitPanel> for GitPanelState {
         // A stash takes the files selected. git cannot stash in the middle of a merge, so the
         // button is not offered then (and Commit Merge & Push has the room it needs).
         if merge.is_none() {
-            let (prompt, store) = (Rc::clone(&prompt), store.clone());
+            let (prompt, store) = (Rc::clone(&prompt), store);
             buttons.push(
                 sidebar_button(
                     "Stash",
@@ -470,7 +471,7 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
     };
 
     let prompt = Rc::clone(prompt);
-    let store = store.clone();
+    let store = *store;
     let blocking = venus.clone();
     venus.spawn(async move {
         let commit_root = root.clone();
@@ -564,7 +565,7 @@ fn submit_push(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>) {
     };
 
     let prompt = Rc::clone(prompt);
-    let store = store.clone();
+    let store = *store;
     let blocking = venus.clone();
     venus.spawn(async move {
         let result = blocking
@@ -688,7 +689,7 @@ fn sections(
         );
         if this.stashes_open {
             let on_action: Rc<dyn Fn(StashAction, StashEntry)> = {
-                let (prompt, store) = (Rc::clone(prompt), store.clone());
+                let (prompt, store) = (Rc::clone(prompt), *store);
                 Rc::new(move |action, stash| run_stash_action(&prompt, &store, action, stash))
             };
             let on_tip: Rc<dyn Fn(Option<StashTip>)> = Rc::new(move |tip| {

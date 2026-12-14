@@ -19,10 +19,10 @@ use aimer::style::{
     Theme,
 };
 use aimer::{
-    Alignment, AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded,
-    Icons, ProviderHandle, Row, Shortcuts, SizedBox, State, StateUpdater, StateView,
-    StatefulWidget, Text, Widget, ZeroSizedBox,
+    Alignment, AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded, Icons, ProviderHandle,
+    Row, Shortcuts, SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 
 use refractor_workspace::workspace::{Workspace, notifier, refresh_status};
 use refractor_workspace::tree_ops::{NameVerdict, validate_name};
@@ -208,7 +208,7 @@ impl State<TreePromptDialog> for TreePromptDialogState {
         if matches!(asking.kind, TreePromptKind::Delete { .. }) {
             let confirm_prompt = Rc::clone(&prompt);
             let confirm_asking = Rc::clone(&asking);
-            let confirm_store = store.clone();
+            let confirm_store = store;
             Shortcuts::new()
                 .window(true)
                 .bind_str("Enter", move || {
@@ -262,7 +262,7 @@ fn build_input_card(
         .clone()
         .expect("input prompt has a text controller");
     let on_key = {
-        let (prompt, asking, store) = (Rc::clone(prompt), Rc::clone(asking), store.clone());
+        let (prompt, asking, store) = (Rc::clone(prompt), Rc::clone(asking), *store);
         move |key: &NamedKey, _: &aimer::events::element::Modifiers| {
             info!("Key presses: {:?}", key);
             match key {
@@ -390,7 +390,7 @@ fn build_delete_card(
         )
     };
     let delete_btn = {
-        let (prompt, asking, store) = (Rc::clone(prompt), Rc::clone(asking), store.clone());
+        let (prompt, asking, store) = (Rc::clone(prompt), Rc::clone(asking), *store);
         action_button(
             "Delete",
             theme.marker.darken(0.22),

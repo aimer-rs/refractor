@@ -5,9 +5,10 @@ use aimer::input::button::Button;
 use aimer::input::input::TextField;
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing};
 use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Expanded, Icons, Row, Scrollable, SizedBox,
-    StateUpdater, StateView, Text, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, Color, Column, Container, Expanded, Icons, Row, Scrollable, SizedBox, StateUpdater,
+    StateView, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 use refractor_base::settings::FilePatternMapping;
 
 use super::lsp_section::{LspSettingsSectionState, code_style, divider_border, subtle_button};

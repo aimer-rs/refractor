@@ -8,10 +8,10 @@ use aimer::style::{
     Theme,
 };
 use aimer::{
-    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons,
-    ProviderContext, ProviderHandle, Row, ScrollAxis, ScrollBehavior, Scrollable, SizedBox,
-    StatelessWidget, Text, Widget,
+    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons, ProviderContext,
+    ProviderHandle, Row, ScrollAxis, ScrollBehavior, Scrollable, SizedBox, StatelessWidget, Widget,
 };
+use aimer::text::Text;
 
 use super::terminal_pane::TerminalPane;
 use refractor_workspace::workspace::Workspace;
@@ -52,10 +52,10 @@ impl StatelessWidget for TerminalPanel {
         let mut tab_widgets: Vec<aimer::AnyWidget> = tabs
             .into_iter()
             .map(|(id, title)| {
-                terminal_tab(id, title, active_id == Some(id), theme, store.clone()).boxed()
+                terminal_tab(id, title, active_id == Some(id), theme, store).boxed()
             })
             .collect();
-        tab_widgets.push(new_terminal_button(store.clone(), theme).boxed());
+        tab_widgets.push(new_terminal_button(store, theme).boxed());
 
         let tab_bar = SizedBox::new()
             .width(Dimension::Percent(100.0))
@@ -103,7 +103,7 @@ fn terminal_tab(
     theme: CodeTheme,
     store: ProviderHandle<Workspace>,
 ) -> impl Widget {
-    let select_store = store.clone();
+    let select_store = store;
     let close_store = store;
     let label = truncate_title(&title, TerminalPanel::TITLE_MAX_CHARS);
     let color = if active { theme.text } else { theme.muted };

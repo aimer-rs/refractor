@@ -556,20 +556,20 @@ impl CanvasPainter for MergeSidePanePainter {
             if first.y + first.height < -4.0 || first.y > vh + 4.0 {
                 continue;
             }
-            if let Some(chip) = self.colors.chip_bg(region, self.theme.editor) {
-                canvas.fill_rect_with_border(
-                    Rect::new(
-                        first.x - ActionChip::PAD,
-                        first.y + 1.0,
-                        last.x + last.width - first.x + 2.0 * ActionChip::PAD,
-                        (first.height - 2.0).max(2.0),
-                    ),
-                    chip.into(),
-                    [ActionChip::RADIUS; 4],
-                    0.0,
-                    chip.into(),
-                );
-            }
+            // if let Some(chip) = self.colors.chip_bg(region, self.theme.editor) {
+            //     canvas.fill_rect_with_border(
+            //         Rect::new(
+            //             first.x - ActionChip::PAD,
+            //             first.y + 1.0,
+            //             last.x + last.width - first.x + 2.0 * ActionChip::PAD,
+            //             (first.height - 2.0).max(2.0),
+            //         ),
+            //         chip.into(),
+            //         [ActionChip::RADIUS; 4],
+            //         0.0,
+            //         chip.into(),
+            //     );
+            // }
             for (action, rect) in rects {
                 let is_hovered = self.hovered == Some((self.side, region.id, action));
                 if is_hovered {

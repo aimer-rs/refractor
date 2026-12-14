@@ -14,9 +14,10 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{LayoutSpacing, Theme};
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, Icons, Key, ProviderHandle,
-    Row, State, StateUpdater, StateView, StatefulWidget, Text, Venus, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, Icons, Key, ProviderHandle, Row, State,
+    StateUpdater, StateView, StatefulWidget, Venus, Widget,
 };
+use aimer::text::Text;
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
 
@@ -223,7 +224,7 @@ impl ToastCardState {
         self.timer.set(self.timer.get() + 1);
         self.shown.reverse();
         aimer::events::window::request_animation_frame();
-        let (Some(venus), Some(store)) = (Venus::current(), self.store.clone()) else {
+        let (Some(venus), Some(store)) = (Venus::current(), self.store) else {
             return;
         };
         let id = self.notification.id;

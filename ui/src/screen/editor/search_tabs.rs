@@ -3,10 +3,8 @@ use refractor_search::Tab;
 use crate::theme::CodeTheme;
 use aimer::input::button::Button;
 use aimer::style::{FontWeight, LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Color, Column, Container, Row, SizedBox, StatelessWidget, Text,
-    Widget,
-};
+use aimer::{BoxAlignment, BuildContext, Color, Column, Container, Row, SizedBox, StatelessWidget, Widget};
+use aimer::text::Text;
 use std::rc::Rc;
 
 /// How tall the strip of tabs is, and the line under the one that is shown.

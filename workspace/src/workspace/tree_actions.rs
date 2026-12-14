@@ -659,7 +659,7 @@ impl Workspace {
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        match aimer::native::clipboard::set_text(&text) {
+        match aimer::clipboard::clipboard::set_text(&text) {
             Ok(()) => {}
             Err(error) => {
                 self.notify_error(format!("Could not copy path: {error}"));

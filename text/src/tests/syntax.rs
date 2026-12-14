@@ -1441,3 +1441,81 @@ fn what_looks_like_a_question_mark_in_a_macro_and_is_not_one_is_not_marked() {
     assert_eq!(early_return_lines("fn a() {\n    declare!(T: ?Sized);\n}\n"), Vec::<usize>::new());
     assert_eq!(early_return_lines("macro_rules! m {\n    ($($x:expr),*) => { $(f($x);)? };\n}\n"), Vec::<usize>::new());
 }
+
+/// What is pointed at for the early return on line `line` of `source`, as its text.
+fn early_return_of(source: &str, line: usize) -> Option<&str> {
+    let text = TextSnapshot::from_text(source);
+    highlighter().early_return_at(&text, line).map(|range| &source[range])
+}
+
+#[test]
+fn the_early_return_of_a_line_is_the_return_with_its_value_or_the_question_mark() {
+    let source = "fn a(x: i32) -> Option<i32> {\r\n    if x < 0 {\r\n        return None;\r\n    }\r\n    let s = \"caf\u{e9}\"; let y = f(s)?;\r\n    Some(y)\r\n}";
+    assert_eq!(early_return_of(source, 2), Some("return None"));
+    assert_eq!(early_return_of(source, 4), Some("?"));
+    for line in [0, 1, 3, 5, 6, 99] {
+        assert_eq!(early_return_of(source, line), None, "line {line} leaves nothing early");
+    }
+    assert_eq!(early_return_of("", 0), None);
+}
+
+#[test]
+fn the_first_of_two_early_returns_of_a_line_is_the_one() {
+    let source = "fn a() -> Option<i32> {\n    if x { return f()?; } g()?;\n    Some(1)\n}\n";
+    assert_eq!(early_return_of(source, 1), Some("return f()?"));
+}
+
+/// Whether the word that `|` is before in `source` is taken for the name of a type that may be given arguments.
+fn type_name_at(source: &str) -> bool {
+    let at = source.find('|').expect("the word is marked");
+    let text = TextSnapshot::from_text(&source.replacen('|', "", 1));
+    highlighter().is_type_name_at(&text, at)
+}
+
+#[test]
+fn the_name_of_a_type_that_is_being_written_may_be_given_arguments() {
+    for source in [
+        "fn f() {\n    let a: |Vec\n}\n",
+        "fn f() {\n    let a: |Ve\n}\n",
+        "fn f() {\r\n    let caf\u{e9}: |Vec = x;\r\n}",
+        "struct S {\n    a: |Vec\n}\n",
+        "struct S {\n    a: |Vec,\n}\n",
+        "fn f(a: |Vec) {}",
+        "fn f(a: |Vec",
+        "fn f() -> |Vec {}",
+        "fn f(a: &mut |Vec) {}",
+        "fn f(a: Box<|Vec>) {}",
+        // The `<` is closed as it is typed: without its `>`, the parse takes it for a comparison.
+        "fn f() {\n    let a: Vec<|Vec>\n}\n",
+        "fn f(a: std::collections::|HashMap) {}",
+        "fn f() {\n    x as |Vec;\n}\n",
+        "impl |Vec {}",
+        "type A = |Vec;",
+        "let a: |Vec",
+    ] {
+        assert!(type_name_at(source), "{source:?}");
+    }
+}
+
+#[test]
+fn a_word_that_is_not_the_use_of_a_type_is_not_given_arguments() {
+    for source in [
+        "fn f() {\n    let a = |Vec\n}\n",
+        "fn f() {\n    let a = |Vec::new();\n}\n",
+        "fn f() {\n    let a: u8 = |Vec;\n}\n",
+        "fn f() {\n    let a = S { items: |Vec };\n}\n",
+        "fn f() {\n    let a = |Wrap { x: 1 };\n}\n",
+        "fn f() {\n    let |Wrap { x } = a;\n}\n",
+        "use std::vec::|Vec;",
+        "struct |Vec;",
+        "enum |Choice {}",
+        "trait |Speak {}",
+        "type |Alias = u8;",
+        "// a: |Vec",
+        "fn f() {\n    \"a: |Vec\";\n}\n",
+        "|Vec",
+        "|",
+    ] {
+        assert!(!type_name_at(source), "{source:?}");
+    }
+}

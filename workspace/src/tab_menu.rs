@@ -35,7 +35,7 @@ impl Action {
     }
 
     /// The picture drawn before the row, if it has one. `Close All` and `Close Other` have none and line up with the rest.
-    pub fn icon(self, pinned: bool) -> Option<&'static aimer::StaticSvg> {
+    pub fn icon(self, pinned: bool) -> Option<&'static aimer::svg::StaticSvg> {
         match self {
             Self::Close => Some(aimer::Icons::X),
             Self::CloseAll | Self::CloseOther => None,

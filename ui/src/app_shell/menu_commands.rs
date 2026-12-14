@@ -514,11 +514,11 @@ impl State<MenuCommands> for MenuCommandsState {
     fn init_state(&mut self) {
         let store = ProviderHandle::<Workspace>::of(BuildContext::current().get());
         let settings = ProviderHandle::<Settings>::of(BuildContext::current().get());
-        let settings_store = store.clone();
-        let nav_store = store.clone();
-        let tab_store = store.clone();
-        let format_store = store.clone();
-        let git_store = store.clone();
+        let settings_store = store;
+        let nav_store = store;
+        let tab_store = store;
+        let format_store = store;
+        let git_store = store;
         let reg = Registration::new(
             Rc::new(move || settings_store.update(|space| space.open_settings())),
             Rc::new(move |action| {

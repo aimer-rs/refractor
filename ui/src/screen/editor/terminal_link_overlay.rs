@@ -555,7 +555,7 @@ mod tests {
     use super::*;
 
     /// How many pieces of text the whole frame draws.
-    fn drawn_texts<W: Widget + 'static>(app: &aimer::HeadlessAimerApp<W>) -> usize {
+    fn drawn_texts<W: Widget + 'static>(app: &aimer::quiver::HeadlessAimerApp<W>) -> usize {
         app.render_ops()
             .iter()
             .filter_map(|op| match op {

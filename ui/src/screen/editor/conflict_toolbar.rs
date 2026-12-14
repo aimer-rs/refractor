@@ -3,20 +3,23 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use aimer::Padding;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight,
-    Icons, Row, SizedBox, StaticSvg, Text, Widget, list,
+    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, Row, SizedBox,
+    Widget, list,
 };
+use aimer::svg::StaticSvg;
+use aimer::text::Text;
 
+use crate::components::frame_watch::{Frame, FrameWatch};
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::rule;
-use crate::components::frame_watch::{Frame, FrameWatch};
 use crate::components::width_watch::WidthWatch;
 use crate::fonts;
 use crate::screen::editor::conflict_canvas::{MERGE_LEFT_GUTTER_WIDTH, MERGE_RIGHT_GUTTER_WIDTH};
@@ -156,9 +159,17 @@ pub fn conflict_toolbar(
     let has_conflicts = total_conflicts > 0;
     let has_multi_files = file_count > 1;
 
-    let tool = |tool: ConflictTool, glyph: &'static StaticSvg, enabled: bool, on_press: &Rc<dyn Fn()>| {
-        icon_btn(tool, glyph, enabled, theme, Rc::clone(&actions.on_hover), Rc::clone(on_press))
-    };
+    let tool =
+        |tool: ConflictTool, glyph: &'static StaticSvg, enabled: bool, on_press: &Rc<dyn Fn()>| {
+            icon_btn(
+                tool,
+                glyph,
+                enabled,
+                theme,
+                Rc::clone(&actions.on_hover),
+                Rc::clone(on_press),
+            )
+        };
     let prev_conflict = tool(
         ConflictTool::PrevConflict,
         Icons::ARROW_UP,
@@ -247,18 +258,18 @@ pub fn conflict_toolbar(
     let apply_btn = {
         let on_apply = Rc::clone(&actions.on_apply);
         let fill = if unresolved_count == 0 {
-            theme.marker.darken(0.20)
+            theme.marker.darken(0.10)
         } else {
             theme.marker.darken(0.35)
         };
-        let hover_fill = theme.marker.darken(0.10);
+        let hover_fill = theme.marker.darken(0.20);
         Button::new()
             .no_decor()
             .on_press(move || on_apply())
             .build(move |state| {
                 let bg = if state.is_hovered { hover_fill } else { fill };
                 Container::new()
-                    .height(BTN_HEIGHT)
+                    .height(BTN_HEIGHT - 2)
                     .padding(pad(0, 12, 0, 12))
                     .decoration(
                         BoxDecoration::new()
@@ -271,7 +282,7 @@ pub fn conflict_toolbar(
                                 fonts::ui()
                                     .font_size(11)
                                     .font_weight(FontWeight::Bold)
-                                    .color(Color::WHITE)
+                                    .color(Color::WHITE.with_alpha(0.8))
                                     .text_overflow(TextOverflow::Clip),
                             ),
                         ),
@@ -509,7 +520,10 @@ fn action_btn(label: &'static str, theme: CodeTheme, on_press: Rc<dyn Fn()>) -> 
 }
 
 fn toolbar_sep(theme: CodeTheme) -> impl Widget {
-    SizedBox::new().width(1).height(16).color(theme.divider)
+    SizedBox::new()
+        .width(1)
+        .height(16)
+        .color(theme.divider)
 }
 
 #[cfg(test)]
@@ -521,13 +535,20 @@ mod tests {
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
     use aimer::time::Duration;
-    use aimer::{AimerApp, HeadlessOptions};
+    use aimer::AimerApp;
+    use aimer::quiver::HeadlessOptions;
 
     #[test]
     fn the_labels_are_full_where_there_is_room_and_short_where_there_is_not() {
-        assert_eq!(ToolbarLabels::for_width(ToolbarLabels::FULL_WIDTH), ToolbarLabels::Full);
+        assert_eq!(
+            ToolbarLabels::for_width(ToolbarLabels::FULL_WIDTH),
+            ToolbarLabels::Full
+        );
         assert_eq!(ToolbarLabels::for_width(1600.0), ToolbarLabels::Full);
-        assert_eq!(ToolbarLabels::for_width(ToolbarLabels::FULL_WIDTH - 1.0), ToolbarLabels::Short);
+        assert_eq!(
+            ToolbarLabels::for_width(ToolbarLabels::FULL_WIDTH - 1.0),
+            ToolbarLabels::Short
+        );
         assert_eq!(ToolbarLabels::for_width(0.0), ToolbarLabels::Short);
     }
 
@@ -539,7 +560,10 @@ mod tests {
             (full.all_left(), short.all_left()),
             (full.all_right(), short.all_right()),
         ] {
-            assert!(brief.len() < long.len(), "{brief:?} is shorter than {long:?}");
+            assert!(
+                brief.len() < long.len(),
+                "{brief:?} is shorter than {long:?}"
+            );
         }
         for unresolved in [0, 1, 2, 120] {
             assert!(short.status(unresolved).len() < full.status(unresolved).len());
@@ -552,7 +576,11 @@ mod tests {
     #[test]
     fn every_icon_says_what_it_does_and_the_keys_it_is_bound_to() {
         assert_eq!(ConflictTool::EditAsText.tooltip(), "Edit as text");
-        assert_eq!(ConflictTool::EditAsText.shortcut_hint(), "F4", "the diff view's Jump to source key");
+        assert_eq!(
+            ConflictTool::EditAsText.shortcut_hint(),
+            "F4",
+            "the diff view's Jump to source key"
+        );
         for tool in [
             ConflictTool::EditAsText,
             ConflictTool::PrevConflict,
@@ -561,7 +589,10 @@ mod tests {
             ConflictTool::NextFile,
         ] {
             assert!(!tool.tooltip().is_empty());
-            assert!(!tool.shortcut_hint().is_empty(), "{tool:?} is bound to a key");
+            assert!(
+                !tool.shortcut_hint().is_empty(),
+                "{tool:?} is bound to a key"
+            );
         }
     }
 
@@ -570,7 +601,11 @@ mod tests {
     fn toolbar(
         width: u32,
         labels: ToolbarLabels,
-    ) -> (aimer::HeadlessAimerApp<impl Widget>, Rc<Cell<usize>>, Rc<RefCell<Vec<f32>>>) {
+    ) -> (
+        aimer::quiver::HeadlessAimerApp<impl Widget>,
+        Rc<Cell<usize>>,
+        Rc<RefCell<Vec<f32>>>,
+    ) {
         let (app, applied, widths, _) = toolbar_hovered(width, labels);
         (app, applied, widths)
     }
@@ -581,7 +616,7 @@ mod tests {
         width: u32,
         labels: ToolbarLabels,
     ) -> (
-        aimer::HeadlessAimerApp<impl Widget>,
+        aimer::quiver::HeadlessAimerApp<impl Widget>,
         Rc<Cell<usize>>,
         Rc<RefCell<Vec<f32>>>,
         Rc<RefCell<Vec<(ConflictTool, Option<f32>)>>>,
@@ -615,7 +650,15 @@ mod tests {
         let widget = AnimatedTheme::new()
             .data(CodeTheme::dark())
             .duration(Duration::ZERO)
-            .child(conflict_toolbar(CodeTheme::dark(), 0, 2, 0, 3, labels, actions));
+            .child(conflict_toolbar(
+                CodeTheme::dark(),
+                0,
+                2,
+                0,
+                3,
+                labels,
+                actions,
+            ));
         let mut app = AimerApp::start_headless_with(
             widget,
             HeadlessOptions {
@@ -627,7 +670,7 @@ mod tests {
         (app, applied, widths, hovers)
     }
 
-    fn move_to(app: &mut aimer::HeadlessAimerApp<impl Widget>, x: f64, y: f64) {
+    fn move_to(app: &mut aimer::quiver::HeadlessAimerApp<impl Widget>, x: f64, y: f64) {
         app.send_window_event(WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
             position: PhysicalPosition::new(x, y),
@@ -642,11 +685,20 @@ mod tests {
         // The bar's left padding is 8, and the first two icons are 26 wide and 12 apart (the row's
         // gaps; their centers are 38 apart in the running app too).
         move_to(&mut app, 20.0, middle);
-        assert_eq!(*hovers.borrow(), vec![(ConflictTool::PrevConflict, Some(8.0))]);
+        assert_eq!(
+            *hovers.borrow(),
+            vec![(ConflictTool::PrevConflict, Some(8.0))]
+        );
         move_to(&mut app, 52.0, middle);
         let told = hovers.borrow().clone();
-        assert!(told.contains(&(ConflictTool::NextConflict, Some(46.0))), "{told:?}");
-        assert!(told.contains(&(ConflictTool::PrevConflict, None)), "the first was left: {told:?}");
+        assert!(
+            told.contains(&(ConflictTool::NextConflict, Some(46.0))),
+            "{told:?}"
+        );
+        assert!(
+            told.contains(&(ConflictTool::PrevConflict, None)),
+            "the first was left: {told:?}"
+        );
         move_to(&mut app, 450.0, 70.0);
         assert_eq!(
             hovers.borrow().last().copied(),
@@ -655,7 +707,7 @@ mod tests {
         );
     }
 
-    fn click(app: &mut aimer::HeadlessAimerApp<impl Widget>, x: f64, y: f64) {
+    fn click(app: &mut aimer::quiver::HeadlessAimerApp<impl Widget>, x: f64, y: f64) {
         let device_id = DeviceId::dummy();
         app.send_window_event(WindowEvent::CursorMoved {
             device_id,
@@ -678,8 +730,16 @@ mod tests {
                 let (mut app, applied, widths) = toolbar(width, labels);
                 assert_eq!(*widths.borrow(), vec![width as f32], "it tells its width");
                 // Just inside the right padding (10 px), and in the middle of the bar's height.
-                click(&mut app, f64::from(width) - 14.0, f64::from(TOOLBAR_HEIGHT) / 2.0);
-                assert_eq!(applied.get(), 1, "Apply is under the right edge at {width} px, {labels:?}");
+                click(
+                    &mut app,
+                    f64::from(width) - 14.0,
+                    f64::from(TOOLBAR_HEIGHT) / 2.0,
+                );
+                assert_eq!(
+                    applied.get(),
+                    1,
+                    "Apply is under the right edge at {width} px, {labels:?}"
+                );
             }
         }
     }

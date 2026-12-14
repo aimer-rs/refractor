@@ -12,6 +12,7 @@ mod grammar;
 mod macros;
 mod palette;
 mod returns;
+mod type_name;
 
 use refractor_base::language::Language as AppLanguage;
 use refractor_docs::doc_comments::{self, DocRenderer};
@@ -25,8 +26,9 @@ use self::brackets::Brackets;
 use self::cache::{HighlightCache, clip};
 use self::grammar::CompiledGrammar;
 use self::returns::EarlyReturns;
+use self::type_name::TypeName;
 
-use aimer::MarkdownTheme;
+use aimer::markdown::MarkdownTheme;
 use aimer::input::input::{
     HighlightContext, SpanStyle, StyledRange, TextEmbed, TextEmbedder, TextHighlighter, TextSnapshot,
 };
@@ -412,6 +414,27 @@ impl SyntaxHighlighter {
         self.engine
             .borrow_mut()
             .with_tree(text, |tree| Some(EarlyReturns::begins_in(tree, bytes)))
+            .unwrap_or(false)
+    }
+
+    /// The bytes of the first early `return`, with what it returns, or of the first early `?` of line `line`. `None` where
+    /// [`has_early_return`](Self::has_early_return) is `false`.
+    pub fn early_return_at(&self, text: &TextSnapshot, line: usize) -> Option<Range<usize>> {
+        if line >= text.line_count() {
+            return None;
+        }
+        let bytes = text.line_range(line);
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| EarlyReturns::first_in(tree, bytes))
+    }
+
+    /// Whether the word that starts at the byte `at` of `text` is the use of the name of a type, such as that of `let a: Vec`,
+    /// where arguments may be written after it: not a value, a declaration, or the name of a struct that is built.
+    pub fn is_type_name_at(&self, text: &TextSnapshot, at: usize) -> bool {
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| Some(TypeName::used_at(tree, at)))
             .unwrap_or(false)
     }
 

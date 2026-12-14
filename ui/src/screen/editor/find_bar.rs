@@ -14,10 +14,10 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Expanded, Icons, Key, Positioned,
-    ProviderHandle, Row, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Text,
-    Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Expanded, Icons, Key, Positioned, ProviderHandle, Row,
+    SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 
 use super::lsp_badge::{LspBadge, RIGHT as BADGE_RIGHT, TOP as BADGE_TOP};
 use refractor_text::find::FindState;
@@ -225,7 +225,7 @@ impl State<FindBar> for FindBarState {
         let current = find.current_index();
 
         let on_changed = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move |_: String| {
                 let doc = store.read().active_document().cloned();
                 find.query_changed(doc.as_deref());
@@ -233,7 +233,7 @@ impl State<FindBar> for FindBarState {
         };
 
         let on_key = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move |key: &NamedKey, modifiers: &aimer::events::element::Modifiers| match key {
                 NamedKey::Enter => {
                     if let Some(doc) = store.read().active_document().cloned() {
@@ -288,21 +288,21 @@ impl State<FindBar> for FindBarState {
         }
 
         let toggle_case = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move || {
                 let doc = store.read().active_document().cloned();
                 find.toggle_case_sensitive(doc.as_deref());
             }
         };
         let toggle_word = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move || {
                 let doc = store.read().active_document().cloned();
                 find.toggle_whole_word(doc.as_deref());
             }
         };
         let prev = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move || {
                 if let Some(doc) = store.read().active_document().cloned() {
                     find.step(&doc, -1);
@@ -310,7 +310,7 @@ impl State<FindBar> for FindBarState {
             }
         };
         let next = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move || {
                 if let Some(doc) = store.read().active_document().cloned() {
                     find.step(&doc, 1);
@@ -318,7 +318,7 @@ impl State<FindBar> for FindBarState {
             }
         };
         let close = {
-            let (find, store) = (Rc::clone(&find), store.clone());
+            let (find, store) = (Rc::clone(&find), store);
             move || {
                 let doc = store.read().active_document().cloned();
                 find.close(doc.as_deref());
@@ -384,7 +384,7 @@ fn toggle_button(
 }
 
 fn icon_button(
-    glyph: &'static aimer::StaticSvg,
+    glyph: &'static aimer::svg::StaticSvg,
     enabled: bool,
     theme: CodeTheme,
     on_press: impl Fn() + 'static,

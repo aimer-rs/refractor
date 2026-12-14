@@ -7,10 +7,11 @@ use refractor_workspace::workspace::Workspace;
 use aimer::share::ShareRef;
 use aimer::style::{LayoutSpacing, TextOverflow, TextStyle, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, NumberExt, Positioned,
-    ProviderContext, ProviderHandle, Row as Line, Scrollable, SizedBox, Stack, State, StateUpdater,
-    StateView, StatefulWidget, Text, Vec2d, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, NumberExt, Positioned, ProviderContext,
+    ProviderHandle, Row as Line, Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d,
+    Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 use std::rc::Rc;
 
 /// How wide the card is, and how tall at most: what is longer is scrolled in it. It is tall enough for the twenty places or so that a
@@ -235,7 +236,7 @@ fn entry_row(
                         "the index was taken from a place of this list, which is not changed"
                     ),
                 });
-            UsageRowView::new(row, *theme, store.clone(), Rc::clone(usages)).boxed()
+            UsageRowView::new(row, *theme, *store, Rc::clone(usages)).boxed()
         }
         UsageEntry::More(omitted) => Container::new()
             .height(NOTE_HEIGHT)

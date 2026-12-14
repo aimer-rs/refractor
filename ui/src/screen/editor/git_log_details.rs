@@ -10,9 +10,10 @@ use aimer::style::{
     BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow, TextStyle,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, Icons, Key,
-    ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, Text, Widget, list,
+    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, Icons, Key, ProviderHandle, Row,
+    ScrollBehavior, Scrollable, SizedBox, Widget, list,
 };
+use aimer::text::Text;
 
 use refractor_workspace::workspace::Workspace;
 use refractor_git::Change;
@@ -78,7 +79,7 @@ pub fn details_pane(
         })
     };
     let close_btn = {
-        let store = store.clone();
+        let store = store;
         small_icon_btn(Icons::X, theme, move || {
             store.update(|space| space.git_log_open = false);
         })
@@ -174,7 +175,7 @@ pub fn details_pane(
                     change,
                 } => file_row_widget(
                     theme,
-                    store.clone(),
+                    store,
                     summary.clone(),
                     name.clone(),
                     rel_path.clone(),
@@ -491,7 +492,7 @@ fn file_row_widget(
 }
 
 fn small_icon_btn(
-    glyph: &'static aimer::StaticSvg,
+    glyph: &'static aimer::svg::StaticSvg,
     theme: CodeTheme,
     on_press: impl Fn() + 'static,
 ) -> AnyWidget {

@@ -388,7 +388,7 @@ impl State<ConflictView> for ConflictViewState {
         };
 
         let on_jump_to_source: Rc<dyn Fn()> = {
-            let store = store.clone();
+            let store = store;
             let abs_path = this.abs_path.clone();
             Rc::new(move || {
                 if !abs_path.is_file() {
@@ -402,7 +402,7 @@ impl State<ConflictView> for ConflictViewState {
         };
 
         let on_apply: Rc<dyn Fn()> = {
-            let store = store.clone();
+            let store = store;
             let model = Rc::clone(&this.model);
             let controller = this.result_controller.clone();
             let rel_path = this.rel_path.clone();
@@ -461,7 +461,7 @@ impl State<ConflictView> for ConflictViewState {
         // words itself by its width.
         let toolbar = {
             let step_file = |delta: isize| -> Rc<dyn Fn()> {
-                let store = store.clone();
+                let store = store;
                 Rc::new(move || store.update(|space| space.diff_step_file(delta)))
             };
             let actions = ConflictToolbarActions {
@@ -529,7 +529,7 @@ impl State<ConflictView> for ConflictViewState {
                 };
                 let text = selected_text(selection, &model.borrow());
                 if !text.is_empty() {
-                    let _ = aimer::native::clipboard::set_text(&text);
+                    let _ = aimer::clipboard::clipboard::set_text(&text);
                 }
             })
         };
@@ -836,7 +836,7 @@ impl State<ConflictView> for ConflictViewState {
             })
         };
 
-        let prev_file_store = store.clone();
+        let prev_file_store = store;
         let next_file_store = store;
         // F4 is the diff view's Jump to source key too. It is not CmdOrCtrl+Down, as the diff view
         // also has: that moves the caret to the end of the file in the Result pane.

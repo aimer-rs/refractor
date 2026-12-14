@@ -234,8 +234,8 @@ impl State<LspSettingsSection> for LspSettingsSectionState {
             selected_entry.as_ref().map(|e| e.config.id.as_str()),
             disabled_builtins.len(),
             this.updater(),
-            settings_store.clone(),
-            workspace_store.clone(),
+            settings_store,
+            workspace_store,
             theme,
         );
 

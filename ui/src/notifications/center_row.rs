@@ -3,9 +3,10 @@
 use aimer::input::button::Button;
 use aimer::style::{LayoutSpacing, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderHandle,
-    Row, StatelessWidget, Text, Widget,
+    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row, StatelessWidget,
+    Widget,
 };
+use aimer::text::Text;
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
 

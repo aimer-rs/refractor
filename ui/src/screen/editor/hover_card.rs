@@ -1,8 +1,6 @@
 use super::problem_section::{card_width, estimated_height as problems_height, problem_section};
 use crate::components::popup::{Anchor, Popup};
 use crate::hover::{Card, HoverCell};
-use refractor_docs::markdown;
-use refractor_base::settings::ThemeMode;
 use crate::theme::CodeTheme;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{LayoutSpacing, Theme};
@@ -10,6 +8,8 @@ use aimer::{
     BuildContext, Column, Container, Dimension, Positioned, SizedBox, Stack, State, StateUpdater,
     StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use refractor_base::settings::ThemeMode;
+use refractor_docs::markdown;
 use std::rc::Rc;
 
 /// How wide the card is, and the padding inside it.

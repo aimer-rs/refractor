@@ -5,7 +5,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use aimer::input::input::{GutterMarker, TextSnapshot};
-use aimer::{Icons, SvgDocument};
+use aimer::Icons;
+use aimer::svg::SvgDocument;
 use refractor_text::document::Document;
 use refractor_text::syntax::SyntaxHighlighter;
 

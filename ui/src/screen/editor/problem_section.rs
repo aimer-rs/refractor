@@ -14,9 +14,10 @@ use aimer::style::{
     TextDecorationLine, TextDecorationStyle, TextOverflow, TextStyle,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, JustifyContent,
-    NumberExt, RichText, Row, SizedBox, SpanStyle, Text, TextSpan, Widget, ZeroSizedBox, list,
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, JustifyContent, NumberExt, Row, SizedBox,
+    Widget, ZeroSizedBox, list,
 };
+use aimer::text::{RichText, SpanStyle, Text, TextSpan};
 use std::rc::Rc;
 
 /// What is pressed to do the first fix, and to see the others, as an editor writes them.

@@ -10,9 +10,10 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::style::Theme;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Container, FontStyle, Icons, Key, ProviderHandle, Row,
-    SizedBox, State, StateUpdater, StateView, StatefulWidget, Text, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Container, FontStyle, Icons, Key, ProviderHandle, Row, SizedBox, State,
+    StateUpdater, StateView, StatefulWidget, Widget,
 };
+use aimer::text::Text;
 use refractor_lsp::ItemKind;
 use refractor_text::document::Document;
 use refractor_text::syntax::Symbol;
@@ -204,10 +205,10 @@ impl Trail {
                     .ancestors()
                     .nth(self.steps - 1 - at)
                     .map(Path::to_path_buf);
-                go_to_path(self.store.clone(), target)
+                go_to_path(self.store, target)
             }
             Step::Symbol(at) => go_to_symbol(
-                self.store.clone(),
+                self.store,
                 Rc::clone(&self.document),
                 at,
                 item.symbol_key.clone(),
@@ -402,7 +403,7 @@ fn go_to_symbol(
         };
         let (path, target) = (document.path.clone(), symbol.target.clone());
         let show = {
-            let (store, path, target) = (store.clone(), path.clone(), target.clone());
+            let (store, path, target) = (store, path.clone(), target.clone());
             move || {
                 let notify = notifier(&store);
                 store.update(|space| {
@@ -415,7 +416,7 @@ fn go_to_symbol(
             return;
         }
         let lsp = store.read().lsp();
-        let go = store.clone();
+        let go = store;
         lsp.definition(&path, target.start, move |places| {
             match places.and_then(|places| places.into_iter().next()) {
                 Some(place) => {

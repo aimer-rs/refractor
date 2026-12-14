@@ -4,7 +4,8 @@ use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
 use aimer::input::input::ContextMenuExtras;
-use aimer::{ContextMenuItem, Icons, StaticSvg};
+use aimer::{ContextMenuItem, Icons};
+use aimer::svg::StaticSvg;
 
 use super::MacroExpander;
 use crate::components::marker::tinted;

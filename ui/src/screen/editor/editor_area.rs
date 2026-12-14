@@ -19,9 +19,10 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
 use aimer::{
-    AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext,
-    ProviderHandle, Resizable, Row, SizedBox, Stack, StatelessWidget, Text, Widget,
+    AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext, ProviderHandle,
+    Resizable, Row, SizedBox, Stack, StatelessWidget, Widget,
 };
+use aimer::text::Text;
 use refractor_text::document::Document;
 use refractor_workspace::workspace::diff::snapshot_has_conflict_markers;
 use refractor_workspace::workspace::{ProblemsTab, Workspace};
@@ -235,7 +236,7 @@ impl StatelessWidget for EditorArea {
         }
         // Keep `TabBar` outside this `GestureDetector` so presses in the empty titlebar strip
         // remain unclaimed and can drag the window.
-        let clear_store = store.clone();
+        let clear_store = store;
         let editor_body = GestureDetector::new()
             .on_gesture(move |event: GestureEvent| {
                 if matches!(event, GestureEvent::TapDown { .. })

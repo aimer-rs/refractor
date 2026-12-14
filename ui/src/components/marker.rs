@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use aimer::{Color, StaticSvg, SvgDocument};
+use aimer::Color;
+use aimer::svg::{StaticSvg, SvgDocument};
 
 thread_local! {
     /// The documents already made, by icon and color: each is parsed once.

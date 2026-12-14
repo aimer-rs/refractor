@@ -1,6 +1,6 @@
 //! Whether a formatted text says what the text it was made from said.
 
-use aimer::{MarkdownBlock, MarkdownDocument, MarkdownInline};
+use aimer::markdown::{MarkdownBlock, MarkdownDocument, MarkdownInline};
 
 use super::syntax::SPACE;
 

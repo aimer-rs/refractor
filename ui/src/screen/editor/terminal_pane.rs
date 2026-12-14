@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use aimer::style::Theme;
 use aimer::{
-    BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox, Stack,
-    StatelessWidget, Text, Widget,
+    BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox, Stack, StatelessWidget, Widget,
 };
+use aimer::text::Text;
 use saltty::widget::{ScrollMode, ScrollSettings, TerminalView};
 
 use refractor_workspace::workspace::{Workspace, notifier};
@@ -55,9 +55,9 @@ impl StatelessWidget for TerminalPane {
                 .boxed();
         };
 
-        let title_store = store.clone();
-        let exit_store = store.clone();
-        let nav_store = store.clone();
+        let title_store = store;
+        let exit_store = store;
+        let nav_store = store;
         let (focus_node, workspace_root) = {
             let space = store.read();
             (space.terminal_focus(), space.root.clone())

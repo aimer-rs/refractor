@@ -18,10 +18,11 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::input::TextField;
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
-    ProviderHandle, Row, ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater,
-    StateView, StatefulWidget, Text, Vec2d, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row,
+    ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Widget,
+    ZeroSizedBox,
 };
+use aimer::text::Text;
 use std::rc::Rc;
 
 /// How wide the popup is, and how far from the top of the window.
@@ -179,7 +180,7 @@ impl State<SearchPopup> for SearchPopupState {
             let (search, close, store, scroll) = (
                 Rc::clone(&search),
                 Rc::clone(&this.close),
-                store.clone(),
+                store,
                 this.scroll.clone(),
             );
             move |key: &NamedKey, modifiers: &aimer::events::element::Modifiers| {
@@ -303,7 +304,7 @@ impl State<SearchPopup> for SearchPopupState {
             };
             let go: Rc<dyn Fn(usize)> = {
                 let (search, close, store) =
-                    (Rc::clone(&search), Rc::clone(&this.close), store.clone());
+                    (Rc::clone(&search), Rc::clone(&this.close), store);
                 let hits = Rc::clone(&hits);
                 Rc::new(move |index| {
                     if let Some(hit) = hits.get(index) {

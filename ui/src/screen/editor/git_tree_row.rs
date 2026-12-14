@@ -9,10 +9,10 @@ use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key,
-    ProviderContext, ProviderHandle, Row as Line, SizedBox, State, StateView, StatefulWidget, Text,
-    Widget, list,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key, ProviderContext,
+    ProviderHandle, Row as Line, SizedBox, State, StateView, StatefulWidget, Widget, list,
 };
+use aimer::text::Text;
 
 use super::file_row::change_color;
 use super::tree_view::{
@@ -385,7 +385,7 @@ impl State<GitTreeRow> for GitTreeRowState {
                         )
                     });
 
-                let open_store = store.clone();
+                let open_store = store;
                 let open_prompt = Rc::clone(&prompt);
                 let open_rel = rel_path.clone();
                 let file_btn = Button::new()
@@ -465,7 +465,8 @@ mod tests {
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
-    use aimer::{AimerApp, HeadlessOptions, Provider};
+    use aimer::{AimerApp, Provider};
+    use aimer::quiver::HeadlessOptions;
     use aimer::time::Duration;
 
     fn entry(path: &str, change: Change, selected: bool) -> CommitFileEntry {
@@ -548,7 +549,7 @@ mod tests {
 
     #[test]
     fn clicking_folder_in_git_tree_animates_collapse_and_expand_heights() {
-        fn collapse_height<W: Widget + 'static>(app: &aimer::HeadlessAimerApp<W>) -> Option<f32> {
+        fn collapse_height<W: Widget + 'static>(app: &aimer::quiver::HeadlessAimerApp<W>) -> Option<f32> {
             app.interaction_rects()
                 .into_iter()
                 .find_map(|(name, rect)| {
@@ -591,7 +592,7 @@ mod tests {
         let full_height = (2 * ROW_HEIGHT) as f32;
         assert_eq!(collapse_height(&app), Some(full_height));
 
-        let click_folder_label = |app: &mut aimer::HeadlessAimerApp<_>| {
+        let click_folder_label = |app: &mut aimer::quiver::HeadlessAimerApp<_>| {
             let device_id = DeviceId::dummy();
             // Click on the folder name area (x = 80, y = 12) to avoid the checkbox.
             app.send_window_event(WindowEvent::CursorMoved {

@@ -11,11 +11,9 @@ use refractor_base::settings::ThemeMode;
 use refractor_text::syntax::SyntaxPalette;
 use crate::theme::CodeTheme;
 use aimer::style::{FontWeight, LayoutSpacing, LineHeight, TextAlign, TextOverflow, TextStyle};
-use aimer::{
-    BuildContext, FontStyle,
-    AnyWidget, Color, Container, Dimension, Positioned, RichText, SizedBox, SpanStyle, Stack,
-    StaticSvg, Svg, SvgStyle, TextSpan, Widget,
-};
+use aimer::{BuildContext, FontStyle, AnyWidget, Color, Container, Dimension, Positioned, SizedBox, Stack, Widget};
+use aimer::svg::{StaticSvg, Svg, SvgStyle};
+use aimer::text::{RichText, SpanStyle, TextSpan};
 use std::ops::Range;
 
 /// UI font size for parameter labels.

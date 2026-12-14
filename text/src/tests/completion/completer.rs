@@ -1544,3 +1544,58 @@ fn what_is_typed_after_the_path_of_an_unstable_module_is_not_offered_either() {
     fake.answer(answer_of(vec![item("Pattern", at)]));
     assert_eq!(all(&completer), ["Pattern"]);
 }
+
+// --- The arguments of a generic type.
+
+/// What accepting the type `label`, which the server describes as `detail`, makes of `typed` followed by `rest`, with the caret
+/// between the two and the syntax of the text known.
+fn completed_type(
+    typed: &str,
+    rest: &str,
+    label: &str,
+    detail: &str,
+) -> (String, Range<usize>, TextEditingController) {
+    let at = typed.rfind(|c: char| !c.is_alphanumeric()).map_or(0, |end| end + 1);
+    let (before, last) = typed.split_at(typed.len() - 1);
+    let text = format!("{before}{rest}");
+    let (completer, controller, _listener, fake) = served(&text);
+    completer.set_syntax(crate::syntax::SyntaxHighlighter::rust(crate::syntax::SyntaxPalette::dark()));
+    controller.select(before.len(), before.len());
+    controller.replace_range(before.len()..before.len(), last);
+    let described = Item {
+        detail: Some(detail.to_owned()),
+        ..item(label, at)
+    };
+    fake.answer(Some(Answer {
+        items: vec![described],
+        incomplete: false,
+    }));
+    completer.accept();
+    let value = controller.value();
+    (value.text().to_string(), value.selection().range(), controller)
+}
+
+#[test]
+fn a_generic_type_is_completed_with_its_angle_brackets_and_the_caret_between_them() {
+    let (text, caret, controller) = completed_type("    let v: Ve", "", "Vec", "Vec<T, A>");
+    assert_eq!(text, "    let v: Vec<>");
+    assert_eq!(caret, 15..15, "between the brackets");
+    assert!(controller.undo(), "one undo takes back the word and its brackets");
+    assert_eq!(controller.value().text(), "    let v: Ve");
+
+    let (text, _, _) = completed_type("fn f(v: Ve", ") {}", "Vec", "Vec<T, A>");
+    assert_eq!(text, "fn f(v: Vec<>) {}");
+    let (text, caret, _) = completed_type("fn f(v: Vec", ") {}", "Vec", "Vec<T, A>");
+    assert_eq!(text, "fn f(v: Vec<>) {}", "a word that is typed whole has them to add");
+    assert_eq!(caret, 12..12);
+}
+
+#[test]
+fn a_type_is_completed_without_angle_brackets_where_it_takes_none_or_is_not_used_as_one() {
+    let (text, _, _) = completed_type("    let v: Plai", "", "Plain", "Plain");
+    assert_eq!(text, "    let v: Plain");
+    let (text, _, _) = completed_type("    let v = Ve", "", "Vec", "Vec<T, A>");
+    assert_eq!(text, "    let v = Vec", "a value is not written with them");
+    let (text, _, _) = completed_type("fn f(v: Ve", "<u8>) {}", "Vec", "Vec<T, A>");
+    assert_eq!(text, "fn f(v: Vec<u8>) {}", "it has them already");
+}

@@ -197,7 +197,7 @@ impl MacroExpander {
     }
 
     fn copy(text: &str) {
-        if let Err(error) = aimer::native::clipboard::set_text(text) {
+        if let Err(error) = aimer::clipboard::clipboard::set_text(text) {
             eprintln!("Failed to copy a macro expansion: {error}");
         }
     }

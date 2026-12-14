@@ -9,9 +9,11 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight,
-    Icons, Positioned, ProviderHandle, Row, SizedBox, StaticSvg, Text, Widget, list,
+    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, Positioned,
+    ProviderHandle, Row, SizedBox, Widget, list,
 };
+use aimer::svg::StaticSvg;
+use aimer::text::Text;
 
 use refractor_workspace::workspace::Workspace;
 use refractor_workspace::workspace::diff::DiffViewMode;
@@ -245,7 +247,7 @@ pub fn diff_toolbar(
     );
 
     let prev_file_btn = {
-        let store = store.clone();
+        let store = store;
         toolbar_icon_btn(
             ToolbarButtonId::PrevFile,
             Icons::ARROW_LEFT,
@@ -259,7 +261,7 @@ pub fn diff_toolbar(
         )
     };
     let next_file_btn = {
-        let store = store.clone();
+        let store = store;
         toolbar_icon_btn(
             ToolbarButtonId::NextFile,
             Icons::ARROW_RIGHT,
@@ -280,7 +282,7 @@ pub fn diff_toolbar(
     };
 
     let collapse_btn = {
-        let store = store.clone();
+        let store = store;
         toolbar_icon_btn(
             ToolbarButtonId::ToggleCollapse,
             Icons::CHEVRONS_DOWN_UP,
@@ -303,7 +305,7 @@ pub fn diff_toolbar(
     };
 
     let side_btn = {
-        let store = store.clone();
+        let store = store;
         mode_toggle_btn(
             ToolbarButtonId::SideBySide,
             Icons::COLUMNS_2,
@@ -314,7 +316,7 @@ pub fn diff_toolbar(
         )
     };
     let unified_btn = {
-        let store = store.clone();
+        let store = store;
         mode_toggle_btn(
             ToolbarButtonId::Unified,
             Icons::SQUARE,

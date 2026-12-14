@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use crate::diff::word::inline_diff;
-use crate::diff::{DiffHunk, FileDiff};
+use crate::diff::{DiffHunk, line_hunks};
 
 /// Classification of one contiguous region across `base`, `ours`, and `theirs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +143,11 @@ impl MergeModel {
             base.unwrap_or("")
         };
         let line_ending = if sample.contains("\r\n") { "\r\n" } else { "\n" };
-        let trailing_newline = sample.ends_with('\n');
+        // The final line break is merged like a line: `theirs` decides it when `ours` left it as in `base`.
+        let trailing_newline = match base {
+            Some(base) if base.ends_with('\n') == ours.ends_with('\n') => theirs.ends_with('\n'),
+            _ => sample.ends_with('\n'),
+        };
 
         let ours_lines = split_lines(ours);
         let theirs_lines = split_lines(theirs);
@@ -151,16 +155,12 @@ impl MergeModel {
         match base {
             Some(base_str) => Self::compute_three_way(
                 base_str,
-                ours,
-                theirs,
                 ours_lines,
                 theirs_lines,
                 line_ending,
                 trailing_newline,
             ),
             None => Self::compute_two_way(
-                ours,
-                theirs,
                 ours_lines,
                 theirs_lines,
                 line_ending,
@@ -171,16 +171,16 @@ impl MergeModel {
 
     fn compute_three_way(
         base_str: &str,
-        ours: &str,
-        theirs: &str,
         ours_lines: Vec<String>,
         theirs_lines: Vec<String>,
         line_ending: &'static str,
         trailing_newline: bool,
     ) -> Self {
         let base_lines = split_lines(base_str);
-        let diff_ours = FileDiff::compute(base_str, ours);
-        let diff_theirs = FileDiff::compute(base_str, theirs);
+        // Over the same lines the regions slice: a diff that split the texts itself counts a final line
+        // break as one more line, and its ranges then end past `ours_lines` or `theirs_lines`.
+        let diff_ours = line_hunks(&base_lines, &ours_lines);
+        let diff_theirs = line_hunks(&base_lines, &theirs_lines);
 
         let mut regions = Vec::new();
         let mut result_lines = Vec::with_capacity(ours_lines.len().max(theirs_lines.len()));
@@ -191,9 +191,9 @@ impl MergeModel {
         let mut oi = 0usize;
         let mut ti = 0usize;
 
-        while oi < diff_ours.hunks.len() || ti < diff_theirs.hunks.len() {
-            let next_o = diff_ours.hunks.get(oi).map(|h| h.left_range.start);
-            let next_t = diff_theirs.hunks.get(ti).map(|h| h.left_range.start);
+        while oi < diff_ours.len() || ti < diff_theirs.len() {
+            let next_o = diff_ours.get(oi).map(|h| h.left_range.start);
+            let next_t = diff_theirs.get(ti).map(|h| h.left_range.start);
             let next_start = match (next_o, next_t) {
                 (Some(a), Some(b)) => a.min(b),
                 (Some(a), None) => a,
@@ -235,7 +235,7 @@ impl MergeModel {
             let mut progressed = true;
             while progressed {
                 progressed = false;
-                while let Some(h) = diff_ours.hunks.get(oi) {
+                while let Some(h) = diff_ours.get(oi) {
                     if hunk_overlaps(h, b_start, b_end) {
                         b_end = b_end.max(h.left_range.end);
                         oi += 1;
@@ -244,7 +244,7 @@ impl MergeModel {
                         break;
                     }
                 }
-                while let Some(h) = diff_theirs.hunks.get(ti) {
+                while let Some(h) = diff_theirs.get(ti) {
                     if hunk_overlaps(h, b_start, b_end) {
                         b_end = b_end.max(h.left_range.end);
                         ti += 1;
@@ -259,14 +259,14 @@ impl MergeModel {
             let theirs_changed = ti > ti_start;
 
             let o_end = if ours_changed {
-                let last_o = &diff_ours.hunks[oi - 1];
+                let last_o = &diff_ours[oi - 1];
                 last_o.right_range.end + (b_end - last_o.left_range.end)
             } else {
                 o_start + (b_end - b_start)
             };
 
             let t_end = if theirs_changed {
-                let last_t = &diff_theirs.hunks[ti - 1];
+                let last_t = &diff_theirs[ti - 1];
                 last_t.right_range.end + (b_end - last_t.left_range.end)
             } else {
                 t_start + (b_end - b_start)
@@ -373,20 +373,18 @@ impl MergeModel {
     }
 
     fn compute_two_way(
-        ours: &str,
-        theirs: &str,
         ours_lines: Vec<String>,
         theirs_lines: Vec<String>,
         line_ending: &'static str,
         trailing_newline: bool,
     ) -> Self {
-        let diff = FileDiff::compute(ours, theirs);
+        let hunks = line_hunks(&ours_lines, &theirs_lines);
         let mut regions = Vec::new();
         let mut result_lines = Vec::with_capacity(ours_lines.len().max(theirs_lines.len()));
         let mut o_pos = 0usize;
         let mut t_pos = 0usize;
 
-        for hunk in &diff.hunks {
+        for hunk in &hunks {
             if hunk.left_range.start > o_pos {
                 let len = hunk.left_range.start - o_pos;
                 let res_start = result_lines.len();
@@ -1002,6 +1000,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `theirs` adds a line at the end and drops the final line break: the case where a diff that
+    /// counts lines differently from the model sliced past the end of `theirs_lines`.
+    #[test]
+    fn a_side_without_the_final_line_break_does_not_slice_past_its_lines() {
+        let model = MergeModel::compute(Some("a\nb\n"), "a\nb\n", "a\nb\nc");
+        assert_eq!(model.theirs_lines, ["a", "b", "c"]);
+        assert_eq!(model.unresolved_conflict_count(), 0);
+        assert_eq!(model.result_lines, ["a", "b", "c"]);
+    }
+
+    /// Every region range must index the lines of its own side, and together they must cover them,
+    /// whatever the line breaks of the three texts.
+    #[test]
+    fn regions_cover_each_side_exactly_for_every_line_break_shape() {
+        let texts = [
+            "", "\n", "a", "a\n", "a\n\n", "a\r\n", "a\nb", "a\nb\n", "b\n", "a\nc\nb\n", "é\n🚀",
+        ];
+        for base in texts.map(Some).into_iter().chain([None]) {
+            for ours in texts {
+                for theirs in texts {
+                    let model = MergeModel::compute(base, ours, theirs);
+                    let case = format!("base {base:?}, ours {ours:?}, theirs {theirs:?}");
+                    let (mut o, mut b, mut t, mut r) = (0, 0, 0, 0);
+                    for region in &model.regions {
+                        assert_eq!(region.ours_range.start, o, "{case}");
+                        assert_eq!(region.theirs_range.start, t, "{case}");
+                        assert_eq!(region.result_range.start, r, "{case}");
+                        if model.has_base {
+                            assert_eq!(region.base_range.start, b, "{case}");
+                        }
+                        o = region.ours_range.end;
+                        b = region.base_range.end;
+                        t = region.theirs_range.end;
+                        r = region.result_range.end;
+                    }
+                    assert_eq!(o, model.ours_lines.len(), "{case}");
+                    assert_eq!(b, model.base_lines.len(), "{case}");
+                    assert_eq!(t, model.theirs_lines.len(), "{case}");
+                    assert_eq!(r, model.result_lines.len(), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_side_that_changed_the_final_line_break_wins() {
+        let merged = |base: &str, ours: &str, theirs: &str| {
+            let mut model = MergeModel::compute(Some(base), ours, theirs);
+            model.accept_all_left();
+            model.result_text()
+        };
+        assert_eq!(merged("a\nb", "x\nb", "a\nb\n"), "x\nb\n", "theirs added it");
+        assert_eq!(merged("a\nb\n", "x\nb\n", "a\nb"), "x\nb", "theirs removed it");
+        assert_eq!(merged("a\nb", "a\nb\n", "x\nb"), "x\nb\n", "ours added it");
+        assert_eq!(merged("a\nb\n", "a\nb", "x\nb\n"), "x\nb", "ours removed it");
     }
 
     #[test]

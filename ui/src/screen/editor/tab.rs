@@ -17,9 +17,10 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Icons, Padding, ProviderContext,
-    ProviderHandle, Row, SizedBox, State, StateView, StatefulWidget, StatelessWidget, Text, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Icons, Padding, ProviderContext, ProviderHandle, Row,
+    SizedBox, State, StateView, StatefulWidget, StatelessWidget, Widget,
 };
+use aimer::text::Text;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -118,10 +119,10 @@ impl StatelessWidget for Tab {
         });
         let change = ctx.select::<Workspace, Option<Change>>(move |space| space.change_of(&path));
         let store = ProviderHandle::<Workspace>::of(ctx);
-        let show = store.clone();
-        let close = store.clone();
-        let name_menu = store.clone();
-        let action_menu = store.clone();
+        let show = store;
+        let close = store;
+        let name_menu = store;
+        let action_menu = store;
         let drop_store = store;
         let color = match change {
             Some(change) => change_color(Some(change), &theme),
@@ -151,7 +152,7 @@ impl StatelessWidget for Tab {
                 })
             }),
             on_secondary: Rc::new(move |pos| {
-                show_tab_menu(theme, pos, id, action_menu.clone());
+                show_tab_menu(theme, pos, id, action_menu);
             }),
         };
         // The tab being edited has a line along its bottom, which is the border of its own box: a
@@ -182,8 +183,8 @@ impl StatelessWidget for Tab {
                         .boxed(),
                 );
             }
-            let show = show.clone();
-            let name_menu = name_menu.clone();
+            let show = show;
+            let name_menu = name_menu;
             let drag_data = (!special).then(|| DraggedTab {
                 id,
                 index,
@@ -195,7 +196,7 @@ impl StatelessWidget for Tab {
                 auto_scroll.clone(),
                 theme,
                 move || show.update(|space| space.activate(id)),
-                move |pos| show_tab_menu(theme, pos, id, name_menu.clone()),
+                move |pos| show_tab_menu(theme, pos, id, name_menu),
                 Container::new()
                     .padding(pad(0, 4, 0, 14))
                     .child(
@@ -385,7 +386,8 @@ mod tests {
     fn right_click_on_tab_end_fires_on_press_down_and_not_again_on_release() {
         use aimer::quiver::winit::dpi::PhysicalPosition;
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-        use aimer::{AimerApp, HeadlessOptions};
+        use aimer::AimerApp;
+        use aimer::quiver::HeadlessOptions;
 
         let right_clicks: Rc<RefCell<Vec<aimer::Vec2d>>> = Rc::default();
         let right_clicks_in = Rc::clone(&right_clicks);

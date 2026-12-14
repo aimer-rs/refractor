@@ -338,7 +338,7 @@ impl RawCargoOutputView {
         if text.is_empty() {
             return false;
         }
-        let _ = aimer::native::clipboard::set_text(&text);
+        let _ = aimer::clipboard::clipboard::set_text(&text);
         true
     }
 }

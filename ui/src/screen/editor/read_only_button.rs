@@ -9,9 +9,9 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Container, Icons, Key, ProviderHandle, Row, State,
-    StateView, StatefulWidget, Text, Widget,
+    BoxAlignment, BuildContext, Container, Icons, Key, ProviderHandle, Row, State, StateView, StatefulWidget, Widget,
 };
+use aimer::text::Text;
 use refractor_text::document::Document;
 use refractor_workspace::workspace::Workspace;
 

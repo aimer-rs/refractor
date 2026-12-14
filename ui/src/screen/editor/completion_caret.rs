@@ -16,10 +16,10 @@ use aimer::style::{
     TextOverflow, TextStyle, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded,
-    Positioned, Row as Line, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Text,
-    Widget,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Positioned, Row as Line,
+    SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Widget,
 };
+use aimer::text::Text;
 use std::cell::Cell;
 use std::rc::Rc;
 

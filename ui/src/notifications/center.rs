@@ -4,9 +4,10 @@
 use aimer::input::button::Button;
 use aimer::style::{FontWeight, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, ProviderContext,
-    ProviderHandle, Row, Scrollable, SizedBox, Stack, StatelessWidget, Text, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, ProviderContext, ProviderHandle, Row,
+    Scrollable, SizedBox, Stack, StatelessWidget, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
 
@@ -59,7 +60,7 @@ impl StatelessWidget for NotificationCenter {
         let can_clear = items.iter().any(|item| !item.loading);
 
         let clear = {
-            let store = store.clone();
+            let store = store;
             Button::new()
                 .no_decor()
                 .on_press(move || store.update(|space| space.notifications.clear()))

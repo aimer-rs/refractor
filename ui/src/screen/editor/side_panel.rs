@@ -69,7 +69,7 @@ impl StatelessWidget for SidePanel {
 
 /// A small button of the header.
 fn tool(
-    glyph: &'static aimer::StaticSvg,
+    glyph: &'static aimer::svg::StaticSvg,
     active: bool,
     theme: CodeTheme,
     on_press: impl Fn() + 'static,
@@ -94,8 +94,8 @@ fn tool(
 fn tabs(tab: SidePanelTab, theme: CodeTheme, store: ProviderHandle<Workspace>) -> Vec<AnyWidget> {
     // let files_store = store.clone();
     // let git_store = store.clone();
-    let reload = store.clone();
-    let collapse = store.clone();
+    let reload = store;
+    let collapse = store;
     vec![
         Expanded::new().child(ZeroSizedBox).boxed(),
         // tool(

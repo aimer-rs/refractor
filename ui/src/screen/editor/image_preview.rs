@@ -5,10 +5,11 @@ use crate::fonts;
 use crate::theme::CodeTheme;
 use aimer::style::{BoxFit, LayoutSpacing, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Image, Key, PanController,
-    PanListener, PanRegion, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, Text,
-    Widget, ZeroSizedBox,
+    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key, PanController, PanListener, PanRegion, Row,
+    SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use aimer::image::Image;
+use aimer::text::Text;
 use refractor_base::image_file;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

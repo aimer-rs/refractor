@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use aimer::SpanStyle;
+use aimer::text::SpanStyle;
 use aimer::input::input::StyledRange;
 use aimer::style::FontWeight;
 

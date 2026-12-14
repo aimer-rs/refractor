@@ -9,9 +9,10 @@ use aimer::events::element::NamedKey;
 use aimer::input::input::TextField;
 use aimer::style::{LayoutSpacing, Theme};
 use aimer::{
-    BuildContext, Column, Container, NumberExt, Positioned, ProviderHandle, SizedBox, Stack, State,
-    StateUpdater, StateView, StatefulWidget, Text, Widget, ZeroSizedBox,
+    BuildContext, Column, Container, NumberExt, Positioned, ProviderHandle, SizedBox, Stack, State, StateUpdater,
+    StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -108,7 +109,7 @@ impl State<RenameCard> for RenameCardState {
                 Rc::clone(&asking),
                 editor.clone(),
                 path,
-                store.clone(),
+                store,
             );
             move |key: &NamedKey, _: &aimer::events::element::Modifiers| match key {
                 NamedKey::Enter => {
@@ -198,7 +199,7 @@ fn submit(
             prompt.close();
             editor.request_focus();
             let lsp: Lsp = store.read().lsp();
-            let (store, notify) = (store.clone(), notifier(store));
+            let (store, notify) = (*store, notifier(store));
             lsp.rename(path, asking.at, &name, move |result| match result {
                 Ok(rename) => {
                     // Got ready inside an update of the workspace, and made outside it: a document that is changed tells the workspace, which is an

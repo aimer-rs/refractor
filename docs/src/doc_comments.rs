@@ -19,7 +19,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use aimer::Container;
-use aimer::MarkdownTheme;
+use aimer::markdown::MarkdownTheme;
 use aimer::input::input::{TextEmbed, TextSnapshot};
 use aimer::style::LayoutSpacing;
 

@@ -4,10 +4,8 @@ use crate::theme::CodeTheme;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{LayoutSpacing, Theme};
 use aimer::haptics::Haptics;
-use aimer::{
-    BoxAlignment, BuildContext, Container, PanController, PanListener, Row, StatelessWidget, Text,
-    Widget, Center
-};
+use aimer::{BoxAlignment, BuildContext, Container, PanController, PanListener, Row, StatelessWidget, Widget, Center};
+use aimer::text::Text;
 use std::cell::Cell;
 use std::rc::Rc;
 

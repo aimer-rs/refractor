@@ -4,6 +4,7 @@
 
 mod call;
 mod completer;
+mod generics;
 mod include;
 mod keywords;
 mod label;

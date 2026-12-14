@@ -10,9 +10,10 @@ use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing, TextOverflow, TextStyle, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Container, Dimension, Expanded, Icons,
-    RichText, Row, SizedBox, SpanStyle, StatelessWidget, Text, TextSpan, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Container, Dimension, Expanded, Icons, Row, SizedBox,
+    StatelessWidget, Widget,
 };
+use aimer::text::{RichText, SpanStyle, Text, TextSpan};
 use std::ops::Range;
 use std::rc::Rc;
 

@@ -4,9 +4,10 @@ use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing};
 use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle,
-    Row, Scrollable, SizedBox, StateUpdater, Text, Widget,
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row, Scrollable,
+    SizedBox, StateUpdater, Widget,
 };
+use aimer::text::Text;
 use refractor_base::settings::Settings;
 use refractor_workspace::workspace::Workspace;
 

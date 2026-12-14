@@ -5,7 +5,7 @@ mod fonts;
 use std::borrow::Cow;
 
 use aimer::console::info;
-use aimer::native::macos_windowing::MacosWindowing;
+use aimer::clipboard::macos_windowing::MacosWindowing;
 use aimer::quiver::window_attr::WindowAttr;
 use aimer::*;
 use refractor_base::settings::Settings;
@@ -60,11 +60,8 @@ fn main() {
             // rest of them, and the workspace has no use for them.
             Provider::new()
                 .create(move || settings.clone())
-                .child(
-                    Provider::new()
-                        .create(move || workspace.clone())
-                        .child(AppShell),
-                ),
+                .create(move || workspace.clone())
+                .child(AppShell),
         )
         .run()
 }

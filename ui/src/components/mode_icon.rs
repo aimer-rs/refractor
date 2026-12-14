@@ -5,9 +5,8 @@
 use std::time::Duration;
 
 use aimer::animation::{AnimationController, FadeTransition, SlideTransition, curves};
-use aimer::{
-    BuildContext, Color, SizedBox, Stack, State, StateView, StatefulWidget, StaticSvg, Widget,
-};
+use aimer::{BuildContext, Color, SizedBox, Stack, State, StateView, StatefulWidget, Widget};
+use aimer::svg::StaticSvg;
 
 use crate::components::icon::icon;
 

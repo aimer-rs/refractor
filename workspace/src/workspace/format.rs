@@ -166,7 +166,7 @@ pub fn format_active_document(
     let Some((document, lsp)) = store.read().active_document_for_format() else {
         return;
     };
-    let store = store.clone();
+    let store = *store;
     let name = document.name.clone();
     format_document(document, lsp, formatter, style, move |result| {
         store.update(|space| space.report_format(&name, result));

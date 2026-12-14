@@ -5,10 +5,8 @@ use crate::theme::CodeTheme;
 use aimer::decoration::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, Decoration};
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Color, Container, Icons, Row, SizedBox, StatelessWidget, Text,
-    Widget,
-};
+use aimer::{BoxAlignment, BuildContext, Color, Container, Icons, Row, SizedBox, StatelessWidget, Widget};
+use aimer::text::Text;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -59,7 +57,7 @@ impl Stepper {
 
 /// A square button with a glyph, that is dimmed when it has nothing to do.
 fn step_button(
-    glyph: &'static aimer::StaticSvg,
+    glyph: &'static aimer::svg::StaticSvg,
     target: Option<i64>,
     on_change: Rc<dyn Fn(i64)>,
     theme: CodeTheme,

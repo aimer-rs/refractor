@@ -19,10 +19,10 @@ use aimer::style::{
     BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Container, ContextMenu, ContextMenuItem,
-    ContextMenuShape, Dimension, Expanded, FontWeight, Icons, Key, Row as Line, State, StateView,
-    StatefulWidget, Text, Vec2d, Widget, list,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
+    Dimension, Expanded, FontWeight, Icons, Key, Row as Line, State, StateView, StatefulWidget, Vec2d, Widget, list,
 };
+use aimer::text::Text;
 
 use refractor_git::StashEntry;
 

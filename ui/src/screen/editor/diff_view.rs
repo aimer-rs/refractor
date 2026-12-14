@@ -10,11 +10,12 @@ use aimer::animation::{AnimatedPaint, AnimationController, PaintPresentation, cu
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
-    CustomPaint, Dimension, Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row,
-    ScrollAxis, ScrollBehavior, ScrollController, Scrollable, Shortcuts, SizedBox, Stack, State,
-    StateUpdater, StateView, StatefulWidget, Text, Vec2d, Widget, ZeroSizedBox, list,
+    AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape, CustomPaint, Dimension,
+    Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row, ScrollAxis, ScrollBehavior, ScrollController,
+    Scrollable, Shortcuts, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Widget, ZeroSizedBox,
+    list,
 };
+use aimer::text::Text;
 
 use super::context_menu;
 
@@ -481,7 +482,7 @@ impl State<DiffView> for DiffViewState {
         };
 
         let on_jump_to_source: Rc<dyn Fn()> = {
-            let store = store.clone();
+            let store = store;
             let abs_path = abs_path_opt.clone();
             let render = render_opt.clone();
             Rc::new(move || {
@@ -518,7 +519,7 @@ impl State<DiffView> for DiffViewState {
                 }
                 let text = sel.extract_text(render);
                 if !text.is_empty() {
-                    let _ = aimer::native::clipboard::set_text(&text);
+                    let _ = aimer::clipboard::clipboard::set_text(&text);
                 }
             })
         };
@@ -548,7 +549,7 @@ impl State<DiffView> for DiffViewState {
 
         let toolbar = diff_toolbar(
             theme,
-            store.clone(),
+            store,
             file_index,
             file_count,
             diff_count,
@@ -811,10 +812,10 @@ impl State<DiffView> for DiffViewState {
         let next_hunk_f7 = next_hunk;
         let jump_key = Rc::clone(&on_jump_to_source);
         let jump_f4 = on_jump_to_source;
-        let prev_file_store = store.clone();
-        let next_file_store = store.clone();
-        let collapse_store = store.clone();
-        let side_store = store.clone();
+        let prev_file_store = store;
+        let next_file_store = store;
+        let collapse_store = store;
+        let side_store = store;
         let unified_store = store;
 
         let shortcuts = Shortcuts::new()
@@ -911,7 +912,8 @@ mod tests {
         use std::cell::Cell;
         use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-        use aimer::{AimerApp, HeadlessOptions};
+        use aimer::AimerApp;
+        use aimer::quiver::HeadlessOptions;
         use refractor_text::diff::FileDiff;
 
         let text = (0..120)

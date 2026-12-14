@@ -4,7 +4,8 @@
 use super::chase::{self, Chaser};
 use aimer::animation::AnimatedBuilder;
 use aimer::style::TextStyle;
-use aimer::{AnyWidget, BuildContext, Key, State, StateView, StatefulWidget, Text, Widget};
+use aimer::{AnyWidget, BuildContext, Key, State, StateView, StatefulWidget, Widget};
+use aimer::text::Text;
 
 /// `message` and, after it, `fraction` as a percentage: `Indexing` and `0.474` are `Indexing 47%`.
 pub fn with_percent(message: &str, fraction: f32) -> String {

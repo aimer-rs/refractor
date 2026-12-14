@@ -4,7 +4,8 @@
 use crate::fonts;
 use refractor_lsp::ItemKind;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, TextAlign, TextStyle};
-use aimer::{BuildContext, Center, Color, Container, StatelessWidget, Text, Widget};
+use aimer::{BuildContext, Center, Color, Container, StatelessWidget, Widget};
+use aimer::text::Text;
 
 /// The colors the badges of the kinds of items are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

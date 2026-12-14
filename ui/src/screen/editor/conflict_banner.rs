@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, BoxDecoration, LayoutSpacing, TextOverflow, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight,
-    Icons, ProviderHandle, Row, StatelessWidget, Text, Widget, list,
+    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons,
+    ProviderHandle, Row, StatelessWidget, Widget, list,
 };
+use aimer::text::Text;
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;

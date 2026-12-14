@@ -18,9 +18,10 @@ use refractor_base::settings::{AutoSave, Formatter, LinkedErrorVisual, Settings,
 use crate::theme::CodeTheme;
 use aimer::style::Theme;
 use aimer::{
-    AnyWidget, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderContext,
-    ProviderHandle, Row, Scrollable, SizedBox, State, StateView, StatefulWidget, StaticSvg, Widget,
+    AnyWidget, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderContext, ProviderHandle, Row,
+    Scrollable, SizedBox, State, StateView, StatefulWidget, Widget,
 };
+use aimer::svg::StaticSvg;
 use std::rc::Rc;
 
 /// A category of settings shown in the left navigation rail.
@@ -156,7 +157,7 @@ fn editor_rows(
             )
         });
 
-    let font_store = store.clone();
+    let font_store = store;
     let font = Stepper::new(
         font_size as i64,
         *Settings::FONT_SIZES.start() as i64..=*Settings::FONT_SIZES.end() as i64,
@@ -164,7 +165,7 @@ fn editor_rows(
         Rc::new(move |size| change(&font_store, |settings| settings.set_font_size(size as u32))),
     );
 
-    let tab_store = store.clone();
+    let tab_store = store;
     let tab = Stepper::new(
         tab_spaces as i64,
         *Settings::TAB_SPACES.start() as i64..=*Settings::TAB_SPACES.end() as i64,
@@ -176,7 +177,7 @@ fn editor_rows(
         }),
     );
 
-    let width_store = store.clone();
+    let width_store = store;
     let width = Stepper::new(
         line_width as i64,
         *Settings::LINE_WIDTHS.start() as i64..=*Settings::LINE_WIDTHS.end() as i64,
@@ -244,7 +245,7 @@ fn saving_rows(
             (settings.auto_save(), settings.auto_save_delay_ms())
         });
 
-    let save_store = store.clone();
+    let save_store = store;
     let save_way = Choice::new(
         AutoSave::ALL.iter().map(|way| way.label()).collect(),
         AutoSave::ALL

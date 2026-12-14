@@ -5,7 +5,9 @@ use crate::theme::CodeTheme;
 use aimer::decoration::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, Decoration};
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{BuildContext, Color, Container, Row, StatelessWidget, StaticSvg, Text, Widget};
+use aimer::{BuildContext, Color, Container, Row, StatelessWidget, Widget};
+use aimer::svg::StaticSvg;
+use aimer::text::Text;
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]

@@ -11,7 +11,7 @@ use crate::expansion::Expansions;
 use aimer::FocusNode;
 use aimer::input::{ControllerListener, TextEditingController, TextEditingValue};
 
-use aimer::MarkdownLivePreview;
+use aimer::markdown::MarkdownLivePreview;
 
 use refractor_base::language::Language;
 use refractor_base::settings::ThemeMode;

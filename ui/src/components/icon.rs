@@ -1,4 +1,5 @@
-use aimer::{Color, StaticSvg, Svg, SvgStyle};
+use aimer::Color;
+use aimer::svg::{StaticSvg, Svg, SvgStyle};
 
 /// A stroked Lucide icon in `color`.
 pub fn icon(data: &'static StaticSvg, size: u32, color: Color) -> Svg {

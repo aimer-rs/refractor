@@ -11,9 +11,10 @@ use aimer::input::input::TextField;
 use aimer::modal::{Modal, ModalHandle, ModalScope};
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
 use aimer::{
-    Alignment, BoxAlignment, BuildContext, Column, Container, Expanded, ProviderHandle, Row,
-    SizedBox, State, StateUpdater, StateView, StatefulWidget, Text, Widget, ZeroSizedBox,
+    Alignment, BoxAlignment, BuildContext, Column, Container, Expanded, ProviderHandle, Row, SizedBox, State,
+    StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 
 use crate::components::popup::Popup;
 use crate::fonts;
@@ -193,7 +194,7 @@ impl State<GoToLineDialog> for GoToLineDialogState {
         };
 
         let on_key = {
-            let (prompt, asking, store) = (Rc::clone(&prompt), Rc::clone(&asking), store.clone());
+            let (prompt, asking, store) = (Rc::clone(&prompt), Rc::clone(&asking), store);
             move |key: &NamedKey, _: &aimer::events::element::Modifiers| match key {
                 NamedKey::Enter => {
                     submit(&prompt, &asking, &store);

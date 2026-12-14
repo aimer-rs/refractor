@@ -135,7 +135,8 @@ mod tests {
     use super::*;
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::quiver::winit::event::WindowEvent;
-    use aimer::{AimerApp, Dimension, HeadlessOptions, SizedBox};
+    use aimer::{AimerApp, Dimension, SizedBox};
+    use aimer::quiver::HeadlessOptions;
 
     #[test]
     fn tells_the_width_the_child_got_once_and_again_when_it_changes() {

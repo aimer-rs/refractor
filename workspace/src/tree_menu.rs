@@ -89,7 +89,7 @@ impl Action {
     }
 
     /// The picture drawn before the row, if it has one. The first two groups (creation and clipboard) have none and line up with the rest.
-    pub fn icon(self) -> Option<&'static aimer::StaticSvg> {
+    pub fn icon(self) -> Option<&'static aimer::svg::StaticSvg> {
         match self {
             Self::NewFile
             | Self::NewFolder

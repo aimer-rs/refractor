@@ -149,7 +149,8 @@ impl Rebuildable for RawFrameWatch {}
 mod tests {
     use super::*;
     use aimer::quiver::winit::dpi::PhysicalSize;
-    use aimer::{AimerApp, HeadlessOptions, Row, SizedBox, list};
+    use aimer::{AimerApp, Row, SizedBox, list};
+    use aimer::quiver::HeadlessOptions;
 
     /// Where a 40 by 20 box after a 100 pixel wide one is found, at `scale`.
     fn frame_after_100(scale: f64) -> Option<(Vec2d, Vec2d)> {

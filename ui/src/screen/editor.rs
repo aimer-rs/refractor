@@ -127,15 +127,15 @@ impl StatelessWidget for EditorScreen {
         });
         let auto_save = store.read().auto_save();
         auto_save.configure(way, delay);
-        let saving = store.clone();
+        let saving = store;
         auto_save.set_saver(std::rc::Rc::new(move |document| {
             save_document(&saving, document)
         }));
-        let listing = store.clone();
+        let listing = store;
         auto_save.watch_window(std::rc::Rc::new(move || listing.read().documents.clone()));
         // What something else changes in an open file is brought into the editor, a moment after it is changed.
         {
-            let (listing, reporting) = (store.clone(), store.clone());
+            let (listing, reporting) = (store, store);
             store.read().file_sync().start(
                 std::rc::Rc::new(move || listing.read().documents.clone()),
                 std::rc::Rc::new(move |document, found| {
@@ -159,7 +159,7 @@ impl StatelessWidget for EditorScreen {
         // Watch the workspace folder on a background thread for externally created, modified, or
         // deleted files so rust-analyzer's VFS and the file tree stay in sync.
         {
-            let (root_store, reporting) = (store.clone(), store.clone());
+            let (root_store, reporting) = (store, store);
             store.read().workspace_watch().start(
                 std::rc::Rc::new(move || {
                     let space = root_store.read();
@@ -205,7 +205,7 @@ impl StatelessWidget for EditorScreen {
                     )
                     .boxed(),
                 {
-                    let clear_store = store.clone();
+                    let clear_store = store;
                     GestureDetector::new()
                         .on_gesture(move |event: GestureEvent| {
                             if matches!(event, GestureEvent::TapDown { .. })
@@ -228,19 +228,19 @@ impl StatelessWidget for EditorScreen {
             .add_child(TreePromptCard::new(tree_prompt))
             .add_child(GoToLineCard::new(go_to_line))
             .add_child(TerminalCloseCard);
-        let esc_store = store.clone();
-        let find_store = store.clone();
-        let git_tab_store = store.clone();
-        let commit_store = store.clone();
-        let push_store = store.clone();
-        let terminal_store = store.clone();
-        let git_log_store = store.clone();
-        let focus_editor_store = store.clone();
-        let prev_tab_store = store.clone();
-        let next_tab_store = store.clone();
-        let new_term_store = store.clone();
-        let file_problems_store = store.clone();
-        let project_problems_store = store.clone();
+        let esc_store = store;
+        let find_store = store;
+        let git_tab_store = store;
+        let commit_store = store;
+        let push_store = store;
+        let terminal_store = store;
+        let git_log_store = store;
+        let focus_editor_store = store;
+        let prev_tab_store = store;
+        let next_tab_store = store;
+        let new_term_store = store;
+        let file_problems_store = store;
+        let project_problems_store = store;
         // Window-wide, so saving, finding (CmdOrCtrl+F), problems (CmdOrCtrl+P / CmdOrCtrl+Shift+P),
         //  focus (CmdOrCtrl+0), tab stepping (CmdOrCtrl+[ / CmdOrCtrl+]), new terminal tab (CmdOrCtrl+T when terminal focused),
         //  toggling the git sidebar (CmdOrCtrl+2), terminal (CmdOrCtrl+`), commit/push, and clearing tree selection work wherever focus is.
@@ -346,7 +346,8 @@ mod tests {
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::style::AnimatedTheme;
         use aimer::time::Duration;
-        use aimer::{AimerApp, AnyWidget, HeadlessOptions, Provider};
+        use aimer::{AimerApp, AnyWidget, Provider};
+        use aimer::quiver::HeadlessOptions;
         use std::cell::{Cell, RefCell};
         use std::rc::Rc;
 
@@ -392,11 +393,10 @@ mod tests {
             .data(CodeTheme::dark())
             .duration(Duration::ZERO)
             .child(
-                Provider::new().create(Settings::default).child(
-                    Provider::new()
-                        .create(move || space.clone())
-                        .child(harness),
-                ),
+                Provider::new()
+                    .create(Settings::default)
+                    .create(move || space.clone())
+                    .child(harness),
             )
             .boxed();
 
@@ -409,13 +409,12 @@ mod tests {
         );
         app.pump_frames(2);
 
-        let store = store_slot
-            .borrow()
-            .clone()
+        let store = (*store_slot
+            .borrow())
             .expect("workspace store");
         let tree_focus = store.read().tree_focus();
         let device_id = DeviceId::dummy();
-        let click = |app: &mut aimer::HeadlessAimerApp<_>, x: f64, y: f64| {
+        let click = |app: &mut aimer::quiver::HeadlessAimerApp<_>, x: f64, y: f64| {
             app.send_window_event(WindowEvent::CursorMoved {
                 device_id,
                 position: PhysicalPosition::new(x, y),

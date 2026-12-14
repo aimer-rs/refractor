@@ -9,8 +9,10 @@ use aimer::input::input::TextField;
 use aimer::input::TextEditingController;
 use aimer::style::{BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow};
 use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, FocusNode, Icons, Key, Row, ScrollBehavior, Scrollable, SizedBox, Text, Widget, list,
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, FocusNode, Icons, Key, Row, ScrollBehavior,
+    Scrollable, SizedBox, Widget, list,
 };
+use aimer::text::Text;
 
 use refractor_git::log::{BranchEntry, BranchFilter, RefKind};
 use crate::components::icon::{icon, material};
@@ -461,7 +463,7 @@ fn branch_action_row(
     label: &str,
     depth: usize,
     active: bool,
-    (glyph, col): (&'static aimer::StaticSvg, Color),
+    (glyph, col): (&'static aimer::svg::StaticSvg, Color),
     (behind, ahead): (usize, usize),
     on_press: impl Fn() + 'static,
 ) -> AnyWidget {

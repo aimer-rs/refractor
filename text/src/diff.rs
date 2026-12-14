@@ -59,112 +59,13 @@ impl FileDiff {
         let left_lines = split_lines(left);
         let right_lines = split_lines(right);
 
+        let hunks = line_hunks(&left_lines, &right_lines);
+
         let mut left_line_hunk = vec![None; left_lines.len()];
         let mut right_line_hunk = vec![None; right_lines.len()];
-
-        // Strip common prefix and suffix lines in O(N).
-        let mut prefix = 0;
-        while prefix < left_lines.len()
-            && prefix < right_lines.len()
-            && left_lines[prefix] == right_lines[prefix]
-        {
-            prefix += 1;
-        }
-
-        let mut suffix = 0;
-        while suffix < left_lines.len() - prefix
-            && suffix < right_lines.len() - prefix
-            && left_lines[left_lines.len() - 1 - suffix]
-                == right_lines[right_lines.len() - 1 - suffix]
-        {
-            suffix += 1;
-        }
-
-        let l_mid = &left_lines[prefix..left_lines.len() - suffix];
-        let r_mid = &right_lines[prefix..right_lines.len() - suffix];
-
-        let mut hunks = Vec::new();
-
-        if !l_mid.is_empty() || !r_mid.is_empty() {
-            let ops = if l_mid.is_empty() {
-                (0..r_mid.len()).map(EditOp::Insert).collect()
-            } else if r_mid.is_empty() {
-                (0..l_mid.len()).map(EditOp::Delete).collect()
-            } else {
-                let mut interner: HashMap<&str, u32> =
-                    HashMap::with_capacity(l_mid.len() + r_mid.len());
-                let mut next_id: u32 = 0;
-                let l_ids: Vec<u32> = l_mid
-                    .iter()
-                    .map(|s| intern_str(&mut interner, &mut next_id, s.as_str()))
-                    .collect();
-                let r_ids: Vec<u32> = r_mid
-                    .iter()
-                    .map(|s| intern_str(&mut interner, &mut next_id, s.as_str()))
-                    .collect();
-                myers_diff(&l_ids, &r_ids, MAX_LINE_D)
-            };
-
-            let mut cur_l = prefix;
-            let mut cur_r = prefix;
-            let mut idx = 0;
-
-            while idx < ops.len() {
-                match ops[idx] {
-                    EditOp::Equal(_, _) => {
-                        cur_l += 1;
-                        cur_r += 1;
-                        idx += 1;
-                    }
-                    EditOp::Delete(_) | EditOp::Insert(_) => {
-                        let l_start = cur_l;
-                        let r_start = cur_r;
-                        while idx < ops.len() {
-                            match ops[idx] {
-                                EditOp::Delete(_) => {
-                                    cur_l += 1;
-                                    idx += 1;
-                                }
-                                EditOp::Insert(_) => {
-                                    cur_r += 1;
-                                    idx += 1;
-                                }
-                                EditOp::Equal(_, _) => break,
-                            }
-                        }
-                        let left_range = l_start..cur_l;
-                        let right_range = r_start..cur_r;
-                        let kind = match (left_range.is_empty(), right_range.is_empty()) {
-                            (true, false) => HunkKind::Added,
-                            (false, true) => HunkKind::Deleted,
-                            (false, false) => HunkKind::Modified,
-                            (true, true) => continue,
-                        };
-                        let (left_inline, right_inline) = if kind == HunkKind::Modified {
-                            compute_hunk_inline(&left_lines[left_range.clone()], &right_lines[right_range.clone()])
-                        } else {
-                            (
-                                vec![Vec::new(); left_range.len()],
-                                vec![Vec::new(); right_range.len()],
-                            )
-                        };
-                        let hunk_idx = hunks.len();
-                        for l in left_range.clone() {
-                            left_line_hunk[l] = Some(hunk_idx);
-                        }
-                        for r in right_range.clone() {
-                            right_line_hunk[r] = Some(hunk_idx);
-                        }
-                        hunks.push(DiffHunk {
-                            kind,
-                            left_range,
-                            right_range,
-                            left_inline,
-                            right_inline,
-                        });
-                    }
-                }
-            }
+        for (hunk_idx, hunk) in hunks.iter().enumerate() {
+            left_line_hunk[hunk.left_range.clone()].fill(Some(hunk_idx));
+            right_line_hunk[hunk.right_range.clone()].fill(Some(hunk_idx));
         }
 
         Self {
@@ -593,6 +494,110 @@ fn push_equal_unified(
             right_line: r_start + i,
         });
     }
+}
+
+/// The hunks that turn `left_lines` into `right_lines`. Their ranges index the two slices as given, so
+/// a caller that splits lines its own way (the merge model) gets ranges that fit its lines.
+pub(crate) fn line_hunks(left_lines: &[String], right_lines: &[String]) -> Vec<DiffHunk> {
+    // Strip common prefix and suffix lines in O(N).
+    let mut prefix = 0;
+    while prefix < left_lines.len()
+        && prefix < right_lines.len()
+        && left_lines[prefix] == right_lines[prefix]
+    {
+        prefix += 1;
+    }
+
+    let mut suffix = 0;
+    while suffix < left_lines.len() - prefix
+        && suffix < right_lines.len() - prefix
+        && left_lines[left_lines.len() - 1 - suffix]
+            == right_lines[right_lines.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let l_mid = &left_lines[prefix..left_lines.len() - suffix];
+    let r_mid = &right_lines[prefix..right_lines.len() - suffix];
+
+    let mut hunks = Vec::new();
+
+    if !l_mid.is_empty() || !r_mid.is_empty() {
+        let ops = if l_mid.is_empty() {
+            (0..r_mid.len()).map(EditOp::Insert).collect()
+        } else if r_mid.is_empty() {
+            (0..l_mid.len()).map(EditOp::Delete).collect()
+        } else {
+            let mut interner: HashMap<&str, u32> =
+                HashMap::with_capacity(l_mid.len() + r_mid.len());
+            let mut next_id: u32 = 0;
+            let l_ids: Vec<u32> = l_mid
+                .iter()
+                .map(|s| intern_str(&mut interner, &mut next_id, s.as_str()))
+                .collect();
+            let r_ids: Vec<u32> = r_mid
+                .iter()
+                .map(|s| intern_str(&mut interner, &mut next_id, s.as_str()))
+                .collect();
+            myers_diff(&l_ids, &r_ids, MAX_LINE_D)
+        };
+
+        let mut cur_l = prefix;
+        let mut cur_r = prefix;
+        let mut idx = 0;
+
+        while idx < ops.len() {
+            match ops[idx] {
+                EditOp::Equal(_, _) => {
+                    cur_l += 1;
+                    cur_r += 1;
+                    idx += 1;
+                }
+                EditOp::Delete(_) | EditOp::Insert(_) => {
+                    let l_start = cur_l;
+                    let r_start = cur_r;
+                    while idx < ops.len() {
+                        match ops[idx] {
+                            EditOp::Delete(_) => {
+                                cur_l += 1;
+                                idx += 1;
+                            }
+                            EditOp::Insert(_) => {
+                                cur_r += 1;
+                                idx += 1;
+                            }
+                            EditOp::Equal(_, _) => break,
+                        }
+                    }
+                    let left_range = l_start..cur_l;
+                    let right_range = r_start..cur_r;
+                    let kind = match (left_range.is_empty(), right_range.is_empty()) {
+                        (true, false) => HunkKind::Added,
+                        (false, true) => HunkKind::Deleted,
+                        (false, false) => HunkKind::Modified,
+                        (true, true) => continue,
+                    };
+                    let (left_inline, right_inline) = if kind == HunkKind::Modified {
+                        compute_hunk_inline(&left_lines[left_range.clone()], &right_lines[right_range.clone()])
+                    } else {
+                        (
+                            vec![Vec::new(); left_range.len()],
+                            vec![Vec::new(); right_range.len()],
+                        )
+                    };
+                    hunks.push(DiffHunk {
+                        kind,
+                        left_range,
+                        right_range,
+                        left_inline,
+                        right_inline,
+                    });
+                }
+            }
+        }
+    }
+
+    hunks
 }
 
 /// Pairs lines within a modified hunk for inline word-level highlighting.

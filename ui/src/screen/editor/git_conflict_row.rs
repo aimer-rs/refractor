@@ -8,9 +8,10 @@ use std::rc::Rc;
 use aimer::input::button::Button;
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
 use aimer::{
-    BoxAlignment, BuildContext, Color, Expanded, Icons, Key, Row as Line,
-    ProviderContext, ProviderHandle, StatelessWidget, Text, Widget, list,
+    BoxAlignment, BuildContext, Color, Expanded, Icons, Key, Row as Line, ProviderContext, ProviderHandle,
+    StatelessWidget, Widget, list,
 };
+use aimer::text::Text;
 
 use refractor_git::GitPrompt;
 use refractor_workspace::workspace::Workspace;

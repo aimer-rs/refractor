@@ -19,10 +19,11 @@ use aimer::input::input::TextField;
 use aimer::input::{ControllerListener, TextEditingController};
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing, TextOverflow, Theme};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
-    ProviderHandle, RichText, Row, ScrollController, Scrollable, SizedBox, SpanStyle, Stack, State,
-    StateUpdater, StateView, StatefulWidget, Text, TextSpan, Vec2d, Venus, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row,
+    ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Venus, Widget,
+    ZeroSizedBox,
 };
+use aimer::text::{RichText, SpanStyle, Text, TextSpan};
 use aimer::{FocusNode, NumberExt};
 
 use super::run_action;
@@ -591,8 +592,8 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
         let settings = ProviderHandle::<Settings>::of(ctx);
         let on_key = {
             let updater = updater.clone();
-            let store = store.clone();
-            let settings = settings.clone();
+            let store = store;
+            let settings = settings;
             let on_close = Rc::clone(&on_close);
             move |key: &NamedKey, _: &aimer::events::element::Modifiers| match key {
                 NamedKey::ArrowDown => {
@@ -620,8 +621,8 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     true
                 }
                 NamedKey::Enter => {
-                    let store = store.clone();
-                    let settings = settings.clone();
+                    let store = store;
+                    let settings = settings;
                     let on_close = Rc::clone(&on_close);
                     updater.set_state(move |state| {
                         if let Some(action) = state.chosen_action() {
@@ -743,8 +744,8 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     .iter()
                     .enumerate()
                     .map(|(idx, (action, found))| {
-                        let run_store = store.clone();
-                        let run_settings = settings.clone();
+                        let run_store = store;
+                        let run_settings = settings;
                         let run_close = Rc::clone(&on_close);
                         let id = action.id;
                         command_row_widget(
@@ -793,7 +794,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     )
                     .boxed()
             } else {
-                let run_store = store.clone();
+                let run_store = store;
                 let run_close = Rc::clone(&on_close);
                 let cmd = trimmed.clone();
                 Container::new()
@@ -824,7 +825,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                 .iter()
                 .enumerate()
                 .map(|(idx, entry)| {
-                    let run_store = store.clone();
+                    let run_store = store;
                     let run_close = Rc::clone(&on_close);
                     let cmd = entry.command.clone();
                     command_row_widget(
@@ -947,7 +948,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
 }
 
 /// Maps a [`CommandIcon`] to its Lucide glyph and semantic color in `CodeTheme`.
-fn icon_for(kind: CommandIcon, theme: &CodeTheme) -> (&'static aimer::StaticSvg, Color) {
+fn icon_for(kind: CommandIcon, theme: &CodeTheme) -> (&'static aimer::svg::StaticSvg, Color) {
     match kind {
         CommandIcon::Run => (Icons::PLAY, theme.marker),
         CommandIcon::Test => (Icons::FLASK_CONICAL, theme.success),

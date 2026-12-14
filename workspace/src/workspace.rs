@@ -359,7 +359,7 @@ impl Workspace {
         self.find.close(None);
         self.git_prompt.close();
         // The layouts of the text that was shown are of no more use.
-        aimer::trigger_gc();
+        aimer::text::trigger_gc();
     }
 
     /// Reads the folders that are open again, for what changed on disk.
@@ -809,7 +809,7 @@ impl Workspace {
         self.lsp.close(&closed.path);
         // The framework keeps the layouts of text it has drawn, and this document's will not be drawn
         // again. What is shown next is laid out afresh. It costs nothing when there is nothing to free.
-        aimer::trigger_gc();
+        aimer::text::trigger_gc();
         if self.active == Some(id) {
             self.active = self
                 .documents
@@ -1460,7 +1460,7 @@ impl Workspace {
 /// Registers the `rust-analyzer` flycheck hook on `store` and triggers an integrated `cargo check`
 /// whose output streams into the read-only Cargo output panel.
 pub fn run_cargo_check(store: &ProviderHandle<Workspace>, auto_navigate_first_error: bool) {
-    let hook_store = store.clone();
+    let hook_store = *store;
     let hook: Rc<dyn Fn(&FlycheckEvent)> = Rc::new(move |event| {
         let event = event.clone();
         let notify = notifier(&hook_store);
@@ -1477,7 +1477,7 @@ pub fn run_cargo_check(store: &ProviderHandle<Workspace>, auto_navigate_first_er
 /// What a document calls when it becomes changed or unchanged: it touches the workspace, which is how
 /// what shows the change (a tab, a row of the tree) is drawn again. It is not called on each keystroke.
 pub fn notifier(handle: &ProviderHandle<Workspace>) -> Rc<dyn Fn()> {
-    let handle = handle.clone();
+    let handle = *handle;
     let looking_again = Rc::new(std::cell::Cell::new(false));
     let waiting_for_fill = Rc::new(std::cell::Cell::new(false));
     Rc::new(move || {
@@ -1528,7 +1528,7 @@ fn look_again_later(
         waiting.set(false);
         return;
     };
-    let handle = handle.clone();
+    let handle = *handle;
     let sleeper = venus.clone();
     venus.spawn(async move {
         loop {
@@ -1578,7 +1578,7 @@ pub fn schedule_clear_file_activity(store: &ProviderHandle<Workspace>, seq: u64)
     let Some(venus) = Venus::current() else {
         return;
     };
-    let store = store.clone();
+    let store = *store;
     let sleeper = venus.clone();
     venus.spawn(async move {
         let _ = sleeper.sleep(FILE_ACTIVITY_DURATION).await;
@@ -1656,7 +1656,7 @@ pub fn refresh_status(handle: &ProviderHandle<Workspace>) {
     let Some(venus) = Venus::current() else {
         return;
     };
-    let handle = handle.clone();
+    let handle = *handle;
     let (root, prompt) = {
         let space = handle.read();
         (space.root.clone(), space.git_prompt())
@@ -1838,7 +1838,7 @@ pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
             }
         });
     }
-    crate::session::Session::keep(store.clone());
+    crate::session::Session::keep(*store);
     refresh_status(store);
     aimer::events::window::request_animation_frame();
 }

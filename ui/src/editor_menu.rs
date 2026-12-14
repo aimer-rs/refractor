@@ -60,7 +60,7 @@ impl Action {
     }
 
     /// The picture drawn before the row.
-    pub fn icon(self) -> &'static aimer::StaticSvg {
+    pub fn icon(self) -> &'static aimer::svg::StaticSvg {
         match self {
             Self::ShowContextActions => aimer::Icons::LIGHTBULB,
             Self::FindUsages => aimer::Icons::SEARCH,

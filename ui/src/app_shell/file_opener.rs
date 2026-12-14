@@ -48,7 +48,7 @@ impl State<FileOpener> for FileOpenerState {
     fn init_state(&mut self) {
         let store = ProviderHandle::<Workspace>::of(BuildContext::current().get());
 
-        let handler_store = store.clone();
+        let handler_store = store;
         self.registration = Some(file_open::register(move |paths: &[PathBuf]| {
             open(&handler_store, paths, false, Accept::Sources)
         }));
@@ -67,7 +67,7 @@ impl State<FileOpener> for FileOpenerState {
                     }
                 });
             }
-            Session::keep(store.clone());
+            Session::keep(store);
             // The server of a Cargo project reads it from the start, not from the first file that is opened.
             store.read().lsp().start();
             refresh_status(&store);
@@ -256,7 +256,8 @@ mod tests {
         use aimer::quiver::winit::event::{DeviceId, WindowEvent};
         use aimer::style::AnimatedTheme;
         use aimer::time::Duration;
-        use aimer::{AimerApp, HeadlessAimerApp, HeadlessOptions, Provider};
+        use aimer::{AimerApp, Provider};
+        use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
         use refractor_base::scratch::Scratch;
         use refractor_base::settings::Settings;
         use std::cell::RefCell;
@@ -309,7 +310,8 @@ mod tests {
                     .child(
                         Provider::new()
                             .create(Settings::default)
-                            .child(Provider::new().create(move || space.clone()).child(harness)),
+                            .create(move || space.clone())
+                            .child(harness),
                     )
                     .boxed();
                 let mut app = AimerApp::start_headless_with(
@@ -317,7 +319,7 @@ mod tests {
                     HeadlessOptions { size: PhysicalSize::new(1000, 600), scale_factor: 1.0 },
                 );
                 app.pump_frames(3);
-                let store = slot.borrow().clone().expect("the workspace was provided");
+                let store = (*slot.borrow()).expect("the workspace was provided");
                 Self { app, store, root, outside, _scratch: scratch }
             }
 

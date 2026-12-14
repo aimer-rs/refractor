@@ -20,10 +20,11 @@ use aimer::share::ShareRef;
 use aimer::style::{BorderRadius, LayoutSpacing, TextOverflow, Theme};
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
-    Key, ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView,
-    StatefulWidget, StatelessWidget, Text, Venus, Widget, ZeroSizedBox, list,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key, ProviderContext,
+    ProviderHandle, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, StatelessWidget, Venus, Widget,
+    ZeroSizedBox, list,
 };
+use aimer::text::Text;
 use refractor_base::image_file;
 use refractor_base::language::Language;
 use refractor_lsp::{Status, Summary};
@@ -733,7 +734,7 @@ impl State<TargetButton> for TargetButtonState {
                         if let GestureEvent::Tap { pointer } = event
                             && pointer.button == PointerButton::Primary
                         {
-                            show_target_menu(theme, pointer.pos, store.clone());
+                            show_target_menu(theme, pointer.pos, store);
                         }
                     })
                     .child(

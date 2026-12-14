@@ -5,7 +5,7 @@ edition.workspace = true
 description = "The open folder of Refractor: tabs, the file tree, git and language server state, shells and the saved session"
 
 [dependencies]
-aimer = { workspace = true, features = ["provider"] }
+aimer = { workspace = true, features = ["provider", "svg"] }
 ignore.workspace = true
 serde.workspace = true
 serde_json.workspace = true

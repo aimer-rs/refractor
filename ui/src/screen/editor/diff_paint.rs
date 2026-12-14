@@ -8,7 +8,8 @@ use std::sync::Arc;
 use aimer::canvas::{
     Canvas, FontFamily, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode,
 };
-use aimer::{Color, ResolvedSize, SvgDocument, Vec2d};
+use aimer::{Color, ResolvedSize, Vec2d};
+use aimer::svg::SvgDocument;
 
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_selection::DiffPos;

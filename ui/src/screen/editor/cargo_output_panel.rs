@@ -8,9 +8,10 @@ use aimer::style::{
     Theme,
 };
 use aimer::{
-    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons,
-    ProviderContext, ProviderHandle, Row, SizedBox, StatelessWidget, Text, Widget,
+    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons, ProviderContext,
+    ProviderHandle, Row, SizedBox, StatelessWidget, Widget,
 };
+use aimer::text::Text;
 
 use refractor_base::settings::Settings;
 use refractor_workspace::workspace::{Workspace, notifier, run_cargo_check};
@@ -51,7 +52,7 @@ impl StatelessWidget for CargoOutputPanel {
             (space.cargo_output().clone(), space.root.clone())
         };
 
-        let active_tab = cargo_tab(title, theme, store.clone());
+        let active_tab = cargo_tab(title, theme, store);
 
         let tab_bar = SizedBox::new()
             .width(Dimension::Percent(100.0))
@@ -65,11 +66,11 @@ impl StatelessWidget for CargoOutputPanel {
                             Expanded::new().child(SizedBox::new()).boxed(),
                             Container::new()
                                 .padding(pad(0, 4, 0, 4))
-                                .child(rerun_button(store.clone(), settings, theme))
+                                .child(rerun_button(store, settings, theme))
                                 .boxed(),
                             Container::new()
                                 .padding(pad(0, 8, 0, 0))
-                                .child(close_panel_button(store.clone(), theme))
+                                .child(close_panel_button(store, theme))
                                 .boxed(),
                         ]),
                 ),

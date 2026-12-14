@@ -17,12 +17,12 @@ use aimer::style::{
     BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, ContextMenu,
-    ContextMenuItem, ContextMenuShape, Dimension, Direction, Expanded, FocusNode, Icons, Key,
-    ProviderContext, ProviderHandle, Resizable, Row, ScrollAxis, ScrollBehavior, ScrollController,
-    Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, Text, Vec2d, Venus,
-    Widget, list,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, ContextMenu, ContextMenuItem,
+    ContextMenuShape, Dimension, Direction, Expanded, FocusNode, Icons, Key, ProviderContext, ProviderHandle, Resizable,
+    Row, ScrollAxis, ScrollBehavior, ScrollController, Scrollable, SizedBox, State, StateUpdater, StateView,
+    StatefulWidget, Vec2d, Venus, Widget, list,
 };
+use aimer::text::Text;
 
 use super::context_menu;
 use super::git_log_branches::{BRANCHES_PANE_WIDTH, branches_pane};
@@ -909,7 +909,8 @@ mod tests {
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::style::AnimatedTheme;
     use aimer::time::{Duration, Instant};
-    use aimer::{AimerApp, HeadlessOptions};
+    use aimer::AimerApp;
+    use aimer::quiver::HeadlessOptions;
 
     fn synthetic_items(count: usize) -> Rc<Vec<CommitListItem>> {
         let commits: Vec<LogCommit> = (0..count)
@@ -1017,7 +1018,7 @@ mod tests {
             app.pump_frames(1);
         }
         let elapsed = start.elapsed();
-        let stats = aimer::frame_stats::frame_breakdown();
+        let stats = aimer::quiver::frame_stats::frame_breakdown();
         eprintln!(
             "[BASELINE] 30 scroll steps over 400 commits: total={:.2}ms ({:.2}ms/frame) | frame_stats build_avg={:.2}ms (n={}) encode_avg={:.2}ms",
             elapsed.as_secs_f64() * 1000.0,

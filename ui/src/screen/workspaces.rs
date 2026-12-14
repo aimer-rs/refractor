@@ -20,10 +20,12 @@ use aimer::style::{
     TextAlign, TextOverflow, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
-    FocusNode, Icons, ProviderHandle, Row, Scrollable, Shortcuts, SizedBox, State, StateUpdater,
-    StateView, StatefulWidget, StaticSvg, Text, Venus, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FocusNode, Icons,
+    ProviderHandle, Row, Scrollable, Shortcuts, SizedBox, State, StateUpdater, StateView, StatefulWidget, Venus, Widget,
+    ZeroSizedBox,
 };
+use aimer::svg::StaticSvg;
+use aimer::text::Text;
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;
@@ -241,9 +243,9 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
             );
 
         // Quick action cards: Open…, Clone from Git…, New File.
-        let open_store = store.clone();
+        let open_store = store;
         let open_card = action_card(Icons::FOLDER_OPEN, "Open\u{2026}", theme, move || {
-            let store = open_store.clone();
+            let store = open_store;
             let Some(venus) = Venus::current() else {
                 return;
             };
@@ -266,9 +268,9 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
             move || this.set_state(|state| state.toggle_clone()),
         );
 
-        let new_file_store = store.clone();
+        let new_file_store = store;
         let new_file_card = action_card(Icons::PLUS, "New File", theme, move || {
-            let store = new_file_store.clone();
+            let store = new_file_store;
             let Some(venus) = Venus::current() else {
                 return;
             };
@@ -336,7 +338,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                 .enumerate()
                 .map(|(idx, entry)| {
                     let selected = idx == this.selected;
-                    let open_store = store.clone();
+                    let open_store = store;
                     let open_path = entry.path.clone();
                     let remove_path = entry.path.clone();
                     WorkspaceRow::new(
@@ -385,7 +387,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                 this.set_state(|state| state.step_selection(-1));
             })
             .bind_str("Enter", move || {
-                let store = enter_store.clone();
+                let store = enter_store;
                 this.set_state(move |state| {
                     if state.clone_open {
                         return;
@@ -722,7 +724,7 @@ fn clone_bar(
                 return;
             };
             let updater = start_updater.clone();
-            let store = start_store.clone();
+            let store = start_store;
             venus.spawn(async move {
                 let Ok(Some(picked)) = FilePicker::new()
                     .title("Choose Clone Destination")

@@ -3,7 +3,8 @@ use crate::components::rule;
 use crate::fonts;
 use crate::theme::CodeTheme;
 use aimer::style::LayoutSpacing;
-use aimer::{BoxAlignment, Column, Container, Expanded, FontWeight, Row, Text, Widget};
+use aimer::{BoxAlignment, Column, Container, Expanded, FontWeight, Row, Widget};
+use aimer::text::Text;
 
 /// The heading at the top of a settings category page.
 pub fn section_heading(title: &'static str, theme: CodeTheme) -> impl Widget {

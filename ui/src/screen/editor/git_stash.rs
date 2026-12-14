@@ -197,7 +197,7 @@ fn run(
         refresh_git_panel(store);
         return;
     };
-    let (prompt, store) = (Rc::clone(prompt), store.clone());
+    let (prompt, store) = (Rc::clone(prompt), *store);
     let blocking = venus.clone();
     venus.spawn(async move {
         let result = blocking.spawn_blocking(job).await;

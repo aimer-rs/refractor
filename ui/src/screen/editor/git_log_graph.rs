@@ -14,9 +14,8 @@ use aimer::canvas::{
 use aimer::events::pointer::PointerButton;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
-use aimer::{
-    CanvasPainter, Color, CustomPaint, Dimension, ResolvedSize, SvgDocument, Vec2d, Widget,
-};
+use aimer::{CanvasPainter, Color, CustomPaint, Dimension, ResolvedSize, Vec2d, Widget};
+use aimer::svg::SvgDocument;
 
 use refractor_git::log::{LogCommit, RefKind};
 use refractor_git::log_graph::GraphRow;

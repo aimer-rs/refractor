@@ -18,10 +18,10 @@ use aimer::share::{RcProjectExt, ShareRef, Shared};
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, ChildBuilder, Color, Column, Expanded, FocusNode, Key,
-    ProviderContext, ProviderHandle, Row as Line, State, StateUpdater, StateView, StatefulWidget,
-    Text, Widget, list,
+    AnyWidget, BoxAlignment, BuildContext, ChildBuilder, Color, Column, Expanded, FocusNode, Key, ProviderContext,
+    ProviderHandle, Row as Line, State, StateUpdater, StateView, StatefulWidget, Widget, list,
 };
+use aimer::text::Text;
 use refractor_base::tree::Row;
 use refractor_git::Change;
 use refractor_workspace::tree_ops;
@@ -247,7 +247,7 @@ impl State<FileRow> for FileRowState {
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
-        let target_store = store.clone();
+
         let root = store.read().root.clone();
         let dest_dir = tree_ops::target_dir(&root, Some((&this.row.path, this.row.is_dir)));
         let drop_timer = this.auto_expand.as_share_ref();
@@ -268,7 +268,7 @@ impl State<FileRow> for FileRowState {
         );
 
         // `TreeRowInteraction` sits outside `DragTarget` and `DragDim` so hover/opacity rebuilds never replace the captured drag element.
-        let header = || FileRow::header(target_store, target_row, theme, tap_focus, target);
+        let header = || FileRow::header(store, target_row, theme, tap_focus, target);
 
         if this.row.is_dir {
             Column::new()
@@ -326,7 +326,7 @@ impl FileRow {
                 )
             }
         });
-        let drop_store = store.clone();
+        let drop_store = store;
         let hover_timer = drop_timer.clone();
         let hovered = updater.read_state().hovered;
         let drop_path = dest_dir.clone();
@@ -344,11 +344,11 @@ impl FileRow {
             .child(move |drop_state: DragTargetState| {
                 let (row, store, hover_timer, chevron_controller) = (
                     row.clone(),
-                    store.clone(),
+                    store,
                     hover_timer.clone(),
                     chevron_controller.clone(),
                 );
-                let (zone_dir, zone_store) = (dest_dir.clone(), store.clone());
+                let (zone_dir, zone_store) = (dest_dir.clone(), store);
                 // Files dragged in from another application are copied into the folder of this row, or the one of the file's: the row
                 // is lit as it is for a row of the tree dragged onto it.
                 DropZone::new()
@@ -359,7 +359,7 @@ impl FileRow {
                         let drop_highlight =
                             (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered;
                         if row.is_dir && !row.expanded && drop_highlight {
-                            hover_timer.arm(row.path.clone(), store.clone());
+                            hover_timer.arm(row.path.clone(), store);
                         } else {
                             hover_timer.cancel();
                         }
@@ -444,10 +444,10 @@ impl FileRow {
     where
         W: Widget + 'static,
     {
-        let drag_store = store.clone();
+        let drag_store = store;
         TreeRowInteraction::new(
             {
-                let store = store.clone();
+                let store = store;
                 let row = row.clone();
                 move || {
                     let space = store.read();
@@ -477,7 +477,7 @@ impl FileRow {
                 });
             },
             {
-                let store = store.clone();
+                let store = store;
                 let value = focus_node.clone();
                 let row = row.clone();
                 move || {
@@ -505,7 +505,7 @@ impl FileRow {
                 }
             },
             {
-                let store = store.clone();
+                let store = store;
 
                 move |pos| {
                     super::file_tree::request_tree_focus(&focus_node);
@@ -513,7 +513,7 @@ impl FileRow {
                     store.update(|space| {
                         space.ensure_selected_for_context_menu(target.0.clone(), target.1)
                     });
-                    show_tree_menu(theme, pos, Some(target), store.clone());
+                    show_tree_menu(theme, pos, Some(target), store);
                 }
             },
             dragged_child,
@@ -530,10 +530,8 @@ mod tests {
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
     use aimer::time::Duration;
-    use aimer::{
-        AimerApp, Column, Container, Dimension, HeadlessOptions, ScrollController, Scrollable,
-        SizedBox,
-    };
+    use aimer::{AimerApp, Column, Container, Dimension, ScrollController, Scrollable, SizedBox};
+    use aimer::quiver::HeadlessOptions;
     use std::cell::RefCell;
 
     #[derive(Clone, StatefulWidget)]
@@ -847,7 +845,7 @@ mod tests {
         use aimer::style::AnimatedTheme;
         use refractor_base::scratch::Scratch;
 
-        fn collapse_height<W: Widget + 'static>(app: &aimer::HeadlessAimerApp<W>) -> Option<f32> {
+        fn collapse_height<W: Widget + 'static>(app: &aimer::quiver::HeadlessAimerApp<W>) -> Option<f32> {
             app.interaction_rects()
                 .into_iter()
                 .find_map(|(name, rect)| {
@@ -883,7 +881,7 @@ mod tests {
         );
         app.pump_frames(2);
 
-        let click_folder = |app: &mut aimer::HeadlessAimerApp<_>| {
+        let click_folder = |app: &mut aimer::quiver::HeadlessAimerApp<_>| {
             let device_id = DeviceId::dummy();
             // HEADER_HEIGHT is 38, top_pad is 2, so row 0 ("src") spans y = 40..64.
             app.send_window_event(WindowEvent::CursorMoved {

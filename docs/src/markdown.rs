@@ -6,11 +6,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use aimer::input::input::SpanStyle;
+use aimer::markdown::{MarkdownLivePreview, MarkdownTheme, MarkdownViewer};
 use aimer::style::{FontWeight, LayoutSpacing, TextDecoration, TextStyle};
-use aimer::{
-    AnyWidget, Color, Container, MarkdownLivePreview, MarkdownTheme, MarkdownViewer, Scrollable,
-    Widget,
-};
+use aimer::{AnyWidget, Color, Container, Scrollable, Widget};
 
 use crate::doc_comments::DocLink;
 use crate::fonts;
@@ -310,7 +308,9 @@ mod tests {
     fn inline_code_in_a_doc_comment_is_a_small_pink_chip_that_sits_on_the_glyphs() {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let chip = doc_theme(mode).inline_code;
-            let size = chip.font_size.expect("inline code has a size of its own");
+            let size = chip
+                .font_size
+                .expect("inline code has a size of its own");
             assert!(size < BODY_SIZE, "smaller than the prose around it: {size}");
             assert!(size + 2 >= BODY_SIZE, "only slightly smaller: {size}");
             assert_eq!(
@@ -319,12 +319,19 @@ mod tests {
                 "the pink of the app, as a tint the text reads on"
             );
             // Faint: at 0.2 the pink was a block the words sat in, and at this it is a tint that sets them apart.
-            assert!((0.05..=0.14).contains(&INLINE_CODE_TINT), "{INLINE_CODE_TINT}");
-            let inset = chip.background_inset.expect("trimmed, so it is not the whole line");
+            assert!(
+                (0.05..=0.14).contains(&INLINE_CODE_TINT),
+                "{INLINE_CODE_TINT}"
+            );
+            let inset = chip
+                .background_inset
+                .expect("trimmed, so it is not the whole line");
             assert!(inset > 0.0 && inset == INLINE_CODE_INSET, "{inset}");
             // The glyphs have room inside the chip at the left and at the right, but not so much that it reaches the next word: the
             // space between words, at the size of the prose, is wider than what the chip takes of it at both of its ends.
-            let outset = chip.background_outset.expect("room beside the glyphs");
+            let outset = chip
+                .background_outset
+                .expect("room beside the glyphs");
             assert!(outset > 0.0 && outset == INLINE_CODE_OUTSET, "{outset}");
             assert!(outset * 2.0 < BODY_SIZE as f32 * 0.5, "{outset}");
             // The hover card is the same text in a card.
@@ -335,23 +342,43 @@ mod tests {
     /// Pink is red over blue over green; muted is a small spread between the strongest and the weakest of the three.
     fn pink_and_chroma(color: Color) -> (bool, u8) {
         let (red, green, blue, _) = color.to_rgba();
-        (red > blue && blue > green, red.max(green).max(blue) - red.min(green).min(blue))
+        (
+            red > blue && blue > green,
+            red.max(green).max(blue) - red.min(green).min(blue),
+        )
     }
 
     #[test]
     fn the_code_of_a_card_is_plain_and_that_of_a_doc_comment_in_the_editor_is_still_in_its_panel() {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let card = hover_theme(mode);
-            assert_eq!(card.code_background, Color::Transparent, "{mode:?}: no panel behind the code of a card");
+            assert_eq!(
+                card.code_background,
+                Color::Transparent,
+                "{mode:?}: no panel behind the code of a card"
+            );
             assert!(!card.code_header, "{mode:?}: and no header on it");
             // What the name is starts where the words do, and has no room of its own: the blocks of a card are set apart by the space
             // between blocks, and room at the top and the bottom of each is added to it, which made the path and the signature far apart.
-            let room = card.code_padding.expect("a card says how much room its code has");
-            assert_eq!(room, LayoutSpacing::all(0_u32), "{mode:?}: flush with the words, and nothing above or below");
-            assert!(doc_theme(mode).code_padding.is_none(), "{mode:?}: a doc comment has the usual room");
+            let room = card
+                .code_padding
+                .expect("a card says how much room its code has");
+            assert_eq!(
+                room,
+                LayoutSpacing::all(0_u32),
+                "{mode:?}: flush with the words, and nothing above or below"
+            );
+            assert!(
+                doc_theme(mode).code_padding.is_none(),
+                "{mode:?}: a doc comment has the usual room"
+            );
             // The rest of the card is the doc comment's: the same words, the same code, the same chips.
             let doc = doc_theme(mode);
-            assert_ne!(doc.code_background, Color::Transparent, "{mode:?}: a doc comment keeps its panel");
+            assert_ne!(
+                doc.code_background,
+                Color::Transparent,
+                "{mode:?}: a doc comment keeps its panel"
+            );
             assert_eq!(card.body.color, doc.body.color);
             assert_eq!(card.code_block.color, doc.code_block.color);
             assert_eq!(card.rule_color, doc.rule_color);
@@ -361,7 +388,8 @@ mod tests {
     }
 
     #[test]
-    fn a_doc_comment_is_a_muted_pink_grey_and_a_link_in_it_is_the_same_a_step_brighter_and_underlined_under_the_pointer() {
+    fn a_doc_comment_is_a_muted_pink_grey_and_a_link_in_it_is_the_same_a_step_brighter_and_underlined_under_the_pointer()
+     {
         // How bright a color is to the eye, from 0 to 255.
         let light = |color: Color| {
             let (red, green, blue, _) = color.to_rgba();
@@ -371,23 +399,48 @@ mod tests {
             let theme = doc_theme(mode);
             let prose = theme.body.color;
             let (is_pink, chroma) = pink_and_chroma(prose);
-            assert!(is_pink, "{mode:?}: the prose leans to pink, not green: {prose:?}");
-            assert!(chroma <= 60, "{mode:?}: and is muted, a grey with a tint and not a pink: {chroma}");
+            assert!(
+                is_pink,
+                "{mode:?}: the prose leans to pink, not green: {prose:?}"
+            );
+            assert!(
+                chroma <= 60,
+                "{mode:?}: and is muted, a grey with a tint and not a pink: {chroma}"
+            );
             // A link is the prose with more of the page's contrast, brighter on the dark page and darker on the light one: the same
             // muted pink-grey, a step on, and not another color.
             let link = theme.link.color.expect("a link has a color");
             let (link_is_pink, link_chroma) = pink_and_chroma(link);
-            assert!(link_is_pink, "{mode:?}: a link keeps the tint of the prose: {link:?}");
-            assert!(link_chroma <= 60, "{mode:?}: and is as muted: {link_chroma}");
+            assert!(
+                link_is_pink,
+                "{mode:?}: a link keeps the tint of the prose: {link:?}"
+            );
+            assert!(
+                link_chroma <= 60,
+                "{mode:?}: and is as muted: {link_chroma}"
+            );
             let step = (light(link) - light(prose)) * towards;
-            assert!((15..=70).contains(&step), "{mode:?}: a step brighter, and no more than that: {step}");
+            assert!(
+                (15..=70).contains(&step),
+                "{mode:?}: a step brighter, and no more than that: {step}"
+            );
             // It has an underline, which is drawn when the pointer is on it and not before.
-            assert_eq!(theme.link.text_decoration, Some(TextDecoration::Underline), "{mode:?}");
-            assert!(theme.link_decoration_on_hover, "{mode:?}: the underline waits for the pointer");
+            assert_eq!(
+                theme.link.text_decoration,
+                Some(TextDecoration::Underline),
+                "{mode:?}"
+            );
+            assert!(
+                theme.link_decoration_on_hover,
+                "{mode:?}: the underline waits for the pointer"
+            );
             // Under the pointer it goes one step on, and is not the blue of the framework's links.
             let hover = theme.link_hover_color;
             assert!(pink_and_chroma(hover).0, "{mode:?}: {hover:?}");
-            assert!((light(hover) - light(link)) * towards >= 10, "{mode:?}: brighter again under the pointer");
+            assert!(
+                (light(hover) - light(link)) * towards >= 10,
+                "{mode:?}: brighter again under the pointer"
+            );
             // Everything that follows the color of the prose.
             assert_eq!(doc_color(mode), prose);
             assert_eq!(theme.code_block.color, prose);

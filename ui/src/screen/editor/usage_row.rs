@@ -11,9 +11,10 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::share::ShareRef;
 use aimer::style::{BorderRadius, LayoutSpacing, TextAlign, TextOverflow};
 use aimer::{
-    BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, ProviderHandle, RichText,
-    Row as Line, SizedBox, State, StateUpdater, StateView, StatefulWidget, Text, TextSpan, Widget,
+    BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, ProviderHandle, Row as Line, SizedBox, State,
+    StateUpdater, StateView, StatefulWidget, Widget,
 };
+use aimer::text::{RichText, Text, TextSpan};
 use std::rc::Rc;
 
 /// One place of the list of usages: the file, the line number and the line of code, as a button that goes there. The row that is chosen
@@ -111,7 +112,7 @@ impl State<UsageRowView> for UsageRowViewState {
         let _changes = this.changes;
         let (theme, index) = (this.theme, this.row.index);
         let (number, pieces) = (this.row.number, this.row.pieces.clone());
-        let (store, usages) = (this.store.clone(), Rc::clone(&this.usages));
+        let (store, usages) = (this.store, Rc::clone(&this.usages));
         let name = this.row.place.path.file_name().map_or_else(
             || this.row.file.to_string(),
             |name| name.to_string_lossy().into_owned(),

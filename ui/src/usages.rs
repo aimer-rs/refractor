@@ -17,7 +17,8 @@ use aimer::events::element::NamedKey;
 use aimer::input::TextEditingController;
 use aimer::input::input::{FieldSpot, LineLabel, TextSnapshot};
 use aimer::share::{ShareRef, Shared};
-use aimer::{Color, ScrollController, SpanStyle, Venus};
+use aimer::{Color, ScrollController, Venus};
+use aimer::text::SpanStyle;
 
 use self::spans::spans;
 use refractor_base::redraw::Redraw;

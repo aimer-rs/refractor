@@ -7,10 +7,11 @@ use aimer::input::button::Button;
 use aimer::modal::{Modal, ModalHandle, ModalScope};
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme};
 use aimer::{
-    Alignment, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded, FontWeight,
-    Icons, ProviderContext, ProviderHandle, Row, Shortcuts, State, StateUpdater, StateView,
-    StatefulWidget, Text, Widget, ZeroSizedBox,
+    Alignment, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded, FontWeight, Icons,
+    ProviderContext, ProviderHandle, Row, Shortcuts, State, StateUpdater, StateView, StatefulWidget, Widget,
+    ZeroSizedBox,
 };
+use aimer::text::Text;
 
 use refractor_workspace::workspace::{PendingTerminalClose, Workspace};
 use crate::components::icon::icon;
@@ -153,14 +154,13 @@ impl State<TerminalCloseDialog> for TerminalCloseDialogState {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
         if this.store.is_none() {
-            let captured = store.clone();
-            this.set_state(|state| state.store = Some(captured));
+            this.set_state(move |state| state.store = Some(store));
         }
 
         let detail = confirmation_detail(this.pending.process_name.as_deref());
-        let cancel_store = store.clone();
-        let close_btn_store = store.clone();
-        let confirm_store = store.clone();
+        let cancel_store = store;
+        let close_btn_store = store;
+        let confirm_store = store;
         let enter_store = store;
 
         let header = Row::new()

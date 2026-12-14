@@ -17,10 +17,10 @@ use aimer::style::{
     TextOverflow, Theme,
 };
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
-    Icons, ProviderContext, ProviderHandle, Row, Scrollable, SizedBox, StatelessWidget, Text,
-    Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons,
+    ProviderContext, ProviderHandle, Row, Scrollable, SizedBox, StatelessWidget, Widget, ZeroSizedBox,
 };
+use aimer::text::Text;
 use refractor_lsp::{FileProblems, Problem, ProjectProblem, Status, Summary, Weight};
 use refractor_workspace::workspace::{ProblemsTab, Workspace, notifier};
 
@@ -34,7 +34,7 @@ pub const PANEL_MIN: f32 = 90.0;
 pub const PANEL_MAX: f32 = 640.0;
 
 /// The icon and the color a weight is drawn in.
-fn mark_of(weight: Weight, theme: &CodeTheme) -> (&'static aimer::StaticSvg, Color) {
+fn mark_of(weight: Weight, theme: &CodeTheme) -> (&'static aimer::svg::StaticSvg, Color) {
     match weight {
         Weight::Error => (Icons::CIRCLE_X, theme.warning),
         Weight::Warning => (Icons::TRIANGLE_ALERT, theme.caution),
@@ -163,7 +163,7 @@ impl StatelessWidget for ProblemsPanel {
                 active_tab == ProblemsTab::File,
                 ProblemsTab::File,
                 theme,
-                store.clone(),
+                store,
             )
             .notype(),
             scope_tab(
@@ -172,7 +172,7 @@ impl StatelessWidget for ProblemsPanel {
                 active_tab == ProblemsTab::Project,
                 ProblemsTab::Project,
                 theme,
-                store.clone(),
+                store,
             )
             .notype(),
         ];

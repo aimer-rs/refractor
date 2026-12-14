@@ -6,7 +6,9 @@
 //! are left and not a trip to the server. Where the server cannot be asked, the keywords of the language are what
 //! is offered.
 
-use super::call::Call;
+use crate::syntax::SyntaxHighlighter;
+use super::call::{Brackets, Call};
+use super::generics::Generics;
 use super::keywords::rust_keywords;
 use super::menu::{CompletionDoc, Menu, MenuCell};
 use super::rank::rank;
@@ -18,7 +20,7 @@ use aimer::events::element::NamedKey;
 use aimer::input::input::TextSnapshot;
 use aimer::input::{TextEditingController, TextEditingValue};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -89,6 +91,8 @@ pub struct Completer {
     generation: Cell<u64>,
     /// The label and text of the item to choose again, and the generation of the answer it is to be chosen in.
     moved_to: RefCell<Option<(u64, String, String)>>,
+    /// The parse of the text, which says how a word is used. It is set once, where the document has one.
+    syntax: OnceCell<SyntaxHighlighter>,
     me: Weak<Completer>,
 }
 
@@ -135,9 +139,16 @@ impl Completer {
                 serials: Cell::new(0),
                 generation: Cell::new(0),
                 moved_to: RefCell::new(None),
+                syntax: OnceCell::new(),
                 me: me.clone(),
             }
         })
+    }
+
+    /// Gives the parse of the document's text, with which a generic type is completed with its angle brackets.
+    /// The first that is given is kept.
+    pub fn set_syntax(&self, syntax: SyntaxHighlighter) {
+        let _ = self.syntax.set(syntax);
     }
 
     /// What a word and a comment are in the language of the document.
@@ -559,10 +570,10 @@ impl Completer {
             .filter(|(range, _)| range.end <= start)
             .map(|(range, text)| (range.clone(), text.as_str()))
             .collect();
-        // A function is called: its brackets are put after it, and the caret goes into them where there is an argument to type.
-        let snapshot = self.controller.snapshot();
-        let call = Call::brackets(item, snapshot.byte_at(caret), &line_start(&snapshot, start));
-        let text: Cow<str> = match call {
+        // A function is called and a generic type is given its arguments: the brackets are put after the name, and the
+        // caret goes into them where there is something to type.
+        let added = self.brackets(item, start, caret);
+        let text: Cow<str> = match added {
             Some(brackets) => Cow::Owned(format!("{}{}", item.edit.text, brackets.pair)),
             None => Cow::Borrowed(item.edit.text.as_str()),
         };
@@ -575,13 +586,13 @@ impl Completer {
             self.controller
                 .replace_range(start..caret, &text);
         }
-        if call.is_some_and(|brackets| brackets.caret_inside) {
+        if added.is_some_and(|brackets| brackets.caret_inside) {
             // Between the brackets: the edit left the caret after them, which are the last two bytes of the word.
             let end = self.controller.value().selection().range().end;
             self.controller.select_bytes(end - 1, end - 1);
         }
         // A snippet leaves the caret where there is something to type, and what can go there is asked for at once.
-        let inside = item.edit.caret.filter(|&at| call.is_none() && at <= text.len());
+        let inside = item.edit.caret.filter(|&at| added.is_none() && at <= text.len());
         if let Some(at) = inside {
             let end = self.controller.value().selection().range().end;
             let at = end - (text.len() - at);
@@ -626,14 +637,28 @@ impl Completer {
     }
 
     /// Whether putting `item` in place of `word` (starting at `start`) would do nothing: it is the word,
-    /// has no extra or unresolved edits, and would not add the brackets of a call.
+    /// has no extra or unresolved edits, and would not add brackets.
     fn changes_nothing(&self, item: &Item, word: &str, start: usize) -> bool {
         if item.edit.text != word || !item.edit.extra.is_empty() || item.resolve.is_some() {
             return false;
         }
         let caret = self.controller.value().selection().range().end;
+        self.brackets(item, start, caret).is_none()
+    }
+
+    /// The brackets that `item`, put in the place of the word from `start` to `caret`, is followed by: those of a call, or
+    /// those of a generic type where the word is used as one.
+    fn brackets(&self, item: &Item, start: usize, caret: usize) -> Option<Brackets> {
         let snapshot = self.controller.snapshot();
-        Call::brackets(item, snapshot.byte_at(caret), &line_start(&snapshot, start)).is_none()
+        let next = snapshot.byte_at(caret);
+        Call::brackets(item, next, &line_start(&snapshot, start)).or_else(|| {
+            // What the server describes an item as is read first: it costs a look at a few words, and the parse more.
+            let brackets = Generics::brackets(item, next).filter(|_| self.language == Language::Rust)?;
+            self.syntax
+                .get()?
+                .is_type_name_at(&snapshot, start)
+                .then_some(brackets)
+        })
     }
 }
 

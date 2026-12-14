@@ -6,10 +6,8 @@ use crate::theme::CodeTheme;
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Color, Column, Container, Dimension, Row, SizedBox,
-    StatelessWidget, Text, Widget,
-};
+use aimer::{BoxAlignment, BuildContext, Color, Column, Container, Dimension, Row, SizedBox, StatelessWidget, Widget};
+use aimer::text::Text;
 use std::rc::Rc;
 
 /// The category navigation rail on the left side of the settings screen.

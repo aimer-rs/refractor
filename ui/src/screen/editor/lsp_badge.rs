@@ -18,10 +18,12 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, TextAlign, Theme};
 use aimer::time::{Duration, Instant};
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Positioned,
-    ProviderContext, ProviderHandle, Row, SizedBox, Stack, State as WidgetState, StateUpdater,
-    StateView, StatefulWidget, StatelessWidget, StaticSvg, Text, Venus, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Positioned, ProviderContext, ProviderHandle,
+    Row, SizedBox, Stack, State as WidgetState, StateUpdater, StateView, StatefulWidget, StatelessWidget, Venus, Widget,
+    ZeroSizedBox,
 };
+use aimer::svg::StaticSvg;
+use aimer::text::Text;
 use refractor_lsp::{Status, Summary};
 use refractor_workspace::workspace::{
     FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
@@ -749,7 +751,7 @@ impl WidgetState<AnimatedMark> for AnimatedMarkState {
             let child: AnyWidget = if slot.exiting {
                 card(segment, width, &theme, false)
             } else {
-                let click_store = store.clone();
+                let click_store = store;
                 let click_hover = this.clone();
                 let enter = this.clone();
                 let exit = this.clone();
