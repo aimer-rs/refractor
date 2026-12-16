@@ -1,5 +1,6 @@
-//! Detection of target-related `#[cfg(...)]` lines in Rust files and discovery of installed `rustup` targets.
+//! Detection of target and feature `#[cfg(...)]` lines in Rust files and discovery of installed `rustup` targets.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,21 +17,57 @@ const MAX_MULTILINE_CFG: usize = 16;
 /// Handles single-line and multi-line attributes while keeping the common non-attribute line
 /// O(1) with zero allocations.
 pub fn is_target_cfg_at(text: &TextSnapshot, line: usize) -> bool {
+    scan_line(text, line, |src| scan_leading_cfg(src, &mut |bytes, ident| is_target_predicate(&bytes[ident])))
+        == CfgScan::Found
+}
+
+/// The names that the `#[cfg(...)]` attributes starting `line` give as `feature = "name"`, in the
+/// order written and each once. Empty for every other line, which allocates nothing.
+pub fn cfg_features_at(text: &TextSnapshot, line: usize) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    scan_line(text, line, |src| {
+        // An attribute that goes on past its line is scanned again with the lines after it.
+        names.clear();
+        scan_leading_cfg(src, &mut |bytes, ident| {
+            if bytes[ident.clone()] == *b"feature"
+                && let Some(name) = string_value(bytes, ident.end)
+                && !names.iter().any(|known| known == name)
+            {
+                names.push(name.to_owned());
+            }
+            false
+        })
+    });
+    names
+}
+
+/// Runs `scan` on `line` of `text`, and again with the lines below it where an attribute is not closed on it.
+fn scan_line(text: &TextSnapshot, line: usize, mut scan: impl FnMut(&str) -> CfgScan) -> CfgScan {
     if line >= text.line_count() {
-        return false;
+        return CfgScan::NotFound;
     }
     let range = text.line_range(line);
-    let first = text.slice(range.clone());
-    match scan_leading_cfg(&first) {
-        CfgScan::FoundTarget => true,
-        CfgScan::NoTarget => false,
-        CfgScan::UnclosedCfg => {
-            let last_line = (line + MAX_MULTILINE_CFG).min(text.line_count().saturating_sub(1));
-            let end = text.line_range(last_line).end;
-            let multi = text.slice(range.start..end);
-            matches!(scan_leading_cfg(&multi), CfgScan::FoundTarget)
-        }
+    let found = scan(&text.slice(range.clone()));
+    if found != CfgScan::Unclosed {
+        return found;
     }
+    let last_line = (line + MAX_MULTILINE_CFG).min(text.line_count().saturating_sub(1));
+    scan(&text.slice(range.start..text.line_range(last_line).end))
+}
+
+/// The text of the `= "..."` that follows at `i`, if that is what follows and it is not empty.
+fn string_value(bytes: &[u8], i: usize) -> Option<&str> {
+    let i = skip_ascii_ws(bytes, i);
+    if bytes.get(i) != Some(&b'=') {
+        return None;
+    }
+    let i = skip_ascii_ws(bytes, i + 1);
+    if bytes.get(i) != Some(&b'"') {
+        return None;
+    }
+    let value = &bytes[i + 1..];
+    let end = value.iter().position(|&b| b == b'"')?;
+    std::str::from_utf8(&value[..end]).ok().filter(|name| !name.is_empty())
 }
 
 /// Whether `line` contains a leading target-related `#[cfg(...)]` or `#![cfg(...)]` attribute.
@@ -39,17 +76,20 @@ pub fn is_target_cfg_at(text: &TextSnapshot, line: usize) -> bool {
 /// attributes on the same line (e.g. `#[inline] #[cfg(unix)]`). Ignores comments, string
 /// literals, `#[cfg_attr(...)]`, and non-target predicates like `feature` or `test`.
 pub fn is_cfg_line(line: &str) -> bool {
-    matches!(scan_leading_cfg(line), CfgScan::FoundTarget)
+    scan_leading_cfg(line, &mut |bytes, ident| is_target_predicate(&bytes[ident])) == CfgScan::Found
 }
+
+/// Called with each identifier inside a `cfg(...)`, and says whether it is what was looked for.
+type Visit<'a> = dyn FnMut(&[u8], Range<usize>) -> bool + 'a;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CfgScan {
-    FoundTarget,
-    NoTarget,
-    UnclosedCfg,
+    Found,
+    NotFound,
+    Unclosed,
 }
 
-fn scan_leading_cfg(src: &str) -> CfgScan {
+fn scan_leading_cfg(src: &str, visit: &mut Visit<'_>) -> CfgScan {
     let bytes = src.as_bytes();
     let mut i = skip_ascii_ws(bytes, 0);
     // Scan leading attributes on the line; stop as soon as non-attribute tokens appear.
@@ -61,34 +101,26 @@ fn scan_leading_cfg(src: &str) -> CfgScan {
             i = skip_ascii_ws(bytes, i);
         }
         if i >= bytes.len() || bytes[i] != b'[' {
-            return CfgScan::NoTarget;
+            return CfgScan::NotFound;
         }
         i += 1;
         let name_start = skip_ascii_ws(bytes, i);
         if bytes[name_start..].starts_with(b"cfg") {
             let after_cfg = skip_ascii_ws(bytes, name_start + 3);
             if after_cfg < bytes.len() && bytes[after_cfg] == b'(' {
-                match scan_cfg_parens(bytes, after_cfg + 1) {
-                    ParenScan::FoundTarget => return CfgScan::FoundTarget,
-                    ParenScan::Unclosed => return CfgScan::UnclosedCfg,
-                    ParenScan::ClosedNoTarget(_) => {}
+                match scan_cfg_parens(bytes, after_cfg + 1, visit) {
+                    CfgScan::NotFound => {}
+                    found => return found,
                 }
             }
         }
         // Advance past the matching `]` to check any following attribute on the same line.
         let Some(end) = skip_bracket_body(bytes, name_start) else {
-            return CfgScan::NoTarget;
+            return CfgScan::NotFound;
         };
         i = skip_ascii_ws(bytes, end);
     }
-    CfgScan::NoTarget
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ParenScan {
-    FoundTarget,
-    ClosedNoTarget(usize),
-    Unclosed,
+    CfgScan::NotFound
 }
 
 /// Whether `ident` is a target-related `cfg` predicate (`unix`, `windows`, or `target_*`).
@@ -96,9 +128,9 @@ fn is_target_predicate(ident: &[u8]) -> bool {
     ident == b"unix" || ident == b"windows" || ident.starts_with(b"target_")
 }
 
-/// Scans inside `cfg(` up to its matching `)`, ignoring string literals and comments, to check
-/// whether any identifier predicate is target-related.
-fn scan_cfg_parens(bytes: &[u8], mut i: usize) -> ParenScan {
+/// Scans inside `cfg(` up to its matching `)`, ignoring string literals and comments, giving each
+/// identifier to `visit`.
+fn scan_cfg_parens(bytes: &[u8], mut i: usize, visit: &mut Visit<'_>) -> CfgScan {
     let mut depth = 1usize;
     let mut in_string = false;
     let mut escaped = false;
@@ -154,7 +186,7 @@ fn scan_cfg_parens(bytes: &[u8], mut i: usize) -> ParenScan {
                 depth -= 1;
                 i += 1;
                 if depth == 0 {
-                    return ParenScan::ClosedNoTarget(i);
+                    return CfgScan::NotFound;
                 }
             }
             b if b.is_ascii_alphabetic() || b == b'_' => {
@@ -163,8 +195,8 @@ fn scan_cfg_parens(bytes: &[u8], mut i: usize) -> ParenScan {
                 while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                     i += 1;
                 }
-                if is_target_predicate(&bytes[start..i]) {
-                    return ParenScan::FoundTarget;
+                if visit(bytes, start..i) {
+                    return CfgScan::Found;
                 }
             }
             _ => {
@@ -172,7 +204,7 @@ fn scan_cfg_parens(bytes: &[u8], mut i: usize) -> ParenScan {
             }
         }
     }
-    ParenScan::Unclosed
+    CfgScan::Unclosed
 }
 
 /// Skips ASCII whitespace starting at `i` and returns the next index.
@@ -301,6 +333,46 @@ pub fn parse_sysroot(stdout: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn features(source: &str, line: usize) -> Vec<String> {
+        cfg_features_at(&TextSnapshot::from_text(source), line)
+    }
+
+    #[test]
+    fn the_features_a_cfg_names_are_listed_in_the_order_written_and_once() {
+        assert_eq!(features("#[cfg(feature = \"a\")]", 0), ["a"]);
+        assert_eq!(features("\t# [ cfg ( feature=\"test-util\" ) ]\r\n", 0), ["test-util"]);
+        assert_eq!(features("#![cfg(not(feature = \"é\"))]", 0), ["é"]);
+        assert_eq!(
+            features("#[cfg(any(feature = \"b\", all(unix, feature = \"a\"), feature = \"b\"))]", 0),
+            ["b", "a"]
+        );
+        assert_eq!(features("#[inline] #[cfg(feature = \"a\")] #[cfg(feature = \"c\")]", 0), ["a", "c"]);
+        // Over several lines, with CRLF and no final line break.
+        assert_eq!(features("#[cfg(any(\r\n    feature = \"a\",\r\n    feature = \"b\"\r\n))]", 0), ["a", "b"]);
+    }
+
+    #[test]
+    fn what_only_looks_like_a_feature_is_not_one() {
+        for line in [
+            "",
+            "fn x() {}",
+            "// #[cfg(feature = \"a\")]",
+            "let s = \"#[cfg(feature = \\\"a\\\")]\";",
+            "#[cfg_attr(feature = \"a\", derive(Clone))]",
+            "#[cfg(target_feature = \"sse2\")]",
+            "#[cfg(test)]",
+            "#[cfg(feature)]",
+            "#[cfg(feature = \"\")]",
+            "#[cfg(any(/* feature = \"a\" */ unix))]",
+            "#[cfg(x = \"feature = \\\"a\\\"\")]",
+        ] {
+            assert!(features(line, 0).is_empty(), "{line}");
+        }
+        assert!(features("#[cfg(feature = \"a\")]", 1).is_empty(), "a line the text does not have");
+        let long = format!("#[cfg(any({}))]", "unix, ".repeat(20_000) + "feature = \"z\"");
+        assert_eq!(features(&long, 0), ["z"], "a very long line");
+    }
 
     #[test]
     fn the_sysroot_is_the_first_line_of_what_rustc_says() {

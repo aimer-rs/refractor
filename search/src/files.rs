@@ -3,13 +3,14 @@
 //! The folder is walked once, off the UI thread, into an index of the paths; what is typed after that only goes through
 //! the index, which is the cost of the names and not of the disk.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ignore::WalkBuilder;
 
-use super::Pattern;
+use super::{Pattern, Scope};
 
 /// A file that fits what was typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +74,9 @@ impl Entry {
 pub struct FileIndex {
     root: PathBuf,
     entries: Vec<Entry>,
+    /// The folders that were walked, relative to the root and written with `/`, to tell a folder that is there from a name that is
+    /// not one without going through the files.
+    folders: HashSet<String>,
     truncated: bool,
 }
 
@@ -85,6 +89,7 @@ impl FileIndex {
         let mut index = Self {
             root: root.to_path_buf(),
             entries: Vec::new(),
+            folders: HashSet::new(),
             truncated: false,
         };
         let walk = WalkBuilder::new(root)
@@ -94,27 +99,35 @@ impl FileIndex {
         for entry in walk {
             if cancel.load(Ordering::Relaxed) {
                 index.entries.clear();
+                index.folders.clear();
                 return index;
             }
             let Ok(entry) = entry else { continue };
-            if !entry
-                .file_type()
-                .is_some_and(|kind| kind.is_file())
-            {
+            let Some(kind) = entry.file_type() else {
+                continue;
+            };
+            if !kind.is_file() && !kind.is_dir() {
                 continue;
             }
             let Ok(relative) = entry.path().strip_prefix(root) else {
                 continue;
             };
-            if index.entries.len() >= limit {
-                index.truncated = true;
-                break;
-            }
             let relative = relative
                 .components()
                 .map(|part| part.as_os_str().to_string_lossy())
                 .collect::<Vec<_>>()
                 .join("/");
+            if kind.is_dir() {
+                // The root itself is the walk's first entry, and has no name relative to itself.
+                if !relative.is_empty() {
+                    index.folders.insert(relative);
+                }
+                continue;
+            }
+            if index.entries.len() >= limit {
+                index.truncated = true;
+                break;
+            }
             let name_start = relative.rfind('/').map_or(0, |slash| slash + 1);
             index.entries.push(Entry {
                 relative,
@@ -139,12 +152,31 @@ impl FileIndex {
     /// The files that fit `pattern`, the best first, at most `limit`. The letters are those of the name of the file, or
     /// of the whole path when the pattern has a `/`, which is how a folder is named. Nothing is found for no letters.
     pub fn find(&self, pattern: &Pattern, limit: usize) -> Vec<FileHit> {
-        if pattern.is_empty() {
+        self.find_in(pattern, &Scope::Everywhere, limit)
+    }
+
+    /// Whether the folder of `scope` was walked: every folder is there for [`Scope::Everywhere`], and none for
+    /// [`Scope::Nowhere`]. A folder that the ignore files leave out was not walked, and is not there.
+    pub fn has_folder(&self, scope: &Scope) -> bool {
+        match scope {
+            Scope::Everywhere => true,
+            Scope::Folder(folder) => self.folders.contains(folder),
+            Scope::Nowhere => false,
+        }
+    }
+
+    /// Like [`FileIndex::find`], for the files that are in the folder of `scope`. The folder is looked at before the name, so
+    /// that what is left out costs no more than a comparison of the start of its path, and the limit counts what is in it.
+    pub fn find_in(&self, pattern: &Pattern, scope: &Scope, limit: usize) -> Vec<FileHit> {
+        if pattern.is_empty() || *scope == Scope::Nowhere {
             return Vec::new();
         }
         let by_path = pattern.has('/');
         let mut fits: Vec<(i32, usize, Vec<Range<usize>>)> = Vec::new();
         for (at, entry) in self.entries.iter().enumerate() {
+            if !scope.contains(&entry.relative) {
+                continue;
+            }
             let text = if by_path {
                 entry.relative.as_str()
             } else {

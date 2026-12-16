@@ -14,7 +14,7 @@ use self::sidebar::SettingsSidebar;
 use self::stepper::Stepper;
 use crate::components::pad::pad;
 use crate::components::rule;
-use refractor_base::settings::{AutoSave, Formatter, LinkedErrorVisual, Settings, ThemeMode};
+use refractor_base::settings::{AutoSave, Formatter, LinkedErrorVisual, Settings, TestRunner, ThemeMode};
 use crate::theme::CodeTheme;
 use aimer::style::Theme;
 use aimer::{
@@ -31,7 +31,6 @@ pub(self) enum SettingsSection {
     Editor,
     Saving,
     Rust,
-    Cargo,
     Appearance,
     LanguageServers,
 }
@@ -42,7 +41,6 @@ impl SettingsSection {
         SettingsSection::Editor,
         SettingsSection::Saving,
         SettingsSection::Rust,
-        SettingsSection::Cargo,
         SettingsSection::Appearance,
         // SettingsSection::LanguageServers,
     ];
@@ -52,7 +50,6 @@ impl SettingsSection {
             SettingsSection::Editor => "Editor",
             SettingsSection::Saving => "Saving",
             SettingsSection::Rust => "Rust",
-            SettingsSection::Cargo => "Cargo",
             SettingsSection::Appearance => "Appearance",
             SettingsSection::LanguageServers => "Language Servers",
         }
@@ -63,7 +60,6 @@ impl SettingsSection {
             SettingsSection::Editor => Icons::CODE,
             SettingsSection::Saving => Icons::SAVE,
             SettingsSection::Rust => Icons::WRENCH,
-            SettingsSection::Cargo => Icons::PACKAGE,
             SettingsSection::Appearance => Icons::PALETTE,
             SettingsSection::LanguageServers => Icons::CPU,
         }
@@ -135,7 +131,6 @@ fn section_content(section: SettingsSection, ctx: &BuildContext, theme: CodeThem
         SettingsSection::Editor => editor_rows(ctx, store, theme),
         SettingsSection::Saving => saving_rows(ctx, store, theme),
         SettingsSection::Rust => rust_rows(ctx, store, theme),
-        SettingsSection::Cargo => cargo_rows(ctx, store, theme),
         SettingsSection::Appearance => appearance_rows(ctx, store, theme),
         SettingsSection::LanguageServers => vec![LspSettingsSection.boxed()],
     });
@@ -295,8 +290,14 @@ fn rust_rows(
     store: ProviderHandle<Settings>,
     theme: CodeTheme,
 ) -> Vec<AnyWidget> {
-    let visual = ctx.select::<Settings, LinkedErrorVisual>(|settings| settings.linked_error_visual());
-    let choice = Choice::new(
+    let (visual, auto_nav, runner) = ctx.select::<Settings, (LinkedErrorVisual, bool, TestRunner)>(|settings| {
+        (
+            settings.linked_error_visual(),
+            settings.cargo_auto_navigate_first_error(),
+            settings.test_runner(),
+        )
+    });
+    let linked_visual = Choice::new(
         LinkedErrorVisual::ALL.iter().map(|way| way.label()).collect(),
         LinkedErrorVisual::ALL
             .iter()
@@ -309,26 +310,19 @@ fn rust_rows(
         }),
     );
 
-    vec![
-        setting_row(
-            "Linked error visual",
-            "How an error about several places, such as a borrow that does not live long enough, is shown while the pointer or the caret is on it.",
-            choice,
-            theme,
-        )
-        .boxed(),
-    ]
-}
-
-fn cargo_rows(
-    ctx: &BuildContext,
-    store: ProviderHandle<Settings>,
-    theme: CodeTheme,
-) -> Vec<AnyWidget> {
-    let auto_nav = ctx.select::<Settings, bool>(|settings| {
-        settings.cargo_auto_navigate_first_error()
-    });
-    let choice = Choice::new(
+    let test_runner = Choice::new(
+        TestRunner::ALL.iter().map(|runner| runner.label()).collect(),
+        TestRunner::ALL
+            .iter()
+            .position(|candidate| *candidate == runner)
+            .unwrap_or(0),
+        Rc::new(move |index| {
+            change(&store, |settings| {
+                settings.set_test_runner(TestRunner::ALL[index])
+            })
+        }),
+    );
+    let auto_navigate = Choice::new(
         vec!["On", "Off"],
         if auto_nav { 0 } else { 1 },
         Rc::new(move |index| {
@@ -340,9 +334,23 @@ fn cargo_rows(
 
     vec![
         setting_row(
+            "Linked error visual",
+            "How an error about several places, such as a borrow that does not live long enough, is shown while the pointer or the caret is on it.",
+            linked_visual,
+            theme,
+        )
+        .boxed(),
+        setting_row(
             "Auto-navigate to first error",
             "Automatically jump to the first error in the editor when `cargo check` finishes.",
-            choice,
+            auto_navigate,
+            theme,
+        )
+        .boxed(),
+        setting_row(
+            "Default test runner",
+            "What Shift+click on the run button of a test uses; a click asks. nextest has to be installed: `cargo install cargo-nextest`.",
+            test_runner,
             theme,
         )
         .boxed(),

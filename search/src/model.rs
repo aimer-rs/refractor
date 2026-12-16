@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use aimer::time::Duration;
+use aimer::time::{Duration, Instant};
 
 use aimer::Venus;
 
 use super::files::split_position;
 use super::{
-    FileHit, FileIndex, Found, Hit, Parts, Pattern, Preview, Tab, Target, TextSearch,
+    FileHit, FileIndex, Found, Hit, Parts, Pattern, Preview, Scope, Tab, Target, TextSearch,
 };
 use refractor_base::redraw::Redraw;
 use refractor_lsp::Lsp;
@@ -56,6 +56,8 @@ struct State {
     server_note: bool,
     shift: bool,
     preview: Option<(Target, Option<Rc<Preview>>)>,
+    /// When a key last moved the choice, for the pointer to be left out for a moment after.
+    keys_at: Option<Instant>,
 }
 
 pub struct Search {
@@ -87,6 +89,15 @@ pub fn step(selected: usize, len: usize, delta: isize) -> usize {
     (selected as isize + delta).rem_euclid(len as isize) as usize
 }
 
+/// Where the choice goes from `selected` after a page key, among `len` hits: `delta` further, and stopping at the first and the last,
+/// where a step goes round the ends.
+pub fn page(selected: usize, len: usize, delta: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    (selected as isize + delta).clamp(0, len as isize - 1) as usize
+}
+
 impl Search {
     /// A search over the folder `root`, which starts reading the names of its files at once.
     pub fn new(root: PathBuf, lsp: Lsp) -> Rc<Self> {
@@ -112,6 +123,7 @@ impl Search {
                 server_note: false,
                 shift: false,
                 preview: None,
+                keys_at: None,
             }),
             redraw: Redraw::default(),
             stop,
@@ -120,8 +132,21 @@ impl Search {
         search
     }
 
+    /// Why a list is empty when the folder that the query names is not in the project.
+    pub const NO_SUCH_FOLDER: &'static str = "There is no such folder in the project";
+
     pub fn redraw(&self) -> &Redraw {
         &self.redraw
+    }
+
+    /// Where the query says to look: the whole folder, unless it has `in:` and a folder.
+    pub fn scope(&self) -> Scope {
+        self.state.borrow().parts.scope.clone()
+    }
+
+    /// Whether there is nothing to look for in what is typed: it is blank, or has only a folder (`in:src `).
+    pub fn is_blank(&self) -> bool {
+        self.state.borrow().parts.pattern.is_empty()
     }
 
     pub fn query(&self) -> String {
@@ -152,9 +177,13 @@ impl Search {
         state.reading || state.asked || (state.indexing && state.tab.wants_files())
     }
 
-    /// Why a list that is empty is empty, when it is not that nothing fits: the language server cannot be asked.
+    /// Why a list that is empty is empty, when it is not that nothing fits: the folder that is named is not there, or the language
+    /// server cannot be asked.
     pub fn note(&self) -> Option<&'static str> {
         let state = self.state.borrow();
+        if state.parts.folder_missing {
+            return Some(Self::NO_SUCH_FOLDER);
+        }
         (state.server_note && state.tab.wants_symbols() && !state.query.trim().is_empty())
             .then_some("The language server is not running: open a Rust file to start it")
     }
@@ -164,8 +193,41 @@ impl Search {
         {
             let mut state = self.state.borrow_mut();
             state.selected = step(state.selected, state.hits.len(), delta);
+            state.keys_at = Some(Instant::now());
         }
         self.redraw.fire();
+    }
+
+    /// Moves the choice by a page, and stops at the ends of the list.
+    pub fn move_selection_by_page(&self, delta: isize) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.selected = page(state.selected, state.hits.len(), delta);
+            state.keys_at = Some(Instant::now());
+        }
+        self.redraw.fire();
+    }
+
+    /// How long the pointer is left out after a key moved the choice. The list is scrolled to keep the choice in view, and a scroll
+    /// view tells the row that comes under a pointer at rest that the pointer moved onto it, which is the same as a real move: left
+    /// in, each key would give the choice to the row under the pointer, and the keys would not get anywhere.
+    pub const HOVER_QUIET: Duration = Duration::from_millis(250);
+
+    /// Chooses the row `index` for the pointer moving on it, unless a key moved the choice a moment ago.
+    pub fn hover(&self, index: usize) {
+        self.hover_at(index, Instant::now());
+    }
+
+    /// [`Search::hover`], at the time `now`.
+    pub fn hover_at(&self, index: usize, now: Instant) {
+        let quiet = self
+            .state
+            .borrow()
+            .keys_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= Self::HOVER_QUIET);
+        if quiet {
+            self.select(index);
+        }
     }
 
     /// Chooses the hit at `index`, if it is there.
@@ -256,6 +318,8 @@ impl Search {
     fn indexed(self: &Rc<Self>, index: FileIndex) {
         let generation = {
             let mut state = self.state.borrow_mut();
+            // The folder that was typed before the names were read can be told now.
+            state.parts.folder_missing = !index.has_folder(&state.parts.scope);
             state.index = Some(Arc::new(index));
             state.indexing = false;
             state.generation
@@ -263,12 +327,12 @@ impl Search {
         if self.state.borrow().tab.wants_files() {
             self.find_files(generation);
         }
-        self.redraw.fire();
+        self.publish();
     }
 
     /// Starts again for what is typed and the tab: what was going on for the one before is stopped.
     fn restart(self: &Rc<Self>) {
-        let (generation, tab, query, pattern, asking) = {
+        let (generation, tab, query, pattern, asking, searchable) = {
             let mut state = self.state.borrow_mut();
             state.generation += 1;
             state.cancel.store(true, Ordering::Relaxed);
@@ -277,11 +341,23 @@ impl Search {
             state.asked = false;
             state.server_note = false;
             state.selected = 0;
-            let (typed, at) = split_position(&state.query);
+            let root = state.parts.root.clone();
+            let (scope, rest) = Scope::split(&state.query, &root);
+            let (typed, at) = split_position(&rest);
             let typed = typed.to_owned();
             let pattern = Pattern::new(&typed);
+            // Told from the names that are read already; before they are, it is told when they are.
+            let folder_missing = state
+                .index
+                .as_ref()
+                .is_some_and(|index| !index.has_folder(&scope));
+            // Nothing is looked for in a folder that is not there, or outside the project.
+            let folder_missing = folder_missing || scope == Scope::Nowhere;
+            let searchable = !folder_missing;
             state.parts = Parts {
-                root: state.parts.root.clone(),
+                root,
+                scope,
+                folder_missing,
                 pattern: pattern.clone(),
                 at,
                 ..Parts::default()
@@ -292,12 +368,13 @@ impl Search {
                 typed,
                 pattern,
                 state.asking.take(),
+                searchable,
             )
         };
         if let Some(id) = asking {
             self.lsp.cancel(id);
         }
-        if pattern.is_empty() {
+        if pattern.is_empty() || !searchable {
             self.publish();
             return;
         }
@@ -345,23 +422,27 @@ impl Search {
     }
 
     fn find_files(self: &Rc<Self>, generation: u64) {
-        let (index, pattern) = {
+        let (index, pattern, scope) = {
             let state = self.state.borrow();
-            (state.index.clone(), state.parts.pattern.clone())
+            (
+                state.index.clone(),
+                state.parts.pattern.clone(),
+                state.parts.scope.clone(),
+            )
         };
         let Some(index) = index else {
             // The index is not made: the files are looked for when it is.
             return;
         };
         let Some(venus) = Venus::current() else {
-            let files = index.find(&pattern, Limits::FILES);
+            let files = index.find_in(&pattern, &scope, Limits::FILES);
             self.arrived(generation, |state| state.parts.files = files);
             return;
         };
         let (this, blocking) = (Rc::downgrade(self), venus.clone());
         venus.spawn(async move {
             let files = blocking
-                .spawn_blocking(move || index.find(&pattern, Limits::FILES))
+                .spawn_blocking(move || index.find_in(&pattern, &scope, Limits::FILES))
                 .await;
             Self::deliver(
                 &this,
@@ -383,8 +464,9 @@ impl Search {
         }
     }
 
-    /// The symbols that are defined in the folder: the server also knows those of the libraries it depends on, which are
-    /// in the cargo registry or the toolchain, and are not what is looked for in the project.
+    /// The symbols that are defined in the folder `root`, which is the project or the folder that the query names: the server also
+    /// knows those of the libraries it depends on, which are in the cargo registry or the toolchain, and are not what is looked
+    /// for in the project.
     fn inside(
         root: &std::path::Path,
         mut symbols: Vec<refractor_lsp::Symbol>,
@@ -405,7 +487,12 @@ impl Search {
                     state.asking = None;
                     match answer {
                         Some(symbols) => {
-                            state.parts.symbols = Self::inside(&state.parts.root, symbols)
+                            // The scope is one that can be looked in, or the symbols would not have been asked for.
+                            let folder = state.parts.scope.path(&state.parts.root);
+                            state.parts.symbols = Self::inside(
+                                folder.as_deref().unwrap_or(&state.parts.root),
+                                symbols,
+                            )
                         }
                         None => state.server_note = true,
                     }
@@ -419,12 +506,19 @@ impl Search {
     }
 
     fn read_text(self: &Rc<Self>, generation: u64, query: String) {
-        let (root, cancel) = {
+        let (folder, cancel) = {
             let mut state = self.state.borrow_mut();
             state.reading = true;
-            (state.parts.root.clone(), Arc::clone(&state.cancel))
+            // Only the folder of the scope is walked. A scope that has none is not searched, so the project is the fallback that
+            // is never taken.
+            let folder = state
+                .parts
+                .scope
+                .path(&state.parts.root)
+                .unwrap_or_else(|| state.parts.root.clone());
+            (folder, Arc::clone(&state.cancel))
         };
-        let search = move || TextSearch::new(&query).run(&root, Limits::TEXT, &cancel);
+        let search = move || TextSearch::new(&query).run(&folder, Limits::TEXT, &cancel);
         let Some(venus) = Venus::current() else {
             let found = search();
             self.arrived(generation, |state| {

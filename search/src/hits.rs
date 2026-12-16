@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use super::{FileHit, Pattern, TextHit};
+use super::{FileHit, Pattern, Scope, TextHit};
 use refractor_lsp::{Place, Symbol, SymbolKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +92,10 @@ pub struct Hit {
 #[derive(Clone, Debug, Default)]
 pub struct Parts {
     pub root: PathBuf,
+    /// Where the query says to look.
+    pub scope: Scope,
+    /// Whether the folder of the scope is not in the project, which is why nothing is listed.
+    pub folder_missing: bool,
     pub symbols: Vec<Symbol>,
     pub files: Vec<FileHit>,
     pub text: Vec<TextHit>,

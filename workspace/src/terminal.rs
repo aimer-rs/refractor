@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use saltty::pty::{PtyConfig, TerminalSession};
 
@@ -21,7 +22,6 @@ pub struct TerminalTab {
 pub struct TerminalStore {
     tabs: Vec<TerminalTab>,
     active: Option<u64>,
-    next_id: u64,
 }
 
 impl TerminalStore {
@@ -31,10 +31,13 @@ impl TerminalStore {
 
     /// Creates an empty store with no running sessions.
     pub fn new() -> Self {
-        Self {
-            tabs: Vec::new(),
-            active: None,
-            next_id: 1,
+        Self::default()
+    }
+
+    /// Tells every shell to end: for a workspace that is terminated.
+    pub fn hang_up_all(&self) {
+        for tab in &self.tabs {
+            tab.session.hang_up();
         }
     }
 
@@ -53,8 +56,9 @@ impl TerminalStore {
             Some(Arc::new(aimer::events::window::request_animation_frame)),
         )
         .map_err(|err| err.to_string())?;
-        let id = self.next_id;
-        self.next_id += 1;
+        // Unique across the stores of every workspace: the terminal view keeps its state by this.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         self.tabs.push(TerminalTab {
             id,
             title,
@@ -116,7 +120,7 @@ impl TerminalStore {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return false;
         };
-        self.tabs.remove(index);
+        self.tabs.remove(index).session.hang_up();
         if self.active == Some(id) {
             self.active = self
                 .tabs
@@ -173,6 +177,54 @@ mod tests {
         cfg.program = Some("/bin/sh".to_owned());
         cfg.args = vec!["-c".to_owned(), "true".to_owned()];
         cfg
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn closing_a_tab_ends_its_shell_and_what_runs_in_it() {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let scratch = refractor_base::scratch::Scratch::new("terminal-kill");
+        let file = scratch.0.join("pid");
+        let mut cfg = PtyConfig::new(6, 40);
+        cfg.program = Some("/bin/sh".to_owned());
+        cfg.args = vec![
+            "-c".to_owned(),
+            format!("echo $$ > {}; exec sleep 30", file.display()),
+        ];
+        let mut store = TerminalStore::new();
+        let id = store.spawn_with_config(cfg).expect("spawn a shell");
+        let alive = |pid: &str| {
+            Command::new("kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pid = loop {
+            let written = std::fs::read_to_string(&file).unwrap_or_default();
+            if written.ends_with('\n') {
+                break written.trim().to_owned();
+            }
+            assert!(Instant::now() < deadline, "the shell did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(alive(&pid));
+
+        assert!(store.close(id));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(&pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let left = alive(&pid);
+        if left {
+            // Not left behind by a failing run.
+            let _ = Command::new("kill").arg(&pid).status();
+        }
+        assert!(!left, "the shell of a closed tab is still running");
     }
 
     #[cfg(not(windows))]

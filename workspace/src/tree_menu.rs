@@ -15,13 +15,15 @@ pub enum Action {
     Paste,
     CopyPath,
     ShowInFileManager,
+    /// Opens the search with its folder that of the entry: `in:src/body `.
+    SearchInFolder,
     Rename,
     Delete,
 }
 
 impl Action {
     /// Every action, in the order the menu draws them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::NewFile,
         Self::NewFolder,
         Self::Cut,
@@ -29,6 +31,7 @@ impl Action {
         Self::Paste,
         Self::CopyPath,
         Self::ShowInFileManager,
+        Self::SearchInFolder,
         Self::Rename,
         Self::Delete,
     ];
@@ -44,6 +47,7 @@ impl Action {
             (Self::CopyPath, _) => "Copy Path",
             (Self::ShowInFileManager, true) => "Show in Finder",
             (Self::ShowInFileManager, false) => "Show in Explorer",
+            (Self::SearchInFolder, _) => "Search in Folder\u{2026}",
             (Self::Rename, _) => "Rename\u{2026}",
             (Self::Delete, _) => "Delete",
         }
@@ -60,6 +64,7 @@ impl Action {
             Self::Cut | Self::Copy | Self::Paste => None,
             Self::CopyPath => Some("CmdOrCtrl+Alt+C"),
             Self::ShowInFileManager => Some("CmdOrCtrl+Alt+R"),
+            Self::SearchInFolder => None,
             Self::Rename => Some("F2"),
             Self::Delete => Some("CmdOrCtrl+Backspace"),
         }
@@ -68,6 +73,7 @@ impl Action {
     /// The keys that do the same as the row, written as `mac` writes them.
     pub const fn hint(self, mac: bool) -> Option<&'static str> {
         Some(match (self, mac) {
+            (Self::SearchInFolder, _) => return None,
             (Self::NewFile, true) => "\u{2318}N",
             (Self::NewFile, false) => "Ctrl+N",
             (Self::NewFolder, true) => "\u{21e7}\u{2318}N",
@@ -98,6 +104,7 @@ impl Action {
             | Self::Paste
             | Self::CopyPath => None,
             Self::ShowInFileManager => Some(aimer::Icons::FOLDER_OPEN),
+            Self::SearchInFolder => Some(aimer::Icons::SEARCH),
             Self::Rename => Some(aimer::Icons::PENCIL),
             Self::Delete => Some(aimer::Icons::TRASH),
         }
@@ -115,7 +122,8 @@ impl Action {
             Self::NewFile | Self::NewFolder | Self::CopyPath | Self::ShowInFileManager => true,
             Self::Paste => can_paste,
             Self::Cut | Self::Copy | Self::Delete => selection_count > 0,
-            Self::Rename => selection_count == 1,
+            // One folder, or the folder of one file: more than one entry has no folder that is the one.
+            Self::Rename | Self::SearchInFolder => selection_count == 1,
         }
     }
 }

@@ -1,3 +1,4 @@
+use aimer::input::button::ButtonVisualState;
 use refractor_base::settings::ThemeMode;
 use aimer::{Color, Theme};
 
@@ -97,7 +98,7 @@ impl CodeTheme {
             accent: Color::Rgb(84, 205, 236),
             marker: Color::Rgb(255, 92, 150),
             selected: Color::Rgb(107, 1, 54),
-            hover: Color::Rgb(255, 255, 255).with_alpha(0.06),
+            hover: Color::Rgba(252, 3, 177, 16),
             code: Color::Rgb(236, 235, 242),
             line_number: Color::Rgb(98, 96, 118),
             line_number_active: Color::Rgb(228, 226, 238),
@@ -155,6 +156,7 @@ impl CodeTheme {
             no_problem: Color::Rgb(0, 168, 0)
         }
     }
+    
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 use refractor_workspace::recent_workspaces::RecentWorkspaces;
 use refractor_workspace::session::Session;
-use refractor_workspace::workspace::{Workspace, notifier, open_workspace, refresh_status};
+use refractor_base::settings::Settings;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
+use refractor_workspace::workspace::{notifier, refresh_status};
 use aimer::dnd::{DragTargetState, DropZone};
 use aimer::events::file_open::{self, FileGuard};
 use aimer::{
@@ -46,11 +48,13 @@ impl State<FileOpener> for FileOpenerState {
     }
 
     fn init_state(&mut self) {
-        let store = ProviderHandle::<Workspace>::of(BuildContext::current().get());
+        let windows = ProviderHandle::<OpenWorkspaces>::of(BuildContext::current().get());
+        let settings = ProviderHandle::<Settings>::of(BuildContext::current().get());
+        // The workspace the app was started with, if it was given a folder.
+        let store = windows.read().shown();
 
-        let handler_store = store;
         self.registration = Some(file_open::register(move |paths: &[PathBuf]| {
-            open(&handler_store, paths, false, Accept::Sources)
+            open(&windows, &settings, paths, false, Accept::Sources)
         }));
 
         // Only restore session and watch git/session when a workspace is already open on launch;
@@ -77,7 +81,9 @@ impl State<FileOpener> for FileOpenerState {
         // is claimed once this frame is done.
         if let Some(venus) = Venus::current() {
             venus.spawn(async move {
-                file_open::claim_waiting_files(|paths| open(&store, paths, true, Accept::Sources));
+                file_open::claim_waiting_files(|paths| {
+                    open(&windows, &settings, paths, true, Accept::Sources)
+                });
             });
         }
     }
@@ -108,11 +114,12 @@ impl DropToOpen {
 
 impl StatelessWidget for DropToOpen {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
-        let store = ProviderHandle::<Workspace>::of(ctx);
+        let windows = ProviderHandle::<OpenWorkspaces>::of(ctx);
+        let settings = ProviderHandle::<Settings>::of(ctx);
         let child = self.child.clone();
         DropZone::new()
             .on_drop(move |paths: Vec<PathBuf>| {
-                open(&store, &paths, false, Accept::Any);
+                open(&windows, &settings, &paths, false, Accept::Any);
             })
             .child(move |_zone: DragTargetState| AnyWidget::from(child.clone().boxed()))
     }
@@ -172,37 +179,48 @@ impl Accept {
     }
 }
 
-/// Opens what `paths` hold: a folder becomes the folder of the tree, or of a new window when another
-/// folder is already open, and a file that `accept` takes opens in a tab. Returns whether any was
-/// taken. A path that is neither is left for whatever else may take it.
-fn open(store: &ProviderHandle<Workspace>, paths: &[PathBuf], launching: bool, accept: Accept) -> bool {
+/// Opens what `paths` hold: a folder becomes the workspace of the window, or gets a window of its own when another folder
+/// is already shown, unless it is open here, and then it is shown. A file that `accept` takes opens in a tab of the shown
+/// workspace. Returns whether any was taken. A path that is neither is left for whatever else may take it.
+fn open(
+    windows: &ProviderHandle<OpenWorkspaces>,
+    settings: &ProviderHandle<Settings>,
+    paths: &[PathBuf],
+    launching: bool,
+    accept: Accept,
+) -> bool {
+    let shown = || windows.read().shown();
     let mut taken = false;
     for path in paths {
         if path.is_dir() {
             let (has_workspace, current) = {
+                let store = shown();
                 let space = store.read();
                 (space.has_workspace, space.root.clone())
             };
             if !has_workspace {
-                open_workspace(store, path.clone());
-                taken = true;
+                taken |= OpenWorkspaces::open(windows, &settings.read(), path.clone()).is_some();
             } else {
                 match folder_action(&current, path, launching) {
                     FolderAction::Keep => taken = true,
                     FolderAction::Adopt => {
-                        open_workspace(store, path.clone());
+                        OpenWorkspaces::replace_shown(windows, &settings.read(), path.clone());
                         taken = true;
                     }
-                    FolderAction::NewWindow => taken |= open_new_window(path),
+                    FolderAction::NewWindow => {
+                        let folder = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                        taken |= OpenWorkspaces::switch_to(windows, &folder) || open_new_window(path);
+                    }
                 }
             }
         } else if accept.takes(path) {
-            if !store.read().has_workspace
+            if !shown().read().has_workspace
                 && let Some(parent) = path.parent()
             {
-                open_workspace(store, parent.to_path_buf());
+                OpenWorkspaces::open(windows, &settings.read(), parent.to_path_buf());
             }
-            let notify = notifier(store);
+            let store = shown();
+            let notify = notifier(&store);
             store.update(|space| taken |= space.open_or_resolve(path, notify).is_ok());
         }
     }
@@ -260,6 +278,7 @@ mod tests {
         use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
         use refractor_base::scratch::Scratch;
         use refractor_base::settings::Settings;
+        use refractor_workspace::workspace::Workspace;
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -301,7 +320,8 @@ mod tests {
                 std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
                 let outside = scratch.0.join("downloads");
                 std::fs::create_dir_all(&outside).unwrap();
-                let space = Workspace::new(root.clone());
+                let windows = OpenWorkspaces::new(Workspace::new(root.clone()));
+                let shown = windows.shown_store();
                 let slot = Rc::new(RefCell::new(None));
                 let harness = Harness { slot: Rc::clone(&slot) };
                 let widget: AnyWidget = AnimatedTheme::new()
@@ -310,7 +330,8 @@ mod tests {
                     .child(
                         Provider::new()
                             .create(Settings::default)
-                            .create(move || space.clone())
+                            .store(shown)
+                            .create(move || windows)
                             .child(harness),
                     )
                     .boxed();

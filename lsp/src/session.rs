@@ -7,7 +7,7 @@
 //! its diagnostics are about, so that diagnostics of a text that has been changed since are not drawn on
 //! the text as it is now.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -197,9 +197,11 @@ pub struct Session {
     semantic_refreshes: u64,
     /// The cargo target triple overridden for this session, or `None` for the host default.
     target: Option<String>,
-    /// Whether `target` changed while the server was still starting and must be announced once ready.
+    /// The cargo features turned on beside the default ones, each as `package/feature`.
+    features: BTreeSet<String>,
+    /// Whether `target` or `features` changed while the server was still starting and must be announced once ready.
     target_dirty: bool,
-    /// Whether the server is reloading after a target change and all open files should be re-pulled once quiescent.
+    /// Whether the server is reloading after a change of either and all open files should be re-pulled once quiescent.
     target_reload_pending: bool,
     /// Progress and completion events emitted by `rust-analyzer`'s flycheck job, awaiting drain.
     flycheck_events: Vec<FlycheckEvent>,
@@ -219,7 +221,7 @@ impl Session {
     /// optional cargo `target` triple.
     #[cfg(test)]
     pub fn new_with_target(root: &Path, process_id: u32, target: Option<String>) -> Self {
-        Self::with_config(root, process_id, ServerConfig::rust_analyzer(), target)
+        Self::with_config(root, process_id, ServerConfig::rust_analyzer(), target, BTreeSet::new())
     }
 
     /// A conversation that has asked the configured server to initialize for the folder `root`.
@@ -228,9 +230,10 @@ impl Session {
         process_id: u32,
         config: ServerConfig,
         target: Option<String>,
+        features: BTreeSet<String>,
     ) -> Self {
         let initialization_options = if config.rust_analyzer {
-            Some(protocol::rust_analyzer_options(target.as_deref()))
+            Some(protocol::rust_analyzer_options_with(target.as_deref(), &features))
         } else {
             config.initialization_options.clone()
         };
@@ -266,6 +269,7 @@ impl Session {
             legend: None,
             semantic_refreshes: 0,
             target,
+            features,
             target_dirty: false,
             target_reload_pending: false,
             flycheck_events: Vec::new(),
@@ -287,7 +291,24 @@ impl Session {
             return false;
         }
         self.target = target;
-        // Diagnostics from the previous target are stale across the workspace.
+        self.reconfigure();
+        true
+    }
+
+    /// Sets the cargo features turned on beside the default ones, each as `package/feature`, and
+    /// has the server reload as [`Self::set_target`] does. Returns `true` if they changed.
+    pub fn set_features(&mut self, features: BTreeSet<String>) -> bool {
+        if !self.config.rust_analyzer || self.features == features {
+            return false;
+        }
+        self.features = features;
+        self.reconfigure();
+        true
+    }
+
+    /// Tells the server that what the code is built with has changed.
+    fn reconfigure(&mut self) {
+        // Diagnostics from the previous configuration are stale across the workspace.
         self.published.clear();
         self.workspace_published.clear();
         self.pulled.clear();
@@ -296,7 +317,7 @@ impl Session {
                 self.target_reload_pending = true;
                 self.outgoing.push(transport::notification(
                     protocol::DID_CHANGE_CONFIGURATION,
-                    protocol::did_change_configuration_params(self.target.as_deref()),
+                    protocol::did_change_configuration_params(self.target.as_deref(), &self.features),
                 ));
             }
             Status::Starting => {
@@ -305,7 +326,6 @@ impl Session {
             Status::Failed(_) | Status::Stopped => {}
         }
         self.revision += 1;
-        true
     }
 
     /// Asks rust-analyzer to reload Cargo workspace metadata (for example after `Cargo.toml`
@@ -1218,7 +1238,7 @@ impl Session {
                     self.target_reload_pending = true;
                     self.outgoing.push(transport::notification(
                         protocol::DID_CHANGE_CONFIGURATION,
-                        protocol::did_change_configuration_params(self.target.as_deref()),
+                        protocol::did_change_configuration_params(self.target.as_deref(), &self.features),
                     ));
                 }
                 let mut paths: Vec<PathBuf> = self.documents.keys().cloned().collect();
@@ -1365,7 +1385,7 @@ impl Session {
                             .map(|item| {
                                 let section = item.get("section").and_then(Value::as_str);
                                 if self.config.rust_analyzer && section == Some("rust-analyzer") {
-                                    protocol::rust_analyzer_options(self.target.as_deref())
+                                    protocol::rust_analyzer_options_with(self.target.as_deref(), &self.features)
                                 } else if section.is_some()
                                     && section == self.config.settings_section.as_deref()
                                 {
@@ -3345,6 +3365,42 @@ mod tests {
         assert_eq!(methods(&told), [protocol::DID_CHANGE_CONFIGURATION]);
         assert!(told[0].1["settings"]["cargo"].get("target").is_none());
         assert_eq!(told[0].1["settings"]["cargo"]["targetDir"], json!(true));
+    }
+
+    #[test]
+    fn the_ticked_features_are_told_to_the_server_beside_the_target() {
+        let ticked: BTreeSet<String> = ["a/x".to_owned(), "b/é".to_owned()].into();
+        let mut session = ready(pulling_utf8());
+        assert!(session.set_features(ticked.clone()));
+        assert!(!session.set_features(ticked.clone()), "setting the same again does nothing");
+        let told = sent(&mut session);
+        assert_eq!(methods(&told), [protocol::DID_CHANGE_CONFIGURATION]);
+        assert_eq!(told[0].1["settings"]["cargo"]["features"], json!(["a/x", "b/é"]));
+        assert!(session.set_target(Some("x86_64-pc-windows-msvc".into())));
+        let told = sent(&mut session);
+        assert_eq!(told[0].1["settings"]["cargo"]["features"], json!(["a/x", "b/é"]), "both are kept");
+        session.receive(Incoming::Request {
+            id: json!(9),
+            method: "workspace/configuration".into(),
+            params: json!({"items": [{"section": "rust-analyzer"}]}),
+        });
+        let reply: Value = serde_json::from_slice(&session.take_outgoing()[0]).expect("valid json");
+        assert_eq!(reply["result"][0]["cargo"]["features"], json!(["a/x", "b/é"]));
+        assert!(session.set_features(BTreeSet::new()));
+        let told = sent(&mut session);
+        assert!(told[0].1["settings"]["cargo"].get("features").is_none(), "none ticked is the default");
+    }
+
+    #[test]
+    fn a_session_started_with_features_includes_them_in_initialize_options() {
+        let mut session = Session::with_config(
+            Path::new("/project"),
+            7,
+            ServerConfig::rust_analyzer(),
+            None,
+            ["a/x".to_owned()].into(),
+        );
+        assert_eq!(sent(&mut session)[0].1["initializationOptions"]["cargo"]["features"], json!(["a/x"]));
     }
 
     #[test]

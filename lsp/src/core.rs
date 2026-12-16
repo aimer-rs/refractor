@@ -134,6 +134,8 @@ pub struct Core {
     seen_revision: u64,
     /// The cargo target triple overridden for this workspace, or `None` for the host default.
     target: Option<String>,
+    /// The cargo features turned on beside the default ones, each as `package/feature`.
+    features: BTreeSet<String>,
 }
 
 impl Core {
@@ -155,6 +157,7 @@ impl Core {
             dirty: BTreeSet::new(),
             seen_revision: 0,
             target: None,
+            features: BTreeSet::new(),
         }
     }
 
@@ -188,6 +191,24 @@ impl Core {
         self.target = target.clone();
         if let Some(session) = &mut self.session {
             session.set_target(target);
+        }
+        self.pump();
+        true
+    }
+
+    /// The cargo features turned on beside the default ones, each as `package/feature`.
+    pub fn features(&self) -> &BTreeSet<String> {
+        &self.features
+    }
+
+    /// Sets the features and notifies the running server. Returns `true` if changed.
+    pub fn set_features(&mut self, features: BTreeSet<String>) -> bool {
+        if !self.config.rust_analyzer || self.features == features {
+            return false;
+        }
+        self.features = features.clone();
+        if let Some(session) = &mut self.session {
+            session.set_features(features);
         }
         self.pump();
         true
@@ -242,8 +263,16 @@ impl Core {
         }
         self.let_go();
         self.target = None;
+        self.features.clear();
         self.root = root;
         true
+    }
+
+    /// Lets the server go for good: the files and the folder are forgotten, so that [`Self::sync`] runs none.
+    pub fn shut_down(&mut self) {
+        self.documents.clear();
+        self.root.clear();
+        self.restart();
     }
 
     /// Lets the server go, and the next [`Self::sync`] runs a new one on the same folder and tells it of the open files again.
@@ -300,6 +329,7 @@ impl Core {
                         link.id(),
                         self.config.clone(),
                         self.target.clone(),
+                        self.features.clone(),
                     ));
                     started = Some(link.mailbox());
                     self.link = Some(link);

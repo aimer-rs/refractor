@@ -24,6 +24,7 @@ mod problems;
 mod process;
 mod protocol;
 mod rename;
+mod runnables;
 mod semantic;
 mod session;
 mod signature;
@@ -46,5 +47,6 @@ pub use self::protocol::{
     HintKind, ItemKind, Legend, Place, Severity, SignatureHelp, Symbol, SymbolKind, WatchEventKind,
 };
 pub use self::rename::Rename;
+pub use self::runnables::Runnable;
 pub use self::semantic::{SemanticToken, SemanticTokens};
 pub use self::session::{Diagnostic, FILL_AFTER, FlycheckEvent, Link, Status};

@@ -1,5 +1,6 @@
 use super::completion_caret::CompletionCaret;
 use super::context_menu::{EditorMenu, show_target_menu};
+use super::feature_marker::FeatureMarkers;
 use super::definition::{find_definition, go_to_definition_or_usages};
 use super::gutter_cache::{GutterCache, LineMark};
 use super::hover_card::HoverCard;
@@ -7,6 +8,7 @@ use super::linked_error;
 use super::macro_marker::MacroMarkers;
 use super::pointer_track::PointerTrack;
 use super::rename_card::RenameCard;
+use super::test_menu;
 use super::usages_card::UsagesCard;
 use crate::components::marker::tinted;
 use crate::components::popup::Popup;
@@ -44,6 +46,7 @@ use refractor_text::find::{highlight_occurrences, occurrence_query};
 use refractor_text::line_comment::LineComment;
 use refractor_text::param_hint::ParamHintCell;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_workspace::test_run::{TestSpot, run_test};
 use refractor_workspace::notifications::Level;
 use refractor_workspace::workspace::{Workspace, notifier};
 use std::cell::{Cell, RefCell};
@@ -558,7 +561,7 @@ impl State<EditorPane> for EditorPaneState {
             let find_hl = Rc::clone(&find);
             let is_toml = this.document.language == Language::Toml;
             let toml_hl = Rc::clone(&this.toml_hl);
-            let unused_color = theme.code.with_alpha(0.10);
+            let unused_color = theme.code.with_alpha(0.07);
             area = area.highlighter(syntax.highlighter_over_with_context(
                 move |runs, text, range, context| {
                     let runs = if is_toml {
@@ -602,6 +605,7 @@ impl State<EditorPane> for EditorPaneState {
                 &this,
                 theme,
                 ProviderHandle::<Workspace>::of(ctx),
+                ProviderHandle::<Settings>::of(ctx),
             ));
 
             // Return in a Rust doc comment goes on with `///`: in a rendered block the marker is out of
@@ -1319,11 +1323,14 @@ fn guard_of(document: &Document, syntax: &SyntaxHighlighter, snapshots: &Snapsho
 }
 
 /// The buttons before the line numbers: a book/pen on the first line of each doc comment to toggle
-/// rendering, and a CPU icon on `#[cfg(...)]` lines in Rust files to switch the active rustup target.
+/// rendering, a tickbox on `#[cfg(feature = "...")]` lines in Rust files to check the code with that feature, a play
+/// button on the name of a test or of a module of tests, and a
+/// CPU icon on other `#[cfg(...)]` lines to switch the active rustup target.
 fn gutter_markers(
     this: &StateView<EditorPaneState>,
     theme: CodeTheme,
     store: ProviderHandle<Workspace>,
+    settings: ProviderHandle<Settings>,
 ) -> Option<GutterMarkers> {
     let syntax = this.document.syntax.clone()?;
     let is_rust = this.document.language == Language::Rust;
@@ -1340,6 +1347,7 @@ fn gutter_markers(
     // A `return` or a `?` that leaves before the end: a press points it out on its line, as a jump points out where it
     // landed. It is quiet, as what only says something is.
     let exit_scene = is_rust.then(|| tinted(Icons::CORNER_LEFT_UP, theme.muted).scene().clone());
+    let test_scene = is_rust.then(|| tinted(Icons::PLAY, theme.marker).scene().clone());
     let macros = is_rust.then(|| {
         MacroMarkers::new(
             Rc::clone(&this.document),
@@ -1347,6 +1355,15 @@ fn gutter_markers(
             Rc::clone(&this.expander),
             Rc::clone(&this.semantic),
             theme,
+        )
+    });
+    let features = is_rust.then(|| {
+        FeatureMarkers::new(
+            theme,
+            store,
+            this.document.path.clone(),
+            Rc::clone(&this.updater),
+            |state: &mut EditorPaneState| state.toggles += 1,
         )
     });
     let problems = Rc::clone(&this.problem_lines);
@@ -1367,6 +1384,13 @@ fn gutter_markers(
         let mark = cache.mark_of(&text, line, || {
             LineMark::find(&syntax, is_rust, &text, line)
         })?;
+        // The button that opens the menu of targets.
+        let target_marker = || {
+            let pointer = Rc::clone(&pointer);
+            Some(GutterMarker::new(cpu_scene.clone()?, move || {
+                show_target_menu(theme, pointer.get(), store);
+            }))
+        };
         match mark {
             LineMark::DocComment => {
                 let scene = if syntax.is_doc_block_rendered(line) {
@@ -1394,11 +1418,23 @@ fn gutter_markers(
                     }
                 }))
             }
-            LineMark::TargetCfg => {
-                let pointer = Rc::clone(&pointer);
-                let store = store;
-                Some(GutterMarker::new(cpu_scene.clone()?, move || {
-                    show_target_menu(theme, pointer.get(), store);
+            LineMark::FeatureCfg { names, target } => features
+                .as_ref()?
+                .mark(&names, Rc::clone(&pointer))
+                // A line of a target whose features the package does not have keeps the button of the target.
+                .or_else(|| target.then(target_marker).flatten()),
+            LineMark::TargetCfg => target_marker(),
+            LineMark::Test { module, name } => {
+                let (document, pointer) = (Rc::clone(&document), Rc::clone(&pointer));
+                Some(GutterMarker::new(test_scene.clone()?, move || {
+                    let (path, name) = (document.path.clone(), Rc::clone(&name));
+                    let run = Rc::new(move |runner| {
+                        let spot = TestSpot { line, module, name: name.to_string() };
+                        run_test(&store, runner, &path, spot);
+                    });
+                    // The runner of the settings is read at the press, so a change of it needs nothing drawn again.
+                    let default = settings.read().test_runner();
+                    test_menu::press(theme, pointer.get(), default, run);
                 }))
             }
         }

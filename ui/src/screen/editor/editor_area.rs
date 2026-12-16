@@ -7,6 +7,7 @@ use super::git_log_panel::{
 };
 use super::image_preview::ImagePreview;
 use super::pane::EditorPane;
+use super::panel_sizes::Panel;
 use super::problems_panel::{PANEL_HEIGHT, PANEL_MAX, PANEL_MIN, ProblemsPanel};
 use super::svg_preview::SvgPreview;
 use super::tab_bar::TabBar;
@@ -165,7 +166,8 @@ impl StatelessWidget for EditorArea {
                     .color(theme.editor)
                     .child(
                         Resizable::new()
-                            .height(PANEL_HEIGHT)
+                            .height(Panel::Problems.size(PANEL_HEIGHT))
+                            .on_resize(Panel::Problems.remember())
                             .width(f32::MAX)
                             .min_height(PANEL_MIN)
                             .max_height(PANEL_MAX)
@@ -184,7 +186,8 @@ impl StatelessWidget for EditorArea {
                     .color(theme.editor)
                     .child(
                         Resizable::new()
-                            .height(TerminalPanel::PANEL_HEIGHT)
+                            .height(Panel::Terminal.size(TerminalPanel::PANEL_HEIGHT))
+                            .on_resize(Panel::Terminal.remember())
                             .width(f32::MAX)
                             .min_height(TerminalPanel::PANEL_MIN)
                             .max_height(TerminalPanel::PANEL_MAX)
@@ -203,7 +206,8 @@ impl StatelessWidget for EditorArea {
                     .color(theme.editor)
                     .child(
                         Resizable::new()
-                            .height(CargoOutputPanel::PANEL_HEIGHT)
+                            .height(Panel::CargoOutput.size(CargoOutputPanel::PANEL_HEIGHT))
+                            .on_resize(Panel::CargoOutput.remember())
                             .width(f32::MAX)
                             .min_height(CargoOutputPanel::PANEL_MIN)
                             .max_height(CargoOutputPanel::PANEL_MAX)
@@ -222,7 +226,8 @@ impl StatelessWidget for EditorArea {
                     .color(theme.editor)
                     .child(
                         Resizable::new()
-                            .height(GIT_LOG_HEIGHT)
+                            .height(Panel::GitLog.size(GIT_LOG_HEIGHT))
+                            .on_resize(Panel::GitLog.remember())
                             .width(f32::MAX)
                             .min_height(GIT_LOG_MIN)
                             .max_height(GIT_LOG_MAX)

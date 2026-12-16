@@ -1,19 +1,18 @@
 mod file_opener;
 pub mod menu_commands;
+mod workspace_host;
+mod workspace_screen;
 
 use self::file_opener::FileOpener;
-use self::menu_commands::MenuCommands;
+use self::workspace_host::WorkspaceHost;
+use self::workspace_screen::WorkspaceScreen;
 use crate::components::window_caption_buttons::WindowCaptionButtons;
-use crate::notifications::NotificationLayer;
-use crate::screen::editor::EditorScreen;
-use crate::screen::workspaces::WorkspacesScreen;
 use crate::theme::CodeTheme;
 use aimer::animation::curves;
 use aimer::style::AnimatedTheme;
 use aimer::time::Duration;
 use aimer::*;
 use refractor_base::settings::{Settings, ThemeMode};
-use refractor_workspace::workspace::Workspace;
 
 /// Provides the theme to the tree, and opens the files the app is asked to open.
 #[derive(Clone, StatelessWidget)]
@@ -28,29 +27,10 @@ impl StatelessWidget for AppShell {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
         // The theme is the user's choice, and the change of it fades over the duration below.
         let mode = ctx.select::<Settings, ThemeMode>(|settings| settings.theme());
-        let has_workspace = ctx.select::<Workspace, bool>(|space| space.has_workspace);
-        let screen: AnyWidget = if has_workspace {
-            EditorScreen.boxed()
-        } else {
-            WorkspacesScreen.boxed()
-        };
-        let notifications = NotificationLayer::new(screen);
-        #[cfg(target_os = "windows")]
-        let content: AnyWidget = Stack::new()
-            .add_child(notifications)
-            .add_child(
-                Positioned::new()
-                    .top(0.0)
-                    .right(0.0)
-                    .child(WindowCaptionButtons::new()),
-            )
-            .boxed();
-        #[cfg(not(target_os = "windows"))]
-        let content: AnyWidget = notifications.boxed();
         AnimatedTheme::new()
             .data(CodeTheme::for_mode(mode))
             .duration(Duration::from_millis(300))
             .curve(curves::EASE_IN_OUT)
-            .child(MenuCommands::new(FileOpener::new(content)))
+            .child(FileOpener::new(WorkspaceHost::new(|| WorkspaceScreen.boxed())))
     }
 }

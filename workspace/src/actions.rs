@@ -1,5 +1,8 @@
 //! The things the editor can be told to do, which Run Anything lists when what is typed starts with `:`.
 
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
 use crate::notifications::Level;
 use crate::workspace::{ProblemsTab, Workspace};
 use aimer::memory::{self, Usage};
@@ -9,7 +12,14 @@ use refractor_search::{Match, Pattern};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionId {
     OpenSettings,
+    /// Take the workspace off the screen for the welcome screen. It stays open.
     CloseWorkspace,
+    /// Open one more folder in the window.
+    OpenWorkspace,
+    /// Show another of the open workspaces.
+    SwitchWorkspace,
+    /// End the workspace and what runs for it, and close the editor if it is the only one.
+    TerminateWorkspace,
     ToggleProblems,
     ProjectProblems,
     ToggleTerminal,
@@ -27,91 +37,161 @@ pub enum ActionId {
 }
 
 /// An action as it is listed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
     pub id: ActionId,
-    pub title: &'static str,
-    /// Where it is among the things the editor does, written beside it.
-    pub group: &'static str,
+    pub title: Cow<'static, str>,
+    /// Written dimmed at the end of the row: where it is among the things the editor does, or for a folder that is
+    /// an argument, the folder that one is in.
+    pub detail: Cow<'static, str>,
+    /// The folder the action is about, for one that is listed with its argument.
+    pub target: Option<PathBuf>,
+}
+
+/// What the actions that take an argument can be given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// The open workspaces that are not shown, the one shown last first.
+    pub others: Vec<PathBuf>,
+    /// The recent folders that are not open, and how each is written.
+    pub recent: Vec<(PathBuf, String)>,
+}
+
+impl Choices {
+    /// The choices where `others` are open besides `shown`, and `recent` were opened before, open or not.
+    pub fn of(others: Vec<PathBuf>, shown: Option<&Path>, mut recent: Vec<(PathBuf, String)>) -> Self {
+        recent.retain(|(path, _)| Some(path.as_path()) != shown && !others.contains(path));
+        Self { others, recent }
+    }
+
+    /// The name of each of the others, with the folder it is in where two have one name.
+    fn labels(&self) -> Vec<String> {
+        let name = |path: &Path| {
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        };
+        self.others
+            .iter()
+            .map(|path| {
+                let own = name(path);
+                let shared = self.others.iter().filter(|other| name(other) == own).count() > 1;
+                match path.parent() {
+                    Some(parent) if shared => format!("{own} ({})", parent.display()),
+                    _ => own,
+                }
+            })
+            .collect()
+    }
 }
 
 impl Action {
+    const OPEN_WORKSPACE: &'static str = "Open Workspace";
+
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 15] = [
+    pub const ALL: [Action; 17] = [
         Action {
             id: ActionId::OpenSettings,
-            title: "Open Settings",
-            group: "Editor",
+            title: Cow::Borrowed("Open Settings"),
+            detail: Cow::Borrowed("Editor"),
+            target: None,
         },
         Action {
             id: ActionId::CloseWorkspace,
-            title: "Close Workspace",
-            group: "File",
+            title: Cow::Borrowed("Close Workspace"),
+            detail: Cow::Borrowed("File"),
+            target: None,
+        },
+        Action {
+            id: ActionId::OpenWorkspace,
+            title: Cow::Borrowed(Self::OPEN_WORKSPACE),
+            detail: Cow::Borrowed("File"),
+            target: None,
+        },
+        Action {
+            id: ActionId::TerminateWorkspace,
+            title: Cow::Borrowed("Terminate Workspace"),
+            detail: Cow::Borrowed("File"),
+            target: None,
         },
         Action {
             id: ActionId::SaveFile,
-            title: "Save File",
-            group: "File",
+            title: Cow::Borrowed("Save File"),
+            detail: Cow::Borrowed("File"),
+            target: None,
         },
         Action {
             id: ActionId::ToggleProblems,
-            title: "Toggle Problems Panel",
-            group: "View",
+            title: Cow::Borrowed("Toggle Problems Panel"),
+            detail: Cow::Borrowed("View"),
+            target: None,
         },
         Action {
             id: ActionId::ProjectProblems,
-            title: "Project Problems",
-            group: "View",
+            title: Cow::Borrowed("Project Problems"),
+            detail: Cow::Borrowed("View"),
+            target: None,
         },
         Action {
             id: ActionId::ToggleTerminal,
-            title: "Toggle Terminal",
-            group: "View",
+            title: Cow::Borrowed("Toggle Terminal"),
+            detail: Cow::Borrowed("View"),
+            target: None,
         },
         Action {
             id: ActionId::NewTerminal,
-            title: "New Terminal",
-            group: "Terminal",
+            title: Cow::Borrowed("New Terminal"),
+            detail: Cow::Borrowed("Terminal"),
+            target: None,
         },
         Action {
             id: ActionId::InstallShellScript,
-            title: "Install Shell Script",
-            group: "Terminal",
+            title: Cow::Borrowed("Install Shell Script"),
+            detail: Cow::Borrowed("Terminal"),
+            target: None,
         },
         Action {
             id: ActionId::ReloadLanguageServer,
-            title: "Reload Language Server",
-            group: "Editor",
+            title: Cow::Borrowed("Reload Language Server"),
+            detail: Cow::Borrowed("Editor"),
+            target: None,
         },
         Action {
             id: ActionId::CargoCheck,
-            title: "Cargo Check",
-            group: "Cargo",
+            title: Cow::Borrowed("Cargo Check"),
+            detail: Cow::Borrowed("Cargo"),
+            target: None,
         },
         Action {
             id: ActionId::CollapseFolders,
-            title: "Collapse All Folders",
-            group: "View",
+            title: Cow::Borrowed("Collapse All Folders"),
+            detail: Cow::Borrowed("View"),
+            target: None,
         },
         Action {
             id: ActionId::ReloadFolder,
-            title: "Reload Folder from Disk",
-            group: "File",
+            title: Cow::Borrowed("Reload Folder from Disk"),
+            detail: Cow::Borrowed("File"),
+            target: None,
         },
         Action {
             id: ActionId::GitCommit,
-            title: "Git: Commit\u{2026}",
-            group: "Git",
+            title: Cow::Borrowed("Git: Commit\u{2026}"),
+            detail: Cow::Borrowed("Git"),
+            target: None,
         },
         Action {
             id: ActionId::GitPush,
-            title: "Git: Push\u{2026}",
-            group: "Git",
+            title: Cow::Borrowed("Git: Push\u{2026}"),
+            detail: Cow::Borrowed("Git"),
+            target: None,
         },
         Action {
             id: ActionId::MemoryUsage,
-            title: "Memory Usage",
-            group: "Editor",
+            title: Cow::Borrowed("Memory Usage"),
+            detail: Cow::Borrowed("Editor"),
+            target: None,
         },
     ];
 
@@ -126,32 +206,163 @@ impl Action {
     /// The actions whose titles fit `typed` (what follows the prefix), the best first, with where in the title the letters
     /// are. Nothing typed yet lists them all, in the order of [`ALL`](Self::ALL) and with no letters marked.
     pub fn list(typed: &str) -> Vec<(Action, Match)> {
+        Self::list_with(typed, &Choices::default())
+    }
+
+    /// [`Self::list`], with the rows that are an action and its argument: `Switch Workspace` and each open workspace.
+    /// The rows of one action stay together, the one with no argument first, so that typing its name and `Return`
+    /// does the plain thing. The recent folders are many, so they are listed only where `typed` is `Open Workspace`
+    /// and a space: then they are all there is, and what follows is looked for in them.
+    pub fn list_with(typed: &str, choices: &Choices) -> Vec<(Action, Match)> {
+        if let Some(wanted) = Self::argument_of(typed, Self::OPEN_WORKSPACE) {
+            return Self::folders(wanted, choices);
+        }
         let pattern = Pattern::new(typed.trim());
-        if pattern.is_empty() {
-            return Self::ALL
-                .iter()
-                .map(|action| {
-                    (
-                        *action,
-                        Match {
-                            score: 0,
-                            ranges: Vec::new(),
-                        },
-                    )
+        let fit = |action: Action| {
+            let found = if pattern.is_empty() {
+                Some(Match {
+                    score: 0,
+                    ranges: Vec::new(),
                 })
+            } else {
+                pattern.matches(&action.title)
+            };
+            found.map(|found| (action, found))
+        };
+        let mut families: Vec<Vec<(Action, Match)>> = Vec::with_capacity(Self::ALL.len() + 1);
+        for action in &Self::ALL {
+            families.push(fit(action.clone()).into_iter().collect());
+            if action.id == ActionId::CloseWorkspace {
+                families.push(Self::switches(choices).filter_map(fit).collect());
+            }
+        }
+        // A stable sort: the ones that fit equally well stay in the order of the list.
+        families.sort_by_key(|family| {
+            std::cmp::Reverse(family.iter().map(|(_, found)| found.score).max())
+        });
+        families.into_iter().flatten().collect()
+    }
+
+    /// What is typed after `title` and a space, however its letters are cased, or `None` if it is not that.
+    fn argument_of<'a>(typed: &'a str, title: &str) -> Option<&'a str> {
+        let (head, rest) = typed.trim_start().split_at_checked(title.len())?;
+        (head.eq_ignore_ascii_case(title) && rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+    }
+
+    /// The recent folders that `wanted` fits, by name first and then by path. With nothing wanted they are all
+    /// listed as they were opened, under `Open Workspace` itself, which asks for a folder the way the system does.
+    fn folders(wanted: &str, choices: &Choices) -> Vec<(Action, Match)> {
+        let unmarked = |score| Match {
+            score,
+            ranges: Vec::new(),
+        };
+        let folders = choices
+            .recent
+            .iter()
+            .map(|(path, shown)| Self::folder(path, shown));
+        if wanted.is_empty() {
+            let open = Self::ALL
+                .iter()
+                .find(|action| action.id == ActionId::OpenWorkspace)
+                .cloned();
+            return open
+                .into_iter()
+                .chain(folders)
+                .map(|action| (action, unmarked(0)))
                 .collect();
         }
-        let mut fits: Vec<(Action, Match)> = Self::ALL
-            .iter()
-            .filter_map(|action| {
-                pattern
-                    .matches(action.title)
-                    .map(|found| (*action, found))
+        let pattern = Pattern::new(wanted);
+        let mut found: Vec<_> = folders
+            .filter_map(|folder| {
+                let path = folder.written_path();
+                // What was completed to is first, however well the others fit it.
+                let exact = path == wanted;
+                let by_name = pattern.matches(&folder.title);
+                let rank = (exact, by_name.is_some());
+                let found = match by_name {
+                    Some(found) => found,
+                    None => unmarked(pattern.matches(&path)?.score),
+                };
+                Some((rank, folder, found))
             })
             .collect();
-        // A stable sort: the ones that fit equally well stay in the order of the list.
-        fits.sort_by_key(|(_, found)| std::cmp::Reverse(found.score));
-        fits
+        // A stable sort: the ones that fit equally well stay in the order they were opened in.
+        found.sort_by_key(|(rank, _, found)| std::cmp::Reverse((*rank, found.score)));
+        found
+            .into_iter()
+            .map(|(_, folder, found)| (folder, found))
+            .collect()
+    }
+
+    /// The row that opens the folder `target`, written `shown`: its name, with the folder it is in beside it.
+    fn folder(target: &Path, shown: &str) -> Action {
+        let written = Path::new(shown);
+        let (title, detail) = match (written.file_name(), written.parent()) {
+            (Some(name), Some(parent)) => (
+                name.to_string_lossy().into_owned(),
+                parent.display().to_string(),
+            ),
+            _ => (shown.to_owned(), String::new()),
+        };
+        Action {
+            id: ActionId::OpenWorkspace,
+            title: Cow::Owned(title),
+            detail: Cow::Owned(detail),
+            target: Some(target.to_path_buf()),
+        }
+    }
+
+    /// The path of the row of a folder, put back together from what it shows.
+    fn written_path(&self) -> String {
+        Path::new(self.detail.as_ref())
+            .join(self.title.as_ref())
+            .display()
+            .to_string()
+    }
+
+    /// The rows of `Switch Workspace`: with no argument where there is only one to switch to, and with each.
+    fn switches(choices: &Choices) -> impl Iterator<Item = Action> {
+        let switch = Action {
+            id: ActionId::SwitchWorkspace,
+            title: Cow::Borrowed("Switch Workspace"),
+            detail: Cow::Borrowed("File"),
+            target: None,
+        };
+        let alone = match choices.others.as_slice() {
+            [only] => Some(Action {
+                target: Some(only.clone()),
+                ..switch.clone()
+            }),
+            _ => None,
+        };
+        let each = choices
+            .labels()
+            .into_iter()
+            .zip(&choices.others)
+            .map(move |(label, path)| switch.with_argument(&label, path));
+        alone.into_iter().chain(each)
+    }
+
+    /// What `Tab` puts after the prefix for this row.
+    pub fn completion(&self) -> String {
+        match (self.id, &self.target) {
+            // The space after the title is what lists the folders.
+            (ActionId::OpenWorkspace, None) => format!("{} ", self.title),
+            (ActionId::OpenWorkspace, Some(_)) => {
+                format!("{} {}", Self::OPEN_WORKSPACE, self.written_path())
+            }
+            _ => self.title.to_string(),
+        }
+    }
+
+    /// This action with the folder `target` as its argument, written `shown`.
+    fn with_argument(&self, shown: &str, target: &Path) -> Action {
+        Action {
+            id: self.id,
+            title: Cow::Owned(format!("{} {shown}", self.title)),
+            detail: self.detail.clone(),
+            target: Some(target.to_path_buf()),
+        }
     }
 }
 
@@ -174,6 +385,14 @@ pub enum Later {
     ReloadLanguageServer,
     /// Run `rust-analyzer`'s integrated `cargo check` into the read-only Cargo output panel.
     CargoCheck,
+    /// Open the folder of the action's target, or ask for one, as one more workspace.
+    OpenWorkspace,
+    /// Take the workspace off the screen (see [`OpenWorkspaces`](crate::open_workspaces::OpenWorkspaces)).
+    CloseWorkspace,
+    /// Show the workspace of the action's target.
+    SwitchWorkspace,
+    /// End the workspace.
+    TerminateWorkspace,
 }
 
 impl ActionId {
@@ -181,7 +400,10 @@ impl ActionId {
     pub fn run(self, space: &mut Workspace) -> Later {
         match self {
             ActionId::OpenSettings => space.open_settings(),
-            ActionId::CloseWorkspace => space.close_workspace(),
+            ActionId::CloseWorkspace => return Later::CloseWorkspace,
+            ActionId::OpenWorkspace => return Later::OpenWorkspace,
+            ActionId::SwitchWorkspace => return Later::SwitchWorkspace,
+            ActionId::TerminateWorkspace => return Later::TerminateWorkspace,
             ActionId::ToggleProblems => space.toggle_problems(),
             // Reading the counts is a few atomics, so it is done here and not left for later.
             ActionId::MemoryUsage => space.notify_info(memory_report(&memory::report())),
@@ -296,7 +518,7 @@ mod tests {
         assert_eq!(found[0].0.id, ActionId::CollapseFolders);
         let mut titles: Vec<_> = Action::ALL
             .iter()
-            .map(|action| action.title)
+            .map(|action| action.title.as_ref())
             .collect();
         titles.sort_unstable();
         titles.dedup();
@@ -321,6 +543,152 @@ mod tests {
         assert_eq!(found[0].0.id, ActionId::CloseWorkspace, "a space after the prefix is no letter");
     }
 
+    fn choices(others: &[&str], recent: &[(&str, &str)]) -> Choices {
+        Choices {
+            others: others.iter().map(std::path::PathBuf::from).collect(),
+            recent: recent
+                .iter()
+                .map(|(path, shown)| (std::path::PathBuf::from(path), (*shown).to_owned()))
+                .collect(),
+        }
+    }
+
+    fn rows(typed: &str, choices: &Choices) -> Vec<(String, Option<String>)> {
+        Action::list_with(typed, choices)
+            .into_iter()
+            .map(|(action, _)| {
+                (
+                    action.title.into_owned(),
+                    action.target.map(|path| path.display().to_string()),
+                )
+            })
+            .collect()
+    }
+
+    fn row(title: &str, target: Option<&str>) -> (String, Option<String>) {
+        (title.to_owned(), target.map(str::to_owned))
+    }
+
+    #[test]
+    fn switch_workspace_is_not_listed_with_no_other_workspace() {
+        assert!(rows("switch", &choices(&[], &[])).is_empty());
+        assert_eq!(Action::list("").len(), Action::ALL.len());
+    }
+
+    #[test]
+    fn with_two_workspaces_switch_workspace_alone_goes_to_the_other() {
+        let two = choices(&["/home/me/ureq"], &[]);
+        assert_eq!(
+            rows("switch workspace", &two),
+            [
+                row("Switch Workspace", Some("/home/me/ureq")),
+                row("Switch Workspace ureq", Some("/home/me/ureq")),
+            ]
+        );
+    }
+
+    #[test]
+    fn with_more_workspaces_each_is_a_completion_in_the_order_they_were_shown() {
+        let three = choices(&["/home/me/ureq", "/home/me/aimer"], &[]);
+        assert_eq!(
+            rows("switch", &three),
+            [
+                row("Switch Workspace ureq", Some("/home/me/ureq")),
+                row("Switch Workspace aimer", Some("/home/me/aimer")),
+            ]
+        );
+        assert_eq!(
+            rows("switch workspace aim", &three),
+            [row("Switch Workspace aimer", Some("/home/me/aimer"))]
+        );
+        assert!(
+            rows("", &three).iter().any(|(title, _)| title == "Switch Workspace ureq"),
+            "nothing typed lists them too: they are few"
+        );
+    }
+
+    #[test]
+    fn two_folders_of_one_name_are_told_apart_by_the_folder_they_are_in() {
+        let same = choices(&["/a/ureq", "/b/ureq"], &[]);
+        assert_eq!(
+            rows("switch", &same),
+            [
+                row("Switch Workspace ureq (/a)", Some("/a/ureq")),
+                row("Switch Workspace ureq (/b)", Some("/b/ureq")),
+            ]
+        );
+    }
+
+    /// The title of each row and what is written dimmed at its end.
+    fn written(typed: &str, choices: &Choices) -> Vec<(String, String)> {
+        Action::list_with(typed, choices)
+            .into_iter()
+            .map(|(action, _)| (action.title.into_owned(), action.detail.into_owned()))
+            .collect()
+    }
+
+    fn said(title: &str, detail: &str) -> (String, String) {
+        (title.to_owned(), detail.to_owned())
+    }
+
+    #[test]
+    fn open_workspace_lists_no_folder_until_a_space_asks_for_one() {
+        let recent = choices(&[], &[("/home/me/ureq", "~/ureq"), ("/home/me/code/aimer", "~/code/aimer")]);
+        assert_eq!(rows("open workspace", &recent), [row("Open Workspace", None)]);
+        assert!(rows("aimer", &recent).is_empty(), "a folder is not found by itself");
+        assert!(rows("workspace", &recent).iter().all(|(_, target)| target.is_none()));
+        assert_eq!(
+            written("Open Workspace ", &recent),
+            [said("Open Workspace", "File"), said("ureq", "~"), said("aimer", "~/code")],
+            "a folder by its name, and where it is beside it"
+        );
+        assert_eq!(rows("open workspace ", &recent)[0], row("Open Workspace", None), "Return is still the picker");
+    }
+
+    #[test]
+    fn what_follows_open_workspace_is_looked_for_in_the_names_and_then_in_the_paths() {
+        let recent = choices(&[], &[("/home/me/code/ureq", "~/code/ureq"), ("/home/me/aimer", "~/aimer")]);
+        assert_eq!(rows("open workspace aim", &recent), [row("aimer", Some("/home/me/aimer"))]);
+        assert_eq!(rows("open workspace code/ur", &recent), [row("ureq", Some("/home/me/code/ureq"))]);
+        assert!(rows("open workspace zzzz", &recent).is_empty());
+        let (_, found) = &Action::list_with("open workspace aim", &recent)[0];
+        assert_eq!(found.ranges, [0..3], "the letters of the name are marked");
+    }
+
+    #[test]
+    fn what_tab_completes_to_has_the_folder_it_was_on_first() {
+        // Every letter of the second is in the first, and the two of one name differ only in where they are.
+        let recent = choices(
+            &[],
+            &[
+                ("/home/me/x/aimer_inspector", "~/x/aimer_inspector"),
+                ("/home/me/aimer", "~/aimer"),
+                ("/home/me/old/aimer", "~/old/aimer"),
+            ],
+        );
+        let listed = Action::list_with("open workspace ", &recent);
+        assert_eq!(listed[0].0.completion(), "Open Workspace ");
+        for (action, _) in &listed[1..] {
+            let completed = action.completion();
+            assert_eq!(Action::list_with(&completed, &recent)[0].0.target, action.target, "{completed}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_open_or_shown_is_not_offered_to_be_opened() {
+        // `recent` of the choices is what is not open: see `Choices::of`.
+        let open = [std::path::PathBuf::from("/home/me/ureq")];
+        let recent = vec![
+            (open[0].clone(), "~/ureq".to_owned()),
+            (std::path::PathBuf::from("/home/me/aimer"), "~/aimer".to_owned()),
+        ];
+        let made = Choices::of(open.to_vec(), Some(std::path::Path::new("/home/me/shown")), recent);
+        assert_eq!(
+            rows("open workspace ", &made),
+            [row("Open Workspace", None), row("aimer", Some("/home/me/aimer"))]
+        );
+    }
+
     #[test]
     fn the_actions_of_the_workspace_are_done_and_the_ones_that_read_the_disk_are_left_for_later() {
         let dir = Scratch::new("run-actions");
@@ -343,8 +711,15 @@ mod tests {
             Later::InstallShellScript,
             "it writes to the disk, so it is left for after the update"
         );
-        assert_eq!(ActionId::CloseWorkspace.run(&mut space), Later::Nothing);
-        assert!(!space.has_workspace);
+        for (action, later) in [
+            (ActionId::OpenWorkspace, Later::OpenWorkspace),
+            (ActionId::CloseWorkspace, Later::CloseWorkspace),
+            (ActionId::SwitchWorkspace, Later::SwitchWorkspace),
+            (ActionId::TerminateWorkspace, Later::TerminateWorkspace),
+        ] {
+            assert_eq!(action.run(&mut space), later, "it is the window's to do");
+            assert!(space.has_workspace);
+        }
     }
 
     #[test]
@@ -360,7 +735,7 @@ mod tests {
         let found = Action::list(Action::query(":reload lang").expect("a prefix"));
         assert_eq!(found[0].0.id, ActionId::ReloadLanguageServer);
         assert_eq!(found[0].0.title, "Reload Language Server");
-        assert_eq!(found[0].0.group, "Editor");
+        assert_eq!(found[0].0.detail, "Editor");
         let dir = Scratch::new("run-reload-lsp");
         let mut space = Workspace::new(dir.0.clone());
         assert_eq!(
@@ -374,7 +749,7 @@ mod tests {
     fn memory_usage_is_an_action_that_says_what_is_tracked() {
         let found = Action::list(Action::query(":memory").expect("a prefix"));
         assert_eq!(found[0].0.id, ActionId::MemoryUsage);
-        assert_eq!((found[0].0.title, found[0].0.group), ("Memory Usage", "Editor"));
+        assert_eq!((found[0].0.title.as_ref(), found[0].0.detail.as_ref()), ("Memory Usage", "Editor"));
 
         let dir = Scratch::new("run-memory-usage");
         let mut space = Workspace::new(dir.0.clone());

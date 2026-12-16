@@ -118,6 +118,30 @@ impl LinkedErrorVisual {
     }
 }
 
+/// What runs a test that is started from the margin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TestRunner {
+    /// `cargo test`.
+    #[default]
+    Cargo,
+    /// `cargo nextest run`, which has to be installed (`cargo install cargo-nextest`).
+    Nextest,
+}
+
+impl TestRunner {
+    /// The runners, in the order the settings screen offers them.
+    pub const ALL: [TestRunner; 2] = [TestRunner::Cargo, TestRunner::Nextest];
+
+    /// What the settings screen calls the runner.
+    pub fn label(self) -> &'static str {
+        match self {
+            TestRunner::Cargo => "cargo test",
+            TestRunner::Nextest => "nextest",
+        }
+    }
+}
+
 /// Maps a file name pattern (e.g. `"*.rs"`, `"*.tsx"`) to an LSP `languageId` (e.g. `"rust"`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilePatternMapping {
@@ -166,6 +190,7 @@ pub struct Settings {
     line_width: usize,
     cargo_auto_navigate_first_error: bool,
     linked_error_visual: LinkedErrorVisual,
+    test_runner: TestRunner,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lsp_servers: Vec<LspServerSetting>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,6 +209,7 @@ impl Default for Settings {
             line_width: Self::DEFAULT_LINE_WIDTH,
             cargo_auto_navigate_first_error: true,
             linked_error_visual: LinkedErrorVisual::default(),
+            test_runner: TestRunner::default(),
             lsp_servers: Vec::new(),
             disabled_lsp_servers: Vec::new(),
         }
@@ -304,6 +330,15 @@ impl Settings {
 
     pub fn set_linked_error_visual(&mut self, visual: LinkedErrorVisual) {
         self.linked_error_visual = visual;
+    }
+
+    /// What runs a test that is started from the margin without asking, which a press with Shift held does.
+    pub fn test_runner(&self) -> TestRunner {
+        self.test_runner
+    }
+
+    pub fn set_test_runner(&mut self, runner: TestRunner) {
+        self.test_runner = runner;
     }
 
     /// Custom language servers configured by the user.
@@ -510,6 +545,22 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn tests_are_run_by_cargo_until_the_user_picks_nextest_and_the_pick_is_kept_in_the_file() {
+        assert_eq!(Settings::default().test_runner(), TestRunner::Cargo);
+        assert_eq!(TestRunner::ALL.map(TestRunner::label), ["cargo test", "nextest"]);
+        for (runner, word) in [(TestRunner::Cargo, "cargo"), (TestRunner::Nextest, "nextest")] {
+            let mut settings = Settings::default();
+            settings.set_test_runner(runner);
+            let text = settings.to_toml();
+            assert!(text.contains(&format!("test_runner = \"{word}\"")), "{text}");
+            assert_eq!(Settings::from_toml(&text).expect("settings").test_runner(), runner);
+        }
+        let old = Settings::from_toml("font_size = 14").expect("a file with no such key");
+        assert_eq!(old.test_runner(), TestRunner::Cargo);
+        assert!(Settings::from_toml("test_runner = \"make\"").is_err(), "a runner that there is not");
     }
 
     #[test]

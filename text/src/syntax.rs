@@ -12,6 +12,7 @@ mod grammar;
 mod macros;
 mod palette;
 mod returns;
+mod test_items;
 mod type_name;
 
 use refractor_base::language::Language as AppLanguage;
@@ -26,6 +27,7 @@ use self::brackets::Brackets;
 use self::cache::{HighlightCache, clip};
 use self::grammar::CompiledGrammar;
 use self::returns::EarlyReturns;
+use self::test_items::TestItems;
 use self::type_name::TypeName;
 
 use aimer::markdown::MarkdownTheme;
@@ -39,6 +41,7 @@ use arborium::tree_sitter::{
 pub use self::brackets::Pair;
 pub use self::macros::{MacroKind, MacroSite};
 pub use self::palette::SyntaxPalette;
+pub use self::test_items::{TestItem, TestKind};
 
 /// The longest text that is highlighted, in bytes. A file past it is shown plain: parsing it whole
 /// the first time would be a pause the user would see, and it is not code anyone edits.
@@ -427,6 +430,18 @@ impl SyntaxHighlighter {
         self.engine
             .borrow_mut()
             .with_tree(text, |tree| EarlyReturns::first_in(tree, bytes))
+    }
+
+    /// The test function, or the module of tests, whose name is on line `line`. `None` for any other line, for a line the text does
+    /// not have, and where the text is not parsed.
+    pub fn test_item_at(&self, text: &TextSnapshot, line: usize) -> Option<TestItem> {
+        if line >= text.line_count() {
+            return None;
+        }
+        let bytes = text.line_range(line);
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| TestItems::named_in(tree, text, bytes))
     }
 
     /// Whether the word that starts at the byte `at` of `text` is the use of the name of a type, such as that of `let a: Vec`,

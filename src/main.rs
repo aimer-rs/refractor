@@ -2,6 +2,7 @@
 
 
 mod fonts;
+use std::any::type_name;
 use std::borrow::Cow;
 
 use aimer::console::info;
@@ -10,11 +11,15 @@ use aimer::quiver::window_attr::WindowAttr;
 use aimer::*;
 use refractor_base::settings::Settings;
 use refractor_ui::app_shell::AppShell;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::workspace::Workspace;
 
 // this is the entry point of the app
 #[aimer::main]
 fn main() {
+    
+    
+    
     let settings = Settings::load();
     let mut workspace = Workspace::initial();
     workspace.reconfigure_lsp(&settings, std::rc::Rc::new(|| {}));
@@ -60,7 +65,8 @@ fn main() {
             // rest of them, and the workspace has no use for them.
             Provider::new()
                 .create(move || settings.clone())
-                .create(move || workspace.clone())
+                // The workspaces are a map from folder to store; the shell publishes the store of the one that is shown.
+                .create(move || OpenWorkspaces::new(workspace.clone()))
                 .child(AppShell),
         )
         .run()

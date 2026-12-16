@@ -20,6 +20,7 @@ mod diff_selection;
 mod diff_toolbar;
 mod diff_view;
 mod editor_area;
+mod feature_marker;
 mod file_row;
 mod file_tree;
 mod find_bar;
@@ -40,6 +41,7 @@ mod image_preview;
 mod linked_error;
 mod lsp_badge;
 mod macro_marker;
+pub(crate) mod panel_sizes;
 mod pane;
 mod param_hint_bubble;
 mod pointer_track;
@@ -68,11 +70,13 @@ mod terminal_link;
 mod terminal_link_overlay;
 mod terminal_pane;
 mod terminal_panel;
+mod test_menu;
 mod tree_drag;
 mod tree_prompt_card;
 mod tree_view;
 mod usage_row;
 mod usages_card;
+mod workspace_label;
 mod zoom_controls;
 
 use self::editor_area::EditorArea;
@@ -80,6 +84,7 @@ use self::go_to_line_card::GoToLineCard;
 use self::run_anything_layer::RunAnythingLayer;
 use self::search_layer::SearchLayer;
 use self::side_panel::{SidePanel, edge};
+use self::panel_sizes::Panel;
 use self::status_bar::StatusBar;
 use self::terminal_close_card::TerminalCloseCard;
 use self::tree_prompt_card::TreePromptCard;
@@ -183,7 +188,8 @@ impl StatelessWidget for EditorScreen {
                                 .color(theme.sidebar)
                                 .child(
                                     Resizable::new()
-                                        .width(SIDE_PANEL_WIDTH)
+                                        .width(Panel::Side.size(SIDE_PANEL_WIDTH))
+                                        .on_resize(Panel::Side.remember())
                                         .height(f32::MAX)
                                         .min_width(SIDE_PANEL_MIN)
                                         .max_width(SIDE_PANEL_MAX)

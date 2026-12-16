@@ -7,7 +7,7 @@
 //! there is none.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -341,6 +341,18 @@ impl Lsp {
     pub fn set_root(&self, root: PathBuf) {
         *self.shared.root.borrow_mut() = root.clone();
         self.let_go(|core| core.set_root(root.clone()));
+    }
+
+    /// Stops every server and forgets the open files, so that none is run again: for a workspace that is terminated.
+    /// What waited on a server is given nothing.
+    pub fn shutdown(&self) {
+        self.shared.listeners.borrow_mut().clear();
+        self.shared.open_server.borrow_mut().clear();
+        self.shared.root.borrow_mut().clear();
+        self.let_go(|core| {
+            core.shut_down();
+            true
+        });
     }
 
     /// Lets every server go and runs new ones on the same folder, for the open files: for a server that is stuck or that
@@ -939,6 +951,37 @@ impl Lsp {
         }
     }
 
+    /// The cargo features turned on beside the default ones, each as `package/feature`.
+    pub fn features(&self) -> BTreeSet<String> {
+        self.shared
+            .servers
+            .borrow()
+            .iter()
+            .find(|slot| slot.core.is_rust_analyzer())
+            .map(|slot| slot.core.features().clone())
+            .unwrap_or_default()
+    }
+
+    /// Sets the cargo features `rust-analyzer` checks the code with beside the default ones, each
+    /// as `package/feature`. A name no package of the folder declares makes its check fail.
+    pub fn set_features(&self, features: BTreeSet<String>) {
+        let changed = {
+            let mut servers = self.shared.servers.borrow_mut();
+            let mut any = false;
+            for slot in servers.iter_mut() {
+                if slot.core.set_features(features.clone()) {
+                    any = true;
+                }
+            }
+            any
+        };
+        if changed {
+            self.shared.shown_changed();
+            self.shared.fire_change_hooks();
+            self.shared.fire_semantic_refresh();
+        }
+    }
+
     /// Asks `rust-analyzer` to reload the Cargo workspace (for example after `Cargo.toml`
     /// changes) so new dependencies and targets are picked up.
     pub fn reload_workspace(&self) {
@@ -1439,6 +1482,33 @@ mod tests {
                 params: json!({}),
             }));
         settle(&venus);
+        let _ = Venus::uninstall();
+    }
+
+    #[test]
+    fn a_shutdown_lets_the_server_go_and_runs_no_other_for_the_files_that_were_open() {
+        let venus = installed();
+        let (old, new) = (Fake::new(), Fake::new());
+        let (lsp, roots) = lsp_on_each_root(vec![old.clone(), new.clone()], "/project");
+        lsp.open(
+            Path::new(FILE),
+            &TextEditingController::with_text("fn main() {}"),
+            Rc::new(|| {}),
+        );
+        settle(&venus);
+        let got: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let into = Rc::clone(&got);
+        lsp.complete(Path::new(FILE), move |answer| {
+            into.borrow_mut().push(answer.is_some())
+        });
+
+        lsp.shutdown();
+        settle(&venus);
+
+        assert_eq!(roots.borrow().len(), 1, "no server is run again");
+        assert_eq!(*got.borrow(), vec![false], "what waited is given nothing");
+        assert!(new.methods().is_empty());
+        assert_eq!(lsp.summary(Path::new(FILE)).status, None);
         let _ = Venus::uninstall();
     }
 

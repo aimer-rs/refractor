@@ -460,12 +460,20 @@ mod tests {
             .collect();
         assert_eq!(
             has_icon,
-            [false, false, false, false, false, false, true, true, true]
+            [false, false, false, false, false, false, true, true, true, true]
+        );
+        // Every row has the keys that do the same, but the search in a folder, which has none: it is for the pointer.
+        assert!(
+            on_row
+                .iter()
+                .filter(|item| item.label() != "Search in Folder\u{2026}")
+                .all(|item| item.hint_text().is_some())
         );
         assert!(
             on_row
                 .iter()
-                .all(|item| item.hint_text().is_some())
+                .find(|item| item.label() == "Search in Folder\u{2026}")
+                .is_some_and(|item| item.hint_text().is_none())
         );
         let separated: Vec<&str> = on_row
             .iter()
@@ -494,6 +502,7 @@ mod tests {
                 ("Paste", false),
                 ("Copy Path", true),
                 (show, true),
+                ("Search in Folder\u{2026}", false),
                 ("Rename\u{2026}", false),
                 ("Delete", false),
             ]

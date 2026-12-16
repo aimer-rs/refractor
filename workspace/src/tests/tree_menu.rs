@@ -21,6 +21,7 @@ fn on_a_file_or_folder_every_row_except_paste_without_clipboard_can_be_chosen() 
             (Action::Paste, false),
             (Action::CopyPath, true),
             (Action::ShowInFileManager, true),
+            (Action::SearchInFolder, true),
             (Action::Rename, true),
             (Action::Delete, true),
         ]
@@ -43,6 +44,7 @@ fn on_a_multi_selection_rename_is_disabled_while_bulk_actions_stay_enabled() {
             (Action::Paste, false),
             (Action::CopyPath, true),
             (Action::ShowInFileManager, true),
+            (Action::SearchInFolder, false),
             (Action::Rename, false),
             (Action::Delete, true),
         ]
@@ -65,6 +67,7 @@ fn on_the_blank_space_what_acts_on_an_entry_is_listed_and_cannot_be_chosen() {
             (Action::Paste, false),
             (Action::CopyPath, true),
             (Action::ShowInFileManager, true),
+            (Action::SearchInFolder, false),
             (Action::Rename, false),
             (Action::Delete, false),
         ],
@@ -104,15 +107,22 @@ fn the_labels_name_finder_on_a_mac_and_explorer_elsewhere() {
     assert_eq!(Action::CopyPath.label(true), "Copy Path");
     assert_eq!(Action::ShowInFileManager.label(true), "Show in Finder");
     assert_eq!(Action::ShowInFileManager.label(false), "Show in Explorer");
+    assert_eq!(Action::SearchInFolder.label(true), "Search in Folder\u{2026}");
+    assert_eq!(Action::SearchInFolder.label(false), "Search in Folder\u{2026}");
     assert_eq!(Action::Rename.label(true), "Rename\u{2026}");
     assert_eq!(Action::Delete.label(true), "Delete");
 }
 
 #[test]
-fn every_chord_parses_and_every_row_has_a_hint_for_both_platforms() {
+fn every_chord_parses_and_every_row_that_has_keys_has_a_hint_for_both_platforms() {
     for action in Action::ALL {
         if let Some(chord) = action.chord() {
             assert!(KeyChord::parse(chord).is_ok(), "{action:?}: {chord}");
+        }
+        if action == Action::SearchInFolder {
+            // The search has its own gesture, and the row has no keys to hint.
+            assert_eq!((action.chord(), action.hint(true), action.hint(false)), (None, None, None));
+            continue;
         }
         assert!(
             action
@@ -148,6 +158,7 @@ fn only_the_file_manager_and_mutation_groups_have_icons_and_each_is_distinct() {
             (Action::Paste, false),
             (Action::CopyPath, false),
             (Action::ShowInFileManager, true),
+            (Action::SearchInFolder, true),
             (Action::Rename, true),
             (Action::Delete, true),
         ]

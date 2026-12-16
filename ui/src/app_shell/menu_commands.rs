@@ -1,4 +1,5 @@
 use refractor_base::settings::Settings;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::tab_menu::Action as TabAction;
 use refractor_workspace::tree_menu::Action as TreeAction;
 use refractor_workspace::workspace::Workspace;
@@ -514,6 +515,7 @@ impl State<MenuCommands> for MenuCommandsState {
     fn init_state(&mut self) {
         let store = ProviderHandle::<Workspace>::of(BuildContext::current().get());
         let settings = ProviderHandle::<Settings>::of(BuildContext::current().get());
+        let windows = ProviderHandle::<OpenWorkspaces>::try_of(BuildContext::current().get());
         let settings_store = store;
         let nav_store = store;
         let tab_store = store;
@@ -529,7 +531,11 @@ impl State<MenuCommands> for MenuCommandsState {
                 NavAction::FocusEditor => nav_store.update(|space| space.focus_editor()),
                 NavAction::FocusFileTree => nav_store.update(|space| space.focus_file_tree()),
                 NavAction::ToggleTerminal => nav_store.update(|space| space.toggle_terminal()),
-                NavAction::CloseWorkspace => nav_store.update(|space| space.close_workspace()),
+                NavAction::CloseWorkspace => {
+                    if let Some(windows) = windows {
+                        OpenWorkspaces::close_shown(&windows);
+                    }
+                }
                 NavAction::PreviousTab => nav_store.update(|space| space.step_tab(-1)),
                 NavAction::NextTab => nav_store.update(|space| space.step_tab(1)),
                 NavAction::CloseTab => nav_store.update(|space| space.close_active_tab()),

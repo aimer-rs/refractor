@@ -4,12 +4,14 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use aimer::console::info;
 use aimer::time::Duration;
 
 use aimer::{FocusNode, ProviderHandle, Venus};
 
 use refractor_text::auto_save::AutoSave;
+use refractor_cargo::features::FeatureIndex;
 use refractor_cargo::source::ManifestSource;
 use refractor_base::language::Language;
 use refractor_text::completion::{IncludeSource, LspSource};
@@ -24,6 +26,7 @@ use crate::lsp_notice::LspNotice;
 use crate::notifications::{Level, NotificationId, Notifications};
 use crate::recent_workspaces::RecentWorkspaces;
 use crate::run_anything::{self, MAX_RECENT_COMMANDS};
+use crate::search_launch::SearchLauncher;
 use crate::terminal::{TerminalStore, TerminalTab};
 use refractor_base::tree;
 use crate::tree_ops::FileClipboard;
@@ -114,7 +117,6 @@ pub struct Workspace {
     /// What git says of the files, read again when the folder is opened and after a save. Nothing
     /// until the first answer, or for a folder that is not in a repository.
     status: Rc<git::Status>,
-    next_id: u64,
     /// The language server, told of the Rust files that are open.
     lsp: Lsp,
     /// Whether the panel of problems is open under the editor.
@@ -167,6 +169,8 @@ pub struct Workspace {
     go_to_line: Rc<GoToLinePrompt>,
     /// In-editor Find bar state (`CmdOrCtrl+F`). Shared by the copies of the workspace.
     find: Rc<FindState>,
+    /// What the file tree's menu opens the search through. Shared by the copies of the workspace.
+    search_launcher: Rc<SearchLauncher>,
     /// Modal prompt state for Git Commit (`CmdOrCtrl+K`) and Git Push (`CmdOrCtrl+Shift+K`).
     git_prompt: Rc<git::GitPrompt>,
     /// Focus node of the file tree sidebar, shared so `CmdOrCtrl+1` focuses the tree.
@@ -179,6 +183,8 @@ pub struct Workspace {
     next_activity_seq: u64,
     /// Whether a `Cargo.toml` manifest was saved or updated externally since the last LSP reload.
     manifest_dirty: bool,
+    /// The Cargo features of the packages whose files are shown, read again when a manifest changes.
+    feature_index: Rc<FeatureIndex>,
     /// Counts doc-comment render toggles invoked through workspace commands (e.g. the menu bar),
     /// so the active editor pane rebuilds to reflect updated rendering and read-only guards.
     doc_render_epoch: u64,
@@ -189,6 +195,14 @@ impl Workspace {
     pub const SETTINGS_TAB: u64 = 0;
     /// The identity of the diff tab. Never collides with documents or [`Self::SETTINGS_TAB`].
     pub const DIFF_TAB: u64 = u64::MAX;
+
+    /// An id for a document that no other document of the app has or had, whichever workspace it is in: what draws a
+    /// document keeps its state by this.
+    pub(crate) fn new_document_id() -> u64 {
+        // Not 0, which is the settings tab.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
 
     /// A workspace on the folder `root`, with nothing open.
     pub fn new(root: PathBuf) -> Self {
@@ -213,7 +227,6 @@ impl Workspace {
             closing: None,
             rows: Rc::new(Vec::new()),
             status: Rc::default(),
-            next_id: 1,
             lsp,
             problems_open: false,
             problems_tab: ProblemsTab::File,
@@ -240,12 +253,14 @@ impl Workspace {
             tree_prompt: Rc::default(),
             go_to_line: Rc::default(),
             find: Rc::default(),
+            search_launcher: Rc::default(),
             git_prompt: Rc::default(),
             tree_focus: FocusNode::new(),
             terminal_focus: FocusNode::new(),
             file_activity: None,
             next_activity_seq: 1,
             manifest_dirty: false,
+            feature_index: Rc::default(),
             doc_render_epoch: 0,
         };
         space.refresh();
@@ -276,7 +291,6 @@ impl Workspace {
             closing: None,
             rows: Rc::new(Vec::new()),
             status: Rc::default(),
-            next_id: 1,
             lsp,
             problems_open: false,
             problems_tab: ProblemsTab::File,
@@ -303,12 +317,14 @@ impl Workspace {
             tree_prompt: Rc::default(),
             go_to_line: Rc::default(),
             find: Rc::default(),
+            search_launcher: Rc::default(),
             git_prompt: Rc::default(),
             tree_focus: FocusNode::new(),
             terminal_focus: FocusNode::new(),
             file_activity: None,
             next_activity_seq: 1,
             manifest_dirty: false,
+            feature_index: Rc::default(),
             doc_render_epoch: 0,
         }
     }
@@ -417,6 +433,11 @@ impl Workspace {
         }
     }
 
+    /// What opens the search for something that is far from it, with a query typed in.
+    pub fn search_launcher(&self) -> Rc<SearchLauncher> {
+        Rc::clone(&self.search_launcher)
+    }
+
     /// The in-editor Find bar state shared by the editor pane and floating find bar.
     pub fn find_state(&self) -> Rc<FindState> {
         Rc::clone(&self.find)
@@ -487,6 +508,17 @@ impl Workspace {
         folders
     }
 
+    /// Whether a session keeper runs for this workspace store, as a flag that is the store's own.
+    pub(crate) fn session_keeper(&self) -> Rc<std::cell::Cell<bool>> {
+        Rc::clone(&self.session_keeper_started)
+    }
+
+    /// Ends what runs for the folder, its shells and language servers, for a workspace that is terminated.
+    pub(crate) fn stop_processes(&self) {
+        self.terminals.hang_up_all();
+        self.lsp.shutdown();
+    }
+
     /// Claims the single background session-keeper slot for this workspace store.
     pub(crate) fn claim_session_keeper(&self) -> bool {
         !self.session_keeper_started.replace(true)
@@ -525,10 +557,11 @@ impl Workspace {
         let told = Rc::clone(&notify);
         // A picture is shown and not read as text, and nothing is told of it to a language server or saved for it.
         let image = refractor_base::image_file::is_image(path);
+        let id = Self::new_document_id();
         let opened = if image {
-            Document::open_image(self.next_id, path, notify)
+            Document::open_image(id, path, notify)
         } else {
-            Document::open(self.next_id, path, notify)
+            Document::open(id, path, notify)
         };
         let document = match opened {
             Ok(document) => document,
@@ -537,7 +570,6 @@ impl Workspace {
                 return Err(error);
             }
         };
-        self.next_id += 1;
         self.active = Some(document.id);
         document.set_read_only(self.is_library_file(path));
         if image {
@@ -594,7 +626,7 @@ impl Workspace {
         });
         self.lsp.notify_watched_files(events);
         if manifest_touched {
-            self.manifest_dirty = true;
+            self.mark_manifest_dirty();
         }
         if tree_changed {
             self.refresh();
@@ -1390,6 +1422,21 @@ impl Workspace {
     /// Marks that a `Cargo.toml` manifest changed and the language server should be reloaded.
     pub fn mark_manifest_dirty(&mut self) {
         self.manifest_dirty = true;
+        self.feature_index.clear();
+    }
+
+    /// The Cargo features of the packages of the folder.
+    pub fn feature_index(&self) -> Rc<FeatureIndex> {
+        Rc::clone(&self.feature_index)
+    }
+
+    /// Stops asking the language server for features that the manifests no longer declare, which
+    /// would fail its whole check. Not to be called inside an update of the workspace, which the
+    /// language server touches when what it is asked changes.
+    pub fn retain_declared_features(&self) {
+        let mut ticked = self.lsp.features();
+        self.feature_index.retain_declared(&mut ticked);
+        self.lsp.set_features(ticked);
     }
 
     /// Clears the pending `Cargo.toml` reload indicator after reloading the language server.
@@ -1425,7 +1472,7 @@ impl Workspace {
             Synced::Reloaded => {
                 self.record_file_activity(FileActivityKind::Sync);
                 if document.is_cargo_manifest() {
-                    self.manifest_dirty = true;
+                    self.mark_manifest_dirty();
                 }
                 self.closing = None;
                 self.refresh();
@@ -1597,6 +1644,9 @@ pub fn save_document(store: &ProviderHandle<Workspace>, document: &Rc<Document>)
     let result = document.save();
     let ok = result.is_ok();
     if ok {
+        if document.is_cargo_manifest() {
+            store.read().retain_declared_features();
+        }
         store.read().lsp().saved(&document.path);
     }
     let mut seq = None;
@@ -1643,6 +1693,7 @@ pub fn reload_manifest_workspace(store: &ProviderHandle<Workspace>) {
         space.clear_manifest_dirty();
         space.touch();
     });
+    store.read().retain_declared_features();
     lsp.reload_workspace();
     if saved_any {
         refresh_status(store);
@@ -1849,6 +1900,7 @@ mod import;
 mod preview;
 mod read_only;
 mod rename;
+mod search_scope;
 mod tabs;
 mod tree_actions;
 pub use self::format::{FormatStyle, format_active_document};
@@ -2767,5 +2819,25 @@ mod tests {
         let mut space = Workspace::new(canonical_root.clone());
         space.restore_expanded([scratch.0.join(".").join("src")]);
         assert_eq!(space.expanded_folders(), vec![canonical_root.join("src")]);
+    }
+
+    #[test]
+    fn a_ticked_feature_that_a_manifest_no_longer_declares_is_not_asked_for_again() {
+        let scratch = Scratch::new("features-dropped");
+        scratch.file("Cargo.toml", "[package]\nname = \"a\"\n[features]\nx = []\ny = []\n");
+        let lib = scratch.file("src/lib.rs", "");
+        let mut space = workspace(&scratch);
+        let index = space.feature_index();
+        assert!(index.of_file(&space.root, &lib).expect("a package").declares("y"));
+        space.lsp().set_features(["a/x".to_owned(), "a/y".to_owned()].into());
+        scratch.file("Cargo.toml", "[package]\nname = \"a\"\n[features]\nx = []\n");
+        space.mark_manifest_dirty();
+        assert!(!index.of_file(&space.root, &lib).expect("a package").declares("y"), "read again");
+        space.retain_declared_features();
+        assert_eq!(space.lsp().features(), ["a/x".to_owned()].into());
+        // Another folder has none of this one's.
+        let other = Scratch::new("features-other");
+        space.set_root(other.0.clone());
+        assert!(space.lsp().features().is_empty());
     }
 }

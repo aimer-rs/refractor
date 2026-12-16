@@ -64,6 +64,7 @@ fn parts() -> Parts {
         text: vec![text("/p/src/a.rs", 12, "let request = 1;")],
         pattern: Pattern::new("request"),
         at: None,
+        ..Parts::default()
     }
 }
 

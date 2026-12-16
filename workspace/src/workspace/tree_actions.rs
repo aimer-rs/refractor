@@ -719,8 +719,7 @@ impl Workspace {
             let was_active = self.active == Some(previous.id);
             self.lsp.close(&previous.path);
 
-            let new_id = self.next_id;
-            self.next_id += 1;
+            let new_id = Self::new_document_id();
             let doc = previous.relocated(new_id, &remapped, Rc::clone(&notify));
             // A file that was unlocked stays so, and one that came into the project needs no lock.
             doc.set_read_only(previous.is_read_only() && self.is_library_file(&remapped));
@@ -817,6 +816,13 @@ pub fn run_tree_action(
         TreeAction::ShowInFileManager => {
             let path = target.map_or(root, |(path, _)| path);
             store.update(|space| space.reveal_in_file_manager(&path));
+        }
+        TreeAction::SearchInFolder => {
+            // The folder that is the entry, or the one that holds it; the project for none, which a search is anyway.
+            let dir = tree_ops::target_dir(&root, target_ref);
+            let query = refractor_search::Scope::query_in(&root, &dir);
+            let launcher = store.read().search_launcher();
+            launcher.launch(query);
         }
         TreeAction::Rename => {
             if selected.len() == 1

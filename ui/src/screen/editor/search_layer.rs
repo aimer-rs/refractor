@@ -17,6 +17,10 @@ use aimer::{
 /// never searches pays nothing for it. While it is open the `Shift` that is held shows the preview
 /// of the hit.
 ///
+/// `Cmd` (`Ctrl` elsewhere) held while `Shift` is pressed twice opens it for the folder of the file that is shown: the query
+/// starts as `in:src/body `. The menu of the file tree opens it for a folder the same way, through the workspace's
+/// [`SearchLauncher`](refractor_workspace::search_launch::SearchLauncher).
+///
 /// The child is always the first of the layers, and the enter/exit animation runs through
 /// [`AnimatedPaint`] on the retained render node so animating frames never rebuild the editor tree.
 #[derive(Clone, StatefulWidget)]
@@ -27,6 +31,10 @@ pub struct SearchLayer {
 impl SearchLayer {
     /// Initial render scale for Search Anything on enter (interpolating `1.2 -> 1.0`).
     const SCALE_FROM: f32 = 1.2;
+
+    /// The gesture for the search over the whole project, and the one for the folder of the file that is shown.
+    const GLOBAL_CHORD: &'static str = "DoubleShift";
+    const FOLDER_CHORD: &'static str = "CmdOrCtrl+DoubleShift";
 
     pub fn new(child: impl Widget + 'static) -> Self {
         Self {
@@ -87,7 +95,9 @@ impl State<SearchLayer> for SearchLayerState {
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let store = ProviderHandle::<Workspace>::of(ctx);
         let updater = this.updater();
-        let open = move || {
+        // `initial` is what is typed when it opens: nothing, or the folder to look in. A search that is open stays as it is, and one that is fading
+        // out is brought back as it was: it is the one that was shut a moment ago.
+        let open = move |initial: String| {
             // Read here and not in the update: what the search needs of the workspace is a folder and the server.
             let (root, lsp) = {
                 let space = store.read();
@@ -95,7 +105,9 @@ impl State<SearchLayer> for SearchLayerState {
             };
             updater.set_state(move |state| {
                 if state.search.is_none() {
-                    state.search = Some(Search::new(root, lsp));
+                    let search = Search::new(root, lsp);
+                    search.set_query(&initial);
+                    state.search = Some(search);
                     state.controller.reset();
                     state.controller.forward_from_first_tick();
                 } else {
@@ -137,9 +149,19 @@ impl State<SearchLayer> for SearchLayerState {
             None => ZeroSizedBox.boxed(),
         };
         let watched = this.search.clone();
+        // What the menu of the file tree opens the search through: set each time, as what it opens is made with this build.
+        let for_menu = open.clone();
+        store
+            .read()
+            .search_launcher()
+            .set(Rc::new(move |query| for_menu(query)));
+        let for_folder = open.clone();
         Shortcuts::new()
             .window(true)
-            .bind_str("DoubleShift", open)
+            .bind_str(SearchLayer::GLOBAL_CHORD, move || open(String::new()))
+            .bind_str(SearchLayer::FOLDER_CHORD, move || {
+                for_folder(store.read().search_query_for_active_directory())
+            })
             .on_modifiers(move |held| {
                 if let Some(search) = &watched {
                     search.set_shift(held.contains(ChordMods::SHIFT));

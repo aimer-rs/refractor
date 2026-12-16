@@ -2,6 +2,7 @@
 //! what the server sends and written into what the client sends, and what is given to the rest of the
 //! module is made of types of its own, so that nothing else depends on them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -250,7 +251,7 @@ pub fn rust_analyzer_options(target: Option<&str>) -> Value {
         options.extend(symbols);
     }
     // What is on disk is checked when a file is saved, with `cargo check`: every member of the workspace, so that the
-    // problems of the whole project are told, but only the default targets. rust-analyzer has a target directory of
+    // problems of the whole project are told, and every target, so that tests are checked too. rust-analyzer has a target directory of
     // its own, so that a save never waits on a Cargo build the user started.
     if let Some(options) = options.as_object_mut() {
         options.insert("checkOnSave".to_owned(), json!(true));
@@ -259,7 +260,7 @@ pub fn rust_analyzer_options(target: Option<&str>) -> Value {
             json!({
                 "command": "check",
                 "workspace": true,
-                "allTargets": false,
+                "allTargets": true,
             }),
         );
         let mut cargo = serde_json::Map::new();
@@ -284,6 +285,16 @@ pub fn rust_analyzer_options(target: Option<&str>) -> Value {
     options
 }
 
+/// [`rust_analyzer_options`] with the cargo features `features` turned on, each as `package/feature`.
+pub fn rust_analyzer_options_with(target: Option<&str>, features: &BTreeSet<String>) -> Value {
+    let mut options = rust_analyzer_options(target);
+    // With none the key is left out, and the server is back to the default features.
+    if !features.is_empty() {
+        options["cargo"]["features"] = json!(features);
+    }
+    options
+}
+
 /// Experimental client capabilities advertised only to `rust-analyzer`: server status notifications
 /// and the `rust-analyzer.showReferences` lens command.
 pub fn rust_analyzer_experimental() -> Value {
@@ -301,8 +312,8 @@ pub fn server_options(target: Option<&str>) -> Value {
 }
 
 /// The parameters of `workspace/didChangeConfiguration`.
-pub fn did_change_configuration_params(target: Option<&str>) -> Value {
-    json!({"settings": rust_analyzer_options(target)})
+pub fn did_change_configuration_params(target: Option<&str>, features: &BTreeSet<String>) -> Value {
+    json!({"settings": rust_analyzer_options_with(target, features)})
 }
 
 /// The parameters of `initialize` for a client that has `root` open (using `rust-analyzer` defaults).
@@ -2104,7 +2115,7 @@ mod tests {
         );
         assert_eq!(options["check"]["command"], json!("check"));
         assert_eq!(options["check"]["workspace"], json!(true));
-        assert_eq!(options["check"]["allTargets"], json!(false));
+        assert_eq!(options["check"]["allTargets"], json!(true), "tests are checked too");
         assert_eq!(options["cargo"]["targetDir"], json!(true));
         assert!(options["cargo"].get("target").is_none());
         assert!(
@@ -2125,7 +2136,7 @@ mod tests {
         // And the `no Drop` that is left of that line when the layout is not told.
         assert_eq!(started["hover"]["dropGlue"]["enable"], json!(false));
         // The same when the options are given again, as they are when the target changes.
-        let again = did_change_configuration_params(Some("wasm32-unknown-unknown"));
+        let again = did_change_configuration_params(Some("wasm32-unknown-unknown"), &BTreeSet::new());
         assert_eq!(again["settings"]["hover"]["memoryLayout"]["enable"], json!(false));
         // And what else was asked of it is still asked.
         assert!(started["lens"].is_object() && started["check"].is_object());
@@ -2138,7 +2149,7 @@ mod tests {
         let started = &initialize_params(Path::new("/p"), 1)["initializationOptions"];
         assert_eq!(started["imports"]["granularity"]["group"], json!("item"));
         assert_eq!(started["imports"]["granularity"]["enforce"], json!(true));
-        let again = did_change_configuration_params(None);
+        let again = did_change_configuration_params(None, &BTreeSet::new());
         assert_eq!(again["settings"]["imports"]["granularity"]["group"], json!("item"));
         assert_eq!(again["settings"]["imports"]["granularity"]["enforce"], json!(true));
     }

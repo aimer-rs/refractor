@@ -14,7 +14,50 @@ use aimer::{ProviderHandle, Venus};
 use serde::{Deserialize, Serialize};
 
 use refractor_base::settings::Settings;
+use crate::feature_ticks::CrateFeatures;
 use crate::workspace::{Workspace, notifier};
+
+/// The name of the file that keeps what is of the folder `canonical`: the name of the folder, to be read by a person, and a
+/// hash of the whole path, to tell two folders of the same name apart.
+pub(crate) fn file_name_for(canonical: &Path) -> String {
+    // FNV-1a, which is the same on every run and every version, as `DefaultHasher` is not promised to be.
+    let hash = canonical
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    let name: String = canonical
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    format!("{name}-{hash:016x}.toml")
+}
+
+/// Writes `text` to `path`, making the folder: whole or not at all.
+pub(crate) fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    let written = std::fs::write(&temporary, text).and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
 
 /// A file that was open, and where its caret was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,48 +204,14 @@ impl Session {
 
     /// Writes the session to `path`, making the folder: whole or not at all, as the settings are.
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        let mut temporary = path.as_os_str().to_owned();
-        temporary.push(".tmp");
-        let temporary = PathBuf::from(temporary);
-        let written = std::fs::write(&temporary, self.to_toml())
-            .and_then(|()| std::fs::rename(&temporary, path));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        written
+        write_whole(path, &self.to_toml())
     }
 
     /// The file for the folder `root`, among the sessions in `config`, which is the folder the settings are in. The name has the name of
     /// the folder, to be read by a person, and a hash of the whole path, to tell two folders of the same name apart.
     pub fn file_in(config: &Path, root: &Path) -> PathBuf {
         let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        // FNV-1a, which is the same on every run and every version, as `DefaultHasher` is not promised to be.
-        let hash = canonical
-            .to_string_lossy()
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-            });
-        let name: String = canonical
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .take(40)
-            .collect();
-        config
-            .join(Self::FOLDER)
-            .join(format!("{name}-{hash:016x}.toml"))
+        config.join(Self::FOLDER).join(file_name_for(&canonical))
     }
 
     /// The file of the folder `root` for this user, beside the settings. `None` where there is no place for the settings.
@@ -213,6 +222,8 @@ impl Session {
 
     /// Brings back what was open in the folder of `store`, if nothing is open, and returns whether it did.
     pub fn restore_from_disk(store: &ProviderHandle<Workspace>) -> bool {
+        // Before a file is opened, so that a server that is run for it starts with them.
+        CrateFeatures::restore_from_disk(store);
         let root = store.read().root.clone();
         let Some(file) = Self::file(&root) else {
             return false;
@@ -224,6 +235,25 @@ impl Session {
         restored
     }
 
+    /// Writes what is open in `store` now, for a workspace that is left or ended before it is looked at again. Does
+    /// nothing where no keeper is running for the store.
+    pub fn flush(store: &ProviderHandle<Workspace>) {
+        let kept = {
+            let space = store.read();
+            space
+                .session_keeper()
+                .get()
+                .then(|| Self::snapshot(&space))
+                .flatten()
+        };
+        if let Some((root, session)) = kept
+            && let Some(file) = Self::file(&root)
+            && let Err(error) = session.save_to(&file)
+        {
+            aimer::console::warn!("Could not save the session {}: {error}", file.display());
+        }
+    }
+
     /// Looks at what is open now and then, and writes it when it is not what was last written. The write is off the UI thread. Does
     /// nothing outside the runtime or if a keeper is already running for `store`.
     pub fn keep(store: ProviderHandle<Workspace>) {
@@ -233,11 +263,16 @@ impl Session {
         if !store.read().claim_session_keeper() {
             return;
         }
+        let claimed = store.read().session_keeper();
         let sleeper = venus.clone();
         venus.spawn(async move {
             let mut last: Option<(PathBuf, Session)> = None;
             loop {
                 let _ = sleeper.sleep(Self::INTERVAL).await;
+                // A workspace that was terminated was replaced in its store by one that nothing keeps.
+                if !Rc::ptr_eq(&claimed, &store.read().session_keeper()) {
+                    break;
+                }
                 let Some((root, session)) = ({
                     let space = store.read();
                     Self::snapshot(&space)

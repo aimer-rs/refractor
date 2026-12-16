@@ -18,12 +18,12 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::input::TextField;
 use aimer::input::{ControllerListener, TextEditingController};
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing, TextOverflow, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row,
-    ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Venus, Widget,
-    ZeroSizedBox,
-};
 use aimer::text::{RichText, SpanStyle, Text, TextSpan};
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
+    ProviderHandle, Row, ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater,
+    StateView, StatefulWidget, Vec2d, Venus, Widget, ZeroSizedBox,
+};
 use aimer::{FocusNode, NumberExt};
 
 use super::run_action;
@@ -36,7 +36,8 @@ use crate::fonts;
 use crate::theme::CodeTheme;
 use refractor_base::settings::Settings;
 use refractor_search::Match;
-use refractor_workspace::actions::{Action, ActionId};
+use refractor_workspace::actions::{Action, ActionId, Choices};
+use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::run_anything::{self, CommandEntry, CommandIcon, CommandKind, Hints};
 use refractor_workspace::shell_complete::{self, Candidate, Word};
 use refractor_workspace::workspace::Workspace;
@@ -50,6 +51,8 @@ pub struct RunAnythingPopup {
     on_close: Rc<dyn Fn()>,
     /// What is typed when it opens: `:` for it to list the actions.
     initial: String,
+    /// What the actions that take an argument can be given.
+    choices: Choices,
 }
 
 impl RunAnythingPopup {
@@ -60,6 +63,10 @@ impl RunAnythingPopup {
     const FIELD_HEIGHT: u32 = 36;
     const FIELD_TEXT_TOP: u32 = (Self::FIELD_HEIGHT - 18) / 2;
     const ROW_HEIGHT: u32 = 24;
+    /// The space between a row and the next. The list is laid out with it, and where a row is is worked out with it: a row that is
+    /// taken to be nearer than it is is that much more off for each row, and far down the list is out of view. (A `Column` adds the top
+    /// and the bottom of its gap, so the gap is put on one side only.)
+    const ROW_GAP: u32 = 2;
     const MAX_VISIBLE_ROWS: usize = 8;
     /// The most letters of what a row says of its command: the rest is cut, so that the command keeps its room.
     const MAX_DETAIL_CHARS: usize = 32;
@@ -78,7 +85,14 @@ impl RunAnythingPopup {
             recent,
             on_close,
             initial: String::new(),
+            choices: Choices::default(),
         }
+    }
+
+    /// The workspaces and folders that the actions can be given.
+    pub fn choices(mut self, choices: Choices) -> Self {
+        self.choices = choices;
+        self
     }
 
     /// Opens with `text` typed, the caret after it.
@@ -87,6 +101,13 @@ impl RunAnythingPopup {
         self
     }
 
+    /// How far a row is from the next: its height and the gap.
+    const fn row_pitch() -> f32 {
+        (Self::ROW_HEIGHT + Self::ROW_GAP) as f32
+    }
+
+    /// How tall the list is, the same as `SearchPopup`'s so that the top edge stays anchored. With the gaps between them, the eighth row
+    /// is cut by the end of the list until it is chosen, and then `reveal_offset` scrolls it whole into view.
     const fn list_height() -> f32 {
         (Self::MAX_VISIBLE_ROWS as u32 * Self::ROW_HEIGHT + 2 * Self::LIST_PAD) as f32
     }
@@ -120,6 +141,7 @@ struct RunAnythingPopupState {
     recent: Vec<String>,
     on_close: Rc<dyn Fn()>,
     initial: String,
+    choices: Choices,
     controller: TextEditingController,
     focus: FocusNode,
     scroll: ScrollController,
@@ -179,13 +201,12 @@ impl RunAnythingPopupState {
 
     fn recompute_entries(&mut self) {
         if let Some(typed) = Action::query(&self.query) {
-            self.actions = Action::list(typed);
+            self.actions = Action::list_with(typed, &self.choices);
             self.entries.clear();
             self.selected = (!self.actions.is_empty()).then_some(0);
             return;
         }
-        
-        
+
         self.actions.clear();
         let caret = self.caret();
         let hints = Hints {
@@ -337,19 +358,22 @@ impl RunAnythingPopupState {
         });
     }
 
+    /// Moves the choice by `delta` rows, round the ends of the list.
     fn step_selection(&mut self, delta: isize) {
+        self.move_selection(delta, false);
+    }
+
+    /// Moves the choice by `delta` rows, and stops at the ends of the list.
+    fn page_selection(&mut self, delta: isize) {
+        self.move_selection(delta, true);
+    }
+
+    fn move_selection(&mut self, delta: isize, by_page: bool) {
         let len = self.entries.len() + self.actions.len();
-        if len == 0 {
-            self.selected = None;
-            return;
+        self.selected = next_selection(self.selected, len, delta, by_page);
+        if let Some(next) = self.selected {
+            self.reveal(next);
         }
-        let next = match self.selected {
-            Some(cur) => ((cur as isize + delta).rem_euclid(len as isize)) as usize,
-            None if delta >= 0 => 0,
-            None => len - 1,
-        };
-        self.selected = Some(next);
-        self.reveal(next);
     }
 
     /// Completes what is typed the way a shell does on Tab: the row that is chosen is put in, the word at the caret replaced and what
@@ -358,7 +382,7 @@ impl RunAnythingPopupState {
     fn complete_selected(&mut self) {
         if Action::query(&self.query).is_some() {
             if let Some((action, _)) = self.actions.get(self.selected.unwrap_or(0)) {
-                let completed = format!("{}{}", Action::PREFIX, action.title);
+                let completed = format!("{}{}", Action::PREFIX, action.completion());
                 self.type_text(&completed);
             }
             return;
@@ -426,9 +450,14 @@ impl RunAnythingPopupState {
 
     /// The action that `Return` does: the one that is chosen, when what is typed asks for the actions.
     fn chosen_action(&self) -> Option<ActionId> {
+        self.chosen().map(|action| action.id)
+    }
+
+    /// The row of the actions that is chosen, with its argument.
+    fn chosen(&self) -> Option<&Action> {
         Action::query(&self.query)?;
         let (action, _) = self.actions.get(self.selected?)?;
-        Some(action.id)
+        Some(action)
     }
 
     fn chosen_command(&self) -> Option<String> {
@@ -449,21 +478,48 @@ impl RunAnythingPopupState {
     }
 
     fn reveal(&self, index: usize) {
-        let row = RunAnythingPopup::ROW_HEIGHT as f32;
-        let pad = RunAnythingPopup::LIST_PAD as f32;
-        let viewport = RunAnythingPopup::list_height();
-        let top = index as f32 * row;
-        let bottom = pad + top + row + pad;
-        let current = self.scroll.offset().y;
-        if top < current {
-            self.scroll.jump_to(Vec2d { x: 0.0, y: top });
-        } else if bottom > current + viewport {
-            self.scroll.jump_to(Vec2d {
-                x: 0.0,
-                y: (bottom - viewport).max(0.0),
-            });
+        if let Some(to) = reveal_offset(
+            index,
+            self.scroll.offset().y,
+            RunAnythingPopup::list_height(),
+        ) {
+            self.scroll.jump_to(Vec2d { x: 0.0, y: to });
         }
     }
+}
+
+/// Where the list is to be scrolled to, from `offset`, for the row `index` to be in the `viewport` that shows it: none when it is in
+/// view already. The rows are a [`RunAnythingPopup::row_pitch`] apart, with the room of the list round them.
+fn reveal_offset(index: usize, offset: f32, viewport: f32) -> Option<f32> {
+    let pad = RunAnythingPopup::LIST_PAD as f32;
+    let top = index as f32 * RunAnythingPopup::row_pitch();
+    let bottom = pad + top + RunAnythingPopup::ROW_HEIGHT as f32 + pad;
+    if top < offset {
+        Some(top)
+    } else if bottom > offset + viewport {
+        Some((bottom - viewport).max(0.0))
+    } else {
+        None
+    }
+}
+
+/// Where the choice goes from `current` among `len` rows after `delta`: a step goes round the ends, and a page stops at them. From no
+/// row, going down is the first and going up is the last. None when there is no row.
+fn next_selection(
+    current: Option<usize>,
+    len: usize,
+    delta: isize,
+    by_page: bool,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match current {
+        Some(at) if by_page => (at as isize + delta).clamp(0, len as isize - 1) as usize,
+        Some(at) => (at as isize + delta).rem_euclid(len as isize) as usize,
+        None if delta >= 0 => 0,
+        None => len - 1,
+    })
 }
 
 impl State<RunAnythingPopup> for RunAnythingPopupState {
@@ -479,6 +535,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
             recent: widget.recent,
             on_close: widget.on_close,
             initial: widget.initial,
+            choices: widget.choices,
             controller: TextEditingController::new(),
             focus: FocusNode::new(),
             scroll: ScrollController::new(),
@@ -567,6 +624,10 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
 
     fn adopt_config_from(&mut self, new: Self) {
         self.on_close = new.on_close;
+        if new.choices != self.choices {
+            self.choices = new.choices;
+            self.recompute_entries();
+        }
         // Asked to open again, but for the other start (`:` after the shortcut of the commands, or the other way
         // round): what is typed goes to it.
         if new.initial != self.initial {
@@ -590,6 +651,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
         };
 
         let settings = ProviderHandle::<Settings>::of(ctx);
+        let windows = ProviderHandle::<OpenWorkspaces>::try_of(ctx);
         let on_key = {
             let updater = updater.clone();
             let store = store;
@@ -606,13 +668,13 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                 }
                 NamedKey::PageDown => {
                     updater.set_state(|state| {
-                        state.step_selection(RunAnythingPopup::MAX_VISIBLE_ROWS as isize)
+                        state.page_selection(RunAnythingPopup::MAX_VISIBLE_ROWS as isize)
                     });
                     true
                 }
                 NamedKey::PageUp => {
                     updater.set_state(|state| {
-                        state.step_selection(-(RunAnythingPopup::MAX_VISIBLE_ROWS as isize))
+                        state.page_selection(-(RunAnythingPopup::MAX_VISIBLE_ROWS as isize))
                     });
                     true
                 }
@@ -625,10 +687,10 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     let settings = settings;
                     let on_close = Rc::clone(&on_close);
                     updater.set_state(move |state| {
-                        if let Some(action) = state.chosen_action() {
+                        if let Some(action) = state.chosen().cloned() {
                             // Shut first: what an action does can rebuild what the popup is part of.
                             on_close();
-                            run_action::run(&store, &settings, action);
+                            run_action::run(&store, &settings, windows, &action);
                         } else if let Some(cmd) = state.chosen_command() {
                             run_in_terminal(&store, &cmd);
                             on_close();
@@ -652,34 +714,29 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                 });
             })
             .child(
-                SizedBox::new()
+                Container::new()
                     .width(Dimension::Percent(100.0))
                     .height(RunAnythingPopup::HEADER_HEIGHT)
-                    .box_child(
-                        Container::new()
-                            .padding(pad(0, 12, 0, 12))
-                            .child(
-                                Row::new()
-                                    .vertical_alignment(BoxAlignment::Center)
-                                    .gaps(LayoutSpacing::all(6))
-                                    .children([
-                                        // icon(Icons::TERMINAL, 13, theme.marker).boxed(),
-                                        Text::new("Run Anything")
-                                            .text_style(
-                                                fonts::ui()
-                                                    .font_size(12)
-                                                    .font_weight(FontWeight::Bold)
-                                                    .color(theme.text),
-                                            )
-                                            .boxed(),
-                                        Expanded::new().child(ZeroSizedBox).boxed(),
-                                        Text::new(this.workspace_name.clone())
-                                            .text_style(
-                                                fonts::ui().font_size(11).color(theme.muted),
-                                            )
-                                            .boxed(),
-                                    ]),
-                            ),
+                    .padding(pad(0, 12, 0, 12))
+                    .child(
+                        Row::new()
+                            .vertical_alignment(BoxAlignment::Center)
+                            .gaps(LayoutSpacing::all(6))
+                            .children([
+                                // icon(Icons::TERMINAL, 13, theme.marker).boxed(),
+                                Text::new("Run Anything")
+                                    .text_style(
+                                        fonts::ui()
+                                            .font_size(12)
+                                            .font_weight(FontWeight::Bold)
+                                            .color(theme.text),
+                                    )
+                                    .boxed(),
+                                Expanded::new().child(ZeroSizedBox).boxed(),
+                                Text::new(this.workspace_name.clone())
+                                    .text_style(fonts::ui().font_size(11).color(theme.muted))
+                                    .boxed(),
+                            ]),
                     ),
             );
 
@@ -729,7 +786,106 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     ]),
             );
 
-        let list_content: AnyWidget = if let Some(typed) = Action::query(&this.query) {
+        // Fixed list height matching SearchPopup so the top edge stays anchored while typing.
+        let list_box = SizedBox::new()
+            .width(Dimension::Percent(100.0))
+            .height(RunAnythingPopup::list_height())
+            .box_child(Self::list_content(
+                this,
+                store,
+                settings,
+                windows,
+                theme,
+                Rc::clone(&on_close),
+            ));
+
+        let footer = SizedBox::new()
+            .width(Dimension::Percent(100.0))
+            .height(RunAnythingPopup::FOOTER_HEIGHT)
+            .box_child(
+                Container::new()
+                    .padding(pad(0, 12, 0, 12))
+                    .child(
+                        Row::new()
+                            .vertical_alignment(BoxAlignment::Center)
+                            .children([Text::new(if Action::query(&this.query).is_some() {
+                                "↑↓ select | Tab complete | Return do action | Esc close"
+                            } else {
+                                "↑↓ select | Tab complete · Return run | : actions | Esc close"
+                            })
+                            .text_style(fonts::ui().font_size(11).color(theme.muted))
+                            .boxed()]),
+                    ),
+            );
+
+        let card = Container::new()
+            .width(RunAnythingPopup::WIDTH)
+            .fit_content()
+            .decoration(Popup::frame(theme))
+            .child(Column::new().children([
+                header.notype(),
+                rule::horizontal(theme.divider).notype(),
+                input_row.notype(),
+                rule::horizontal(theme.divider).notype(),
+                list_box.notype(),
+                rule::horizontal(theme.divider).notype(),
+                footer.notype(),
+            ]));
+
+        // Full-window barrier matching SearchPopup: clicking outside the card closes it.
+        let barrier = {
+            let close = Rc::clone(&on_close);
+            Button::new()
+                .no_decor()
+                .on_press(move || close())
+                .build(|_state| {
+                    SizedBox::new()
+                        .width(Dimension::Percent(100.0))
+                        .height(Dimension::Percent(100.0))
+                })
+        };
+
+        let above = Popup::vertical_above(Popup::watch_fullscreen(ctx));
+
+        Stack::new().children([
+            barrier.boxed(),
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .height(Dimension::Percent(100.0))
+                .box_child(
+                    Column::new()
+                        .horizontal_alignment(BoxAlignment::Center)
+                        .children([
+                            Expanded::new()
+                                .flex(above)
+                                .box_child(ZeroSizedBox),
+                            Container::new()
+                                .padding(Popup::centering_padding(this.offset, above))
+                                .fit_content()
+                                .box_child(
+                                    SizedBox::new()
+                                        .height(RunAnythingPopup::anchor_height())
+                                        .child(card),
+                                ),
+                            Expanded::new()
+                                .flex(1.0 - above)
+                                .box_child(ZeroSizedBox),
+                        ]),
+                ),
+        ])
+    }
+}
+
+impl RunAnythingPopupState {
+    fn list_content(
+        this: StateView<Self>,
+        store: ProviderHandle<Workspace>,
+        settings: ProviderHandle<Settings>,
+        windows: Option<ProviderHandle<OpenWorkspaces>>,
+        theme: CodeTheme,
+        on_close: Rc<dyn Fn()>,
+    ) -> AnyWidget {
+        if let Some(typed) = Action::query(&this.query) {
             if this.actions.is_empty() {
                 Container::new()
                     .padding(pad(12, 14, 12, 14))
@@ -744,21 +900,27 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     .iter()
                     .enumerate()
                     .map(|(idx, (action, found))| {
-                        let run_store = store;
-                        let run_settings = settings;
                         let run_close = Rc::clone(&on_close);
-                        let id = action.id;
+                        let chosen = action.clone();
+                        // A folder to open is a thing to act on, not an action, and is drawn as one.
+                        let (glyph, detail) = match (action.id, &action.target) {
+                            (ActionId::OpenWorkspace, Some(_)) => (
+                                CommandIcon::Folder,
+                                shortened_start(&action.detail, RunAnythingPopup::MAX_DETAIL_CHARS),
+                            ),
+                            _ => (CommandIcon::Action, action.detail.to_string()),
+                        };
                         command_row_widget(
-                            CommandIcon::Action,
-                            action.title.to_owned(),
+                            glyph,
+                            action.title.to_string(),
                             found.ranges.clone(),
-                            action.group.to_owned(),
+                            detail,
                             false,
                             this.selected == Some(idx),
                             theme,
                             move || {
                                 run_close();
-                                run_action::run(&run_store, &run_settings, id);
+                                run_action::run(&store, &settings, windows, &chosen);
                             },
                         )
                         .boxed()
@@ -777,7 +939,7 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                             ))
                             .child(
                                 Column::new()
-                                    .gaps(LayoutSpacing::vertical(1))
+                                    .gaps(LayoutSpacing::new().bottom(RunAnythingPopup::ROW_GAP))
                                     .children(rows),
                             ),
                     )
@@ -857,93 +1019,12 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                         ))
                         .child(
                             Column::new()
-                                .gaps(LayoutSpacing::vertical(1))
+                                .gaps(LayoutSpacing::new().bottom(RunAnythingPopup::ROW_GAP))
                                 .children(rows),
                         ),
                 )
                 .boxed()
-        };
-
-        // Fixed list height matching SearchPopup so the top edge stays anchored while typing.
-        let list_box = SizedBox::new()
-            .width(Dimension::Percent(100.0))
-            .height(RunAnythingPopup::list_height())
-            .box_child(list_content);
-
-        let footer = SizedBox::new()
-            .width(Dimension::Percent(100.0))
-            .height(RunAnythingPopup::FOOTER_HEIGHT)
-            .box_child(
-                Container::new()
-                    .padding(pad(0, 12, 0, 12))
-                    .child(
-                        Row::new()
-                            .vertical_alignment(BoxAlignment::Center)
-                            .children([Text::new(if Action::query(&this.query).is_some() {
-                                "↑↓ select | Tab complete | Return do action | Esc close"
-                            } else {
-                                "↑↓ select | Tab complete · Return run | : actions | Esc close"
-                            })
-                            .text_style(fonts::ui().font_size(11).color(theme.muted))
-                            .boxed()]),
-                    ),
-            );
-
-        let card = Container::new()
-            .width(RunAnythingPopup::WIDTH)
-            .fit_content()
-            .decoration(Popup::frame(theme))
-            .child(Column::new().children([
-                header.notype(),
-                rule::horizontal(theme.divider).notype(),
-                input_row.notype(),
-                rule::horizontal(theme.divider).notype(),
-                list_box.notype(),
-                rule::horizontal(theme.divider).notype(),
-                footer.notype(),
-            ]));
-
-        // Full-window barrier matching SearchPopup: clicking outside the card closes it.
-        let barrier = {
-            let close = Rc::clone(&on_close);
-            Button::new()
-                .no_decor()
-                .on_press(move || close())
-                .build(|_state| {
-                    SizedBox::new()
-                        .width(Dimension::Percent(100.0))
-                        .height(Dimension::Percent(100.0))
-                })
-        };
-
-        let above = Popup::vertical_above(Popup::watch_fullscreen(ctx));
-
-        Stack::new().children([
-            barrier.boxed(),
-            SizedBox::new()
-                .width(Dimension::Percent(100.0))
-                .height(Dimension::Percent(100.0))
-                .box_child(
-                    Column::new()
-                        .horizontal_alignment(BoxAlignment::Center)
-                        .children([
-                            Expanded::new()
-                                .flex(above)
-                                .box_child(ZeroSizedBox),
-                            Container::new()
-                                .padding(Popup::centering_padding(this.offset, above))
-                                .fit_content()
-                                .box_child(
-                                    SizedBox::new()
-                                        .height(RunAnythingPopup::anchor_height())
-                                        .child(card),
-                                ),
-                            Expanded::new()
-                                .flex(1.0 - above)
-                                .box_child(ZeroSizedBox),
-                        ]),
-                ),
-        ])
+        }
     }
 }
 
@@ -1003,6 +1084,17 @@ fn shortened(text: &str, max: usize) -> String {
     }
 }
 
+/// `text` cut to `max` letters at its start: the end of a path says which folder it is.
+fn shortened_start(text: &str, max: usize) -> String {
+    match text.char_indices().rev().nth(max) {
+        Some(_) => {
+            let kept = text.char_indices().rev().nth(max.saturating_sub(1));
+            format!("\u{2026}{}", &text[kept.map_or(text.len(), |(at, _)| at)..])
+        }
+        None => text.to_owned(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn command_row_widget(
     icon_kind: CommandIcon,
@@ -1036,37 +1128,33 @@ fn command_row_widget(
                     .text_style(fonts::ui().font_size(12).color(theme.muted))
                     .boxed(),
             );
-            SizedBox::new()
-                .width(Dimension::Percent(100.0))
+            Container::new()
                 .height(RunAnythingPopup::ROW_HEIGHT)
+                .width(Dimension::Percent(100.0))
+                .padding(pad(0, 10, 0, 10))
+                .decoration([BorderRadius::all(6).notype(), bg.notype()])
                 .box_child(
-                    Container::new()
-                        .width(Dimension::Percent(100.0))
-                        .padding(pad(0, 10, 0, 10))
-                        .decoration([BorderRadius::all(6).notype(), bg.notype()])
-                        .child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .gaps(LayoutSpacing::all(8))
+                        .children([
+                            icon(glyph, 13, icon_color).boxed(),
+                            Expanded::new()
+                                .child(
+                                    RichText::new(span).text_style(
+                                        fonts::ui()
+                                            .font_size(13)
+                                            .color(theme.text)
+                                            .text_overflow(TextOverflow::Ellipsis),
+                                    ),
+                                )
+                                .boxed(),
                             Row::new()
                                 .vertical_alignment(BoxAlignment::Center)
-                                .gaps(LayoutSpacing::all(8))
-                                .children([
-                                    icon(glyph, 13, icon_color).boxed(),
-                                    Expanded::new()
-                                        .child(
-                                            RichText::new(span).text_style(
-                                                fonts::ui()
-                                                    .font_size(13)
-                                                    .color(theme.text)
-                                                    .text_overflow(TextOverflow::Ellipsis),
-                                            ),
-                                        )
-                                        .boxed(),
-                                    Row::new()
-                                        .vertical_alignment(BoxAlignment::Center)
-                                        .gaps(LayoutSpacing::all(4))
-                                        .children(right_cells)
-                                        .boxed(),
-                                ]),
-                        ),
+                                .gaps(LayoutSpacing::all(4))
+                                .children(right_cells)
+                                .boxed(),
+                        ]),
                 )
         })
 }
@@ -1075,6 +1163,105 @@ fn command_row_widget(
 mod tests {
     use super::*;
     use refractor_base::scratch::Scratch;
+
+    /// Where a row is in the list, as the rows are laid out: the room round the list, and a row and the gap before the next.
+    fn row_rect(index: usize) -> (f32, f32) {
+        let top = RunAnythingPopup::LIST_PAD as f32 + index as f32 * RunAnythingPopup::row_pitch();
+        (top, top + RunAnythingPopup::ROW_HEIGHT as f32)
+    }
+
+    #[test]
+    fn the_rows_are_a_row_and_its_gap_apart() {
+        assert_eq!(
+            RunAnythingPopup::row_pitch(),
+            (RunAnythingPopup::ROW_HEIGHT + RunAnythingPopup::ROW_GAP) as f32
+        );
+        assert_eq!(row_rect(1).0 - row_rect(0).0, RunAnythingPopup::row_pitch());
+    }
+
+    #[test]
+    fn the_chosen_row_is_in_view_however_far_down_the_list_it_is_chosen() {
+        let viewport = RunAnythingPopup::list_height();
+        let mut offset = 0.0_f32;
+        // The keys step down a long list one row at a time, and the list is scrolled to what `reveal_offset` says.
+        for index in 0..200 {
+            if let Some(to) = reveal_offset(index, offset, viewport) {
+                offset = to;
+            }
+            let (top, bottom) = row_rect(index);
+            assert!(
+                top >= offset,
+                "row {index} starts above the view: {top} < {offset}"
+            );
+            assert!(
+                bottom <= offset + viewport,
+                "row {index} ends below the view: {bottom} > {}",
+                offset + viewport
+            );
+        }
+    }
+
+    #[test]
+    fn the_chosen_row_is_in_view_going_up_and_after_a_jump_to_either_end() {
+        let viewport = RunAnythingPopup::list_height();
+        let mut offset = 0.0_f32;
+        for index in [120, 119, 118, 100, 99, 3, 0, 150, 40, 41] {
+            if let Some(to) = reveal_offset(index, offset, viewport) {
+                offset = to;
+            }
+            let (top, bottom) = row_rect(index);
+            assert!(
+                top >= offset && bottom <= offset + viewport,
+                "row {index} is not in view at {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_in_view_leaves_the_list_where_it_is() {
+        let viewport = RunAnythingPopup::list_height();
+        assert_eq!(reveal_offset(0, 0.0, viewport), None);
+        // The rows are a gap apart, so seven of them are whole in the view; the eighth is cut by its end.
+        assert_eq!(
+            reveal_offset(RunAnythingPopup::MAX_VISIBLE_ROWS - 2, 0.0, viewport),
+            None
+        );
+        assert!(reveal_offset(RunAnythingPopup::MAX_VISIBLE_ROWS - 1, 0.0, viewport).is_some());
+        assert!(reveal_offset(RunAnythingPopup::MAX_VISIBLE_ROWS + 1, 0.0, viewport).is_some());
+    }
+
+    #[test]
+    fn a_step_goes_round_the_ends_and_a_page_stops_at_them() {
+        // From none: down is the first and up is the last.
+        assert_eq!(next_selection(None, 5, 1, false), Some(0));
+        assert_eq!(next_selection(None, 5, -1, false), Some(4));
+        assert_eq!(
+            next_selection(Some(4), 5, 1, false),
+            Some(0),
+            "a step goes round"
+        );
+        assert_eq!(next_selection(Some(0), 5, -1, false), Some(4));
+        assert_eq!(next_selection(Some(30), 40, 8, true), Some(38));
+        assert_eq!(
+            next_selection(Some(36), 40, 8, true),
+            Some(39),
+            "a page stops at the end"
+        );
+        assert_eq!(next_selection(Some(39), 40, 8, true), Some(39));
+        assert_eq!(
+            next_selection(Some(3), 40, -8, true),
+            Some(0),
+            "and at the start"
+        );
+        assert_eq!(next_selection(None, 40, 8, true), Some(0));
+        assert_eq!(next_selection(None, 40, -8, true), Some(39));
+        assert_eq!(
+            next_selection(Some(2), 0, 1, false),
+            None,
+            "nothing to choose"
+        );
+        assert_eq!(next_selection(None, 0, 8, true), None);
+    }
 
     #[test]
     fn keyboard_navigation_and_tab_completion_work_on_history_and_completions() {
@@ -1129,11 +1316,11 @@ mod tests {
         )
     }
 
-    fn titles(state: &RunAnythingPopupState) -> Vec<&'static str> {
+    fn titles(state: &RunAnythingPopupState) -> Vec<&str> {
         state
             .actions
             .iter()
-            .map(|(action, _)| action.title)
+            .map(|(action, _)| action.title.as_ref())
             .collect()
     }
 
@@ -1198,6 +1385,32 @@ mod tests {
         assert_eq!(state.controller.value().text(), ":Toggle Problems Panel");
         assert_eq!(state.query, ":Toggle Problems Panel");
         assert_eq!(state.chosen_action(), Some(ActionId::ToggleProblems));
+    }
+
+    #[test]
+    fn tab_on_open_workspace_asks_for_the_folder_and_then_names_the_one_chosen() {
+        let mut state = opened(":");
+        state.choices = Choices {
+            others: Vec::new(),
+            recent: vec![(PathBuf::from("/home/me/aimer"), "~/aimer".to_owned())],
+        };
+        state.refresh_entries(":open workspace".to_owned());
+        state.complete_selected();
+        assert_eq!(state.query, ":Open Workspace ");
+        assert_eq!(titles(&state), ["Open Workspace", "aimer"]);
+
+        state.step_selection(1);
+        state.complete_selected();
+        assert_eq!(state.query, ":Open Workspace ~/aimer");
+        assert_eq!(titles(&state), ["aimer"]);
+        assert_eq!(state.chosen().and_then(|action| action.target.as_deref()), Some(std::path::Path::new("/home/me/aimer")));
+    }
+
+    #[test]
+    fn a_long_path_is_cut_at_its_start() {
+        assert_eq!(shortened_start("~/code", 8), "~/code");
+        assert_eq!(shortened_start("~/code/é", 8), "~/code/é");
+        assert_eq!(shortened_start("~/work/code/é", 6), "\u{2026}code/é");
     }
 
     #[test]

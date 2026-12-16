@@ -233,3 +233,216 @@ fn symbols_defined_outside_the_folder_are_left_out() {
         .collect();
     assert_eq!(paths, [PathBuf::from("/p/src/lib.rs")]);
 }
+
+fn scoped_project() -> Scratch {
+    let dir = project();
+    dir.file("tests/request_test.rs", "let needle = 2;\n");
+    dir.file("src/body/mod.rs", "let needle = 3;\n");
+    dir
+}
+
+#[test]
+fn a_folder_in_the_query_keeps_the_files_to_it() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_tab(Tab::Files);
+    search.set_query("req");
+    assert_eq!(titles(&search), ["request.rs", "request_test.rs"]);
+    search.set_query("in:src req");
+    assert_eq!(titles(&search), ["request.rs"]);
+    assert_eq!(search.scope(), Scope::Folder("src".into()));
+    search.set_query("req in:tests");
+    assert_eq!(titles(&search), ["request_test.rs"]);
+    search.set_query("in: req");
+    assert_eq!(search.scope(), Scope::Everywhere);
+    assert_eq!(titles(&search), ["request.rs", "request_test.rs"]);
+}
+
+#[test]
+fn a_folder_in_the_query_keeps_the_text_to_it() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("needle");
+    assert_eq!(search.hits().len(), 4);
+    search.set_query("in:src needle");
+    let details: Vec<_> = search.hits().iter().map(|hit| hit.detail.clone()).collect();
+    assert_eq!(details, ["src/body/mod.rs:1", "src/request.rs:2"]);
+    // The text is not searched for with the folder in it.
+    search.set_query("needle in:tests");
+    let details: Vec<_> = search.hits().iter().map(|hit| hit.detail.clone()).collect();
+    assert_eq!(details, ["tests/request_test.rs:1"]);
+}
+
+#[test]
+fn a_folder_with_nothing_typed_after_it_lists_nothing_and_says_so() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_query("in:src ");
+    assert!(search.hits().is_empty());
+    assert!(search.is_blank(), "the folder is not what is looked for");
+    search.set_query("in:src r");
+    assert!(!search.is_blank());
+    search.set_query("");
+    assert!(search.is_blank());
+}
+
+#[test]
+fn the_all_tab_keeps_files_and_text_to_the_folder() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_query("in:tests request");
+    let details: Vec<_> = search.hits().iter().map(|hit| hit.detail.clone()).collect();
+    assert_eq!(details, ["tests"], "{details:?}");
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_said_and_lists_nothing() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_tab(Tab::Files);
+    search.set_query("in:src request");
+    assert_eq!(search.note(), None);
+    search.set_query("in:sr request");
+    assert!(search.hits().is_empty());
+    assert_eq!(search.note(), Some(Search::NO_SUCH_FOLDER));
+    // Typed on, to the whole name of the folder: the list is there.
+    search.set_query("in:src request");
+    assert_eq!(search.note(), None);
+    assert_eq!(titles(&search), ["request.rs"]);
+    search.set_query("in:../outside request");
+    assert!(search.hits().is_empty());
+    assert_eq!(search.note(), Some(Search::NO_SUCH_FOLDER));
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_said_on_the_text_tab_too() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("in:nothing needle");
+    assert!(search.hits().is_empty());
+    assert_eq!(search.note(), Some(Search::NO_SUCH_FOLDER));
+    assert!(!search.busy());
+}
+
+#[test]
+fn a_position_after_the_name_still_goes_with_a_folder() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_tab(Tab::Files);
+    search.set_query("in:src request.rs:2:5");
+    let hit = search.current().expect("a file");
+    assert_eq!(hit.title, "request.rs");
+    assert_eq!(
+        hit.target,
+        Target::File {
+            path: dir.path().join("src/request.rs"),
+            at: Some((2, 4)),
+        }
+    );
+}
+
+#[test]
+fn symbols_are_kept_to_the_folder() {
+    use refractor_lsp::{Place, Position, Symbol, SymbolKind};
+    let at = Position { line: 0, character: 0 };
+    let symbol = |path: &str| Symbol {
+        name: "Request".to_owned(),
+        kind: SymbolKind::Struct,
+        container: None,
+        place: Place { path: PathBuf::from(path), at, end: at },
+    };
+    let symbols = || {
+        vec![
+            symbol("/p/src/body/lib.rs"),
+            symbol("/p/src/lib.rs"),
+            symbol("/p/srcs/lib.rs"),
+            symbol("/p/tests/lib.rs"),
+        ]
+    };
+    let paths = |kept: Vec<Symbol>| -> Vec<PathBuf> {
+        kept.into_iter().map(|symbol| symbol.place.path).collect()
+    };
+    let root = std::path::Path::new("/p");
+    let src = Search::inside(&root.join("src"), symbols());
+    assert_eq!(paths(src), [PathBuf::from("/p/src/body/lib.rs"), PathBuf::from("/p/src/lib.rs")]);
+    assert_eq!(paths(Search::inside(root, symbols())).len(), 4);
+}
+
+#[test]
+fn the_pointer_chooses_a_row_while_the_keys_are_quiet() {
+    let dir = project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("needle");
+    assert_eq!(search.selected(), 0);
+    search.hover(1);
+    assert_eq!(search.selected(), 1);
+    search.hover(0);
+    assert_eq!(search.selected(), 0);
+}
+
+#[test]
+fn the_pointer_does_not_take_the_choice_from_the_keys_while_the_list_scrolls_under_it() {
+    let dir = project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("needle");
+    search.move_selection(1);
+    assert_eq!(search.selected(), 1);
+    // The list is scrolled to keep the choice in view, and the row under a pointer at rest says it was moved onto.
+    search.hover(0);
+    assert_eq!(search.selected(), 1, "a key was pressed a moment ago");
+}
+
+#[test]
+fn the_pointer_chooses_again_once_the_keys_have_been_quiet_for_a_while() {
+    let dir = project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("needle");
+    search.move_selection(1);
+    let quiet = aimer::time::Instant::now() + Search::HOVER_QUIET;
+    search.hover_at(0, quiet);
+    assert_eq!(search.selected(), 0);
+}
+
+#[test]
+fn a_press_on_a_row_chooses_it_whatever_the_keys_did_before() {
+    // Going to a row is a press, which is not what the scroll makes up.
+    let dir = project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("needle");
+    search.move_selection(1);
+    search.select(0);
+    assert_eq!(search.selected(), 0);
+}
+
+#[test]
+fn a_page_stops_at_the_ends_of_the_list_where_a_step_goes_round() {
+    assert_eq!(page(0, 40, 9), 9);
+    assert_eq!(page(36, 40, 9), 39, "the end, and not round to the start");
+    assert_eq!(page(39, 40, 9), 39);
+    assert_eq!(page(5, 40, -9), 0, "the start, and not round to the end");
+    assert_eq!(page(0, 40, -9), 0);
+    assert_eq!(page(0, 0, 9), 0, "nothing to choose");
+    assert_eq!(page(0, 3, 9), 2, "a list shorter than a page");
+}
+
+#[test]
+fn paging_moves_the_choice_and_stops_at_the_end() {
+    let dir = scoped_project();
+    let search = search(&dir);
+    search.set_tab(Tab::Text);
+    search.set_query("needle");
+    let len = search.hits().len();
+    assert_eq!(len, 4);
+    search.move_selection_by_page(9);
+    assert_eq!(search.selected(), len - 1);
+    search.move_selection_by_page(9);
+    assert_eq!(search.selected(), len - 1, "it does not go round");
+    search.move_selection_by_page(-9);
+    assert_eq!(search.selected(), 0);
+}

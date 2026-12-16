@@ -2,19 +2,24 @@
 //! again to find out what has not changed.
 
 use aimer::input::input::TextSnapshot;
-use refractor_lsp::cfg_target::is_target_cfg_at;
-use refractor_text::syntax::{MacroKind, SyntaxHighlighter};
+use refractor_lsp::cfg_target::{cfg_features_at, is_target_cfg_at};
+use refractor_text::syntax::{MacroKind, SyntaxHighlighter, TestKind};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// The button a line has in the margin, as far as its text says. Whether a doc comment is shown
 /// rendered is not part of it, as that changes while the text does not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LineMark {
     /// The first line of a doc comment.
     DocComment,
+    /// A `#[cfg(...)]` that names the features `names`, and perhaps a target too.
+    FeatureCfg { names: Rc<[String]>, target: bool },
     /// A `#[cfg(...)]` that names a target.
     TargetCfg,
+    /// The line of the name of a test, or of a module of tests.
+    Test { module: bool, name: Rc<str> },
     /// A line that begins an attribute, which may be of a macro that can be expanded: the bytes of the attribute.
     Attribute { start: usize, end: usize },
     /// A line that has a `return` that leaves its function before the end of it, or a `?`.
@@ -35,8 +40,19 @@ impl LineMark {
         if !is_rust {
             return None;
         }
-        if is_target_cfg_at(text, line) {
+        let names = cfg_features_at(text, line);
+        let target = is_target_cfg_at(text, line);
+        if !names.is_empty() {
+            return Some(Self::FeatureCfg { names: names.into(), target });
+        }
+        if target {
             return Some(Self::TargetCfg);
+        }
+        if let Some(item) = syntax.test_item_at(text, line) {
+            return Some(Self::Test {
+                module: item.kind == TestKind::Module,
+                name: text.slice(item.name).as_ref().into(),
+            });
         }
         Self::attribute(syntax, text, line).or_else(|| {
             syntax
@@ -97,14 +113,14 @@ impl GutterCache {
         if !kept.text.as_ref().is_some_and(|held| held.ptr_eq(text)) {
             kept.text = Some(text.clone());
             kept.lines.clear();
-        } else if let Some(&mark) = kept.lines.get(&line) {
-            return mark;
+        } else if let Some(mark) = kept.lines.get(&line) {
+            return mark.clone();
         }
         if kept.lines.len() >= Self::MAX_LINES {
             kept.lines.clear();
         }
         let mark = find();
-        kept.lines.insert(line, mark);
+        kept.lines.insert(line, mark.clone());
         mark
     }
 }
@@ -134,12 +150,12 @@ mod tests {
         let (cache, reads) = (GutterCache::default(), Cell::new(0));
         let text = TextSnapshot::from_text("/// doc\nfn x() {}\n");
         let doc = Some(LineMark::DocComment);
-        assert_eq!(ask(&cache, &reads, &text, 0, doc), doc);
+        assert_eq!(ask(&cache, &reads, &text, 0, doc.clone()), doc);
         assert_eq!(ask(&cache, &reads, &text, 1, None), None);
         assert_eq!(reads.get(), 2);
         // A clone is the same text.
         assert_eq!(ask(&cache, &reads, &text.clone(), 0, None), doc);
-        assert_eq!(ask(&cache, &reads, &text, 1, doc), None);
+        assert_eq!(ask(&cache, &reads, &text, 1, doc.clone()), None);
         assert_eq!(reads.get(), 2, "neither is read again");
     }
 
@@ -178,10 +194,27 @@ mod tests {
         let doc = Some(LineMark::DocComment);
         assert_eq!(
             found,
-            [doc, None, Some(LineMark::TargetCfg), None, None, doc, None]
+            [doc.clone(), None, Some(LineMark::TargetCfg), None, None, doc, None]
         );
         let empty = TextSnapshot::from_text("");
         assert_eq!(LineMark::find(&syntax, true, &empty, 0), None);
+    }
+
+    #[test]
+    fn a_cfg_that_names_a_feature_has_a_box_for_it_even_where_it_names_a_target_too() {
+        let syntax = SyntaxHighlighter::rust(SyntaxPalette::dark());
+        let text = TextSnapshot::from_text(
+            "#[cfg(feature = \"a\")]\r\n#[cfg(all(unix, feature = \"é\"))]\n#[cfg(any(\n    feature = \"a\",\n    feature = \"b\",\n))]",
+        );
+        let found: Vec<_> = (0..3).map(|line| LineMark::find(&syntax, true, &text, line)).collect();
+        let feature = |names: &[&str], target| {
+            Some(LineMark::FeatureCfg {
+                names: names.iter().map(|name| (*name).to_owned()).collect(),
+                target,
+            })
+        };
+        assert_eq!(found, [feature(&["a"], false), feature(&["é"], true), feature(&["a", "b"], false)]);
+        assert_eq!(LineMark::find(&syntax, false, &text, 0), None, "not a Rust file");
     }
 
     #[test]
@@ -206,15 +239,28 @@ mod tests {
             .map(|line| LineMark::find(&syntax, true, &text, line))
             .collect();
         let early = Some(LineMark::EarlyReturn);
-        assert_eq!(found, [None, None, early, None, None, None, None], "the last line of the function is where it ends");
+        assert_eq!(found, [None, None, early.clone(), None, None, None, None], "the last line of the function is where it ends");
         // The doc comment and the attribute that come first are their own marks.
         let text = TextSnapshot::from_text("/// Doc.\n#[inline]\nfn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n");
         assert_eq!(LineMark::find(&syntax, true, &text, 0), Some(LineMark::DocComment));
-        assert_eq!(LineMark::find(&syntax, true, &text, 3), early);
+        assert_eq!(LineMark::find(&syntax, true, &text, 3), early.clone());
         // A `?` leaves as a `return` does.
         let text = TextSnapshot::from_text("fn a() -> Option<i32> {\n    let x = f()?;\n    Some(x)\n}\n");
         assert_eq!(LineMark::find(&syntax, true, &text, 1), early);
         assert_eq!(LineMark::find(&syntax, true, &text, 2), None);
+    }
+
+    #[test]
+    fn the_line_of_the_name_of_a_test_or_of_a_module_of_tests_has_a_button_to_run_it() {
+        let syntax = SyntaxHighlighter::rust(SyntaxPalette::dark());
+        // A test on one line is run before it is expanded or its early return is pointed out.
+        let text = TextSnapshot::from_text(
+            "#[cfg(test)]\r\nmod tests {\r\n    #[test] fn é() -> Option<()> { f()?; None }\r\n}",
+        );
+        let found: Vec<_> = (0..4).map(|line| LineMark::find(&syntax, true, &text, line)).collect();
+        let test = |module, name: &str| Some(LineMark::Test { module, name: name.into() });
+        assert_eq!(found, [None, test(true, "tests"), test(false, "é"), None]);
+        assert_eq!(LineMark::find(&syntax, false, &text, 2), None, "not a Rust file");
     }
 
     #[test]

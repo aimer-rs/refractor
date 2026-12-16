@@ -4,8 +4,8 @@
 version = 1
 
 [steps."icons:macos"]
-input = "36e656bd69c36b74af2bbd74de2f1c7cba3e00a5c806396880ea8ed50842ca56"
-output = "36923e5b08d09e858ae14c31ccb296a4800fe4f5bb6f2a434a918a09dd3909f9"
+input = "c830095f386f1cdc9f965a9ea24b0658abd734f496a83f9ef2a8187f053dee14"
+output = "97b2e1a9f3c248cc158a6ed47a057ba0110582762873f87f98d7d5770d0cba78"
 
 [steps."icons:windows"]
 input = "c3a7aca38b70b9cd995c70a696fd2b3aedf13f0950ec138cb2aa9185e6db44ef"
@@ -16,5 +16,5 @@ input = "8cf25d96fa45af5d6b2bcb09af1c846256435c5593cd964d1d7c382f1af31ca5"
 output = "89425e53f3e3a4616080432ed43abe3a01ff8da3647d6bc814ce920a439e88e9"
 
 [steps."sync:builds/macos/refractor/Info.plist"]
-input = "d5e82952205db3a851d414bc4206697e6bef2f136c8389ef6bfb1c5738210baf"
-output = "1474b4b7b7769c161ec0645e7ee913d02bdbb3da5ae2c0b4426807c60e3709e9"
+input = "18b9d00b7219b5536a386c0449ceacdbbcba8c4cc8a66f4848738fcc1fcff5c6"
+output = "823e078b2ee867613c98cab6557a76d9fd8a4727ab86c79c21c7c53c5d8c7667"

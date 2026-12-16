@@ -4,23 +4,23 @@
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
+use aimer::input::TextEditingController;
 use aimer::input::button::Button;
 use aimer::input::input::TextField;
-use aimer::input::TextEditingController;
 use aimer::style::{BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow};
-use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, FocusNode, Icons, Key, Row, ScrollBehavior,
-    Scrollable, SizedBox, Widget, list,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, FocusNode, Icons, Key,
+    Row, ScrollBehavior, Scrollable, SizedBox, Widget, list,
+};
 
-use refractor_git::log::{BranchEntry, BranchFilter, RefKind};
 use crate::components::icon::{icon, material};
 use crate::components::pad::pad;
 use crate::components::rule;
 use crate::file_icons::folder_icon;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_git::log::{BranchEntry, BranchFilter, RefKind};
 
 /// Width of the left branches pane in logical pixels.
 pub const BRANCHES_PANE_WIDTH: u32 = 186;
@@ -79,36 +79,31 @@ pub fn branches_pane(
     let needle = query.trim().to_lowercase();
     let matches_query = |name: &str| needle.is_empty() || name.to_lowercase().contains(&needle);
 
-    let search_bar = SizedBox::new()
-        .width(Dimension::Percent(100.0))
+    let search_bar = Container::new()
         .height(32)
-        .box_child(
-            Container::new()
-                .width(Dimension::Percent(100.0))
-                .height(Dimension::Percent(100.0))
-                .color(theme.bar)
-                .padding(pad(0, 8, 0, 8))
-                .child(
-                    Row::new()
-                        .vertical_alignment(BoxAlignment::Center)
-                        .gaps(LayoutSpacing::all(6))
-                        .children(list![
-                            icon(Icons::SEARCH, 13, theme.muted),
-                            Expanded::new().child(
-                                SizedBox::new().height(22).box_child(
-                                    TextField::new()
-                                        .controller(search_controller)
-                                        .focus_node(search_focus)
-                                        .hint("Branch or tag")
-                                        .hint_style(fonts::ui().font_size(12).color(theme.muted))
-                                        .text_style(fonts::ui().font_size(12).color(theme.text))
-                                        .padding(LayoutSpacing::new().top(3))
-                                        .decoration(Color::Transparent)
-                                        .on_changed(on_search_change),
-                                ),
-                            ),
-                        ]),
-                ),
+        .width(Dimension::Percent(100.0))
+        .color(theme.bar)
+        .padding(pad(0, 8, 0, 8))
+        .child(
+            Row::new()
+                .vertical_alignment(BoxAlignment::Center)
+                .gaps(LayoutSpacing::all(6))
+                .children(list![
+                    icon(Icons::SEARCH, 13, theme.muted),
+                    Expanded::new().child(
+                        SizedBox::new().height(22).box_child(
+                            TextField::new()
+                                .controller(search_controller)
+                                .focus_node(search_focus)
+                                .hint("Branch or tag")
+                                .hint_style(fonts::ui().font_size(12).color(theme.muted))
+                                .text_style(fonts::ui().font_size(12).color(theme.text))
+                                .padding(LayoutSpacing::new().top(3))
+                                .decoration(Color::Transparent)
+                                .on_changed(on_search_change),
+                        ),
+                    ),
+                ]),
         );
 
     let mut rows: Vec<BranchListRow> = Vec::new();
@@ -206,7 +201,14 @@ pub fn branches_pane(
         });
         if expanded {
             let tree = build_remote_tree(&remotes);
-            emit_remote_tree(&tree, 1, "remote", active_filter, collapsed_groups, &mut rows);
+            emit_remote_tree(
+                &tree,
+                1,
+                "remote",
+                active_filter,
+                collapsed_groups,
+                &mut rows,
+            );
         }
     }
 
@@ -267,9 +269,14 @@ pub fn branches_pane(
             } => {
                 let on_toggle = Rc::clone(&on_toggle_group);
                 let toggle_key = key.clone();
-                group_header_row(theme, label, *depth, *expanded, *show_folder_icon, move || {
-                    on_toggle(toggle_key.clone())
-                })
+                group_header_row(
+                    theme,
+                    label,
+                    *depth,
+                    *expanded,
+                    *show_folder_icon,
+                    move || on_toggle(toggle_key.clone()),
+                )
             }
             BranchRowKind::Item {
                 label,
@@ -305,6 +312,7 @@ pub fn branches_pane(
     Container::new()
         .width(Dimension::Percent(100.0))
         .height(Dimension::Percent(100.0))
+        .padding([0, 4])
         .color(theme.sidebar)
         .child(Column::new().children(list![
             search_bar,
@@ -439,20 +447,16 @@ fn group_header_row(
                     )
                     .boxed(),
             );
-            SizedBox::new()
-                .width(Dimension::Percent(100.0))
+            Container::new()
                 .height(ROW_HEIGHT)
-                .box_child(
-                    Container::new()
-                        .width(Dimension::Percent(100.0))
-                        .padding(pad(0, 8, 0, indent))
-                        .decoration(BoxDecoration::new().background_color(bg))
-                        .child(
-                            Row::new()
-                                .vertical_alignment(BoxAlignment::Center)
-                                .gaps(LayoutSpacing::all(6))
-                                .children(items),
-                        ),
+                .width(Dimension::Percent(100.0))
+                .padding(pad(0, 8, 0, indent))
+                .decoration(BoxDecoration::new().background_color(bg))
+                .child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .gaps(LayoutSpacing::all(6))
+                        .children(items),
                 )
         })
         .boxed()

@@ -6,17 +6,25 @@
 
 pub mod actions;
 pub mod cargo_output;
+pub mod feature_ticks;
 pub mod keyword_docs;
 pub mod lsp_notice;
 pub mod notifications;
+pub mod open_workspaces;
 pub mod recent_workspaces;
 pub mod run_anything;
+pub mod search_launch;
 pub mod session;
 pub mod shell_complete;
 pub mod tab_menu;
 pub mod terminal;
+pub mod test_run;
 pub mod tree_menu;
 pub mod tree_ops;
 pub mod tree_prompt;
 pub mod workspace;
 pub mod workspace_watch;
+
+#[cfg(test)]
+#[path = "tests/open_workspaces.rs"]
+mod open_workspaces_tests;

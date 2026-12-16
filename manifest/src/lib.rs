@@ -3,6 +3,7 @@
 pub mod check;
 pub mod complete;
 pub mod crates;
+pub mod features;
 pub mod format;
 pub mod highlight;
 pub mod intel;

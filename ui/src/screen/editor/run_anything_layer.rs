@@ -13,6 +13,9 @@ use aimer::{
 
 use super::run_anything_popup::RunAnythingPopup;
 use super::search_layer::overlay_presentation;
+use refractor_workspace::actions::Choices;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
+use refractor_workspace::recent_workspaces::RecentWorkspaces;
 use refractor_workspace::workspace::Workspace;
 use crate::components::popup::Popup;
 
@@ -42,6 +45,8 @@ struct OpenSession {
     recent: Vec<String>,
     /// What the popup starts with typed: nothing for the commands, `:` for the actions.
     initial: &'static str,
+    /// The workspaces and folders that the actions can be given.
+    choices: Choices,
 }
 
 struct RunAnythingLayerState {
@@ -65,6 +70,7 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let store = ProviderHandle::<Workspace>::of(ctx);
+        let windows = ProviderHandle::<OpenWorkspaces>::try_of(ctx);
         let updater = this.updater();
         let open = move |initial: &'static str| {
             let (root, workspace_name, recent) = {
@@ -75,6 +81,16 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
                     space.recent_commands().to_vec(),
                 )
             };
+            // Read when it is opened, and not at each letter typed.
+            let choices = windows.map_or_else(Choices::default, |windows| {
+                let recent = RecentWorkspaces::load()
+                    .entries("")
+                    .into_iter()
+                    .map(|entry| (entry.path, entry.display_path))
+                    .collect();
+                let open = windows.read();
+                Choices::of(open.others(), open.shown_root(), recent)
+            });
             updater.set_state(move |state| {
                 if state.session.is_none()
                     || state.controller.status() == AnimationStatus::Dismissed
@@ -84,6 +100,7 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
                         workspace_name,
                         recent,
                         initial,
+                        choices,
                     });
                     state.controller.reset();
                     state.controller.forward_from_first_tick();
@@ -114,7 +131,9 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
                             aimer::events::window::request_animation_frame();
                         }
                     }),
-                ).query(session.initial);
+                )
+                .choices(session.choices.clone())
+                .query(session.initial);
                 let dismiss_controller = this.controller.clone();
                 let dismiss_updater = this.updater();
                 AnimatedPaint::new(this.controller.clone(), card)

@@ -21,7 +21,7 @@ use aimer::style::{
 };
 use aimer::{
     AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FocusNode, Icons,
-    ProviderHandle, Row, Scrollable, Shortcuts, SizedBox, State, StateUpdater, StateView, StatefulWidget, Venus, Widget,
+    ProviderContext, ProviderHandle, Row, Scrollable, Shortcuts, SizedBox, State, StateUpdater, StateView, StatefulWidget, Venus, Widget,
     ZeroSizedBox,
 };
 use aimer::svg::StaticSvg;
@@ -31,8 +31,10 @@ use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_base::settings::Settings;
 use refractor_workspace::recent_workspaces::{RecentWorkspace, RecentWorkspaces};
-use refractor_workspace::workspace::{Workspace, notifier, open_workspace};
+use refractor_workspace::open_workspaces::OpenWorkspaces;
+use refractor_workspace::workspace::{Workspace, notifier};
 
 /// Welcome screen displaying quick actions and recently opened workspaces.
 #[derive(Clone, StatefulWidget)]
@@ -44,6 +46,20 @@ impl WorkspacesScreen {
     const HEADER_HEIGHT: u32 = 28;
 
     const REMOVE_BUTTON_HEIGHT: u32 = 24;
+}
+
+/// Where a folder that is chosen on this screen is opened.
+#[derive(Clone, Copy)]
+struct Opener {
+    windows: ProviderHandle<OpenWorkspaces>,
+    settings: ProviderHandle<Settings>,
+}
+
+impl Opener {
+    /// Opens `folder` as a workspace of the window, or shows it if it is open, and returns the handle of it.
+    fn open(self, folder: PathBuf) -> Option<ProviderHandle<Workspace>> {
+        OpenWorkspaces::open(&self.windows, &self.settings.read(), folder)
+    }
 }
 
 struct WorkspacesScreenState {
@@ -140,7 +156,12 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
-        let store = ProviderHandle::<Workspace>::of(ctx);
+        let opener = Opener {
+            windows: ProviderHandle::<OpenWorkspaces>::of(ctx),
+            settings: ProviderHandle::<Settings>::of(ctx),
+        };
+        // What is open in the window, to say so on its row and to go back to it.
+        let running = ctx.select::<OpenWorkspaces, Vec<PathBuf>>(|open| open.others());
 
         // Header row: "Workspaces" on the left, optional search field + search toggle on the right.
         let mut header_items: Vec<AnyWidget> = vec![
@@ -243,9 +264,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
             );
 
         // Quick action cards: Open…, Clone from Git…, New File.
-        let open_store = store;
         let open_card = action_card(Icons::FOLDER_OPEN, "Open\u{2026}", theme, move || {
-            let store = open_store;
             let Some(venus) = Venus::current() else {
                 return;
             };
@@ -257,7 +276,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                     .await
                     && let Some(folder) = picked.path()
                 {
-                    open_workspace(&store, folder.to_path_buf());
+                    opener.open(folder.to_path_buf());
                 }
             });
         });
@@ -268,9 +287,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
             move || this.set_state(|state| state.toggle_clone()),
         );
 
-        let new_file_store = store;
         let new_file_card = action_card(Icons::PLUS, "New File", theme, move || {
-            let store = new_file_store;
             let Some(venus) = Venus::current() else {
                 return;
             };
@@ -281,13 +298,14 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                     .await
                     && let Some(file) = picked.path().map(|p| p.to_path_buf())
                 {
-                    if let Some(parent) = file.parent() {
-                        open_workspace(&store, parent.to_path_buf());
+                    if let Some(parent) = file.parent()
+                        && let Some(store) = opener.open(parent.to_path_buf())
+                    {
+                        let notify = notifier(&store);
+                        store.update(|space| {
+                            let _ = space.open_or_resolve(&file, notify);
+                        });
                     }
-                    let notify = notifier(&store);
-                    store.update(|space| {
-                        let _ = space.open_or_resolve(&file, notify);
-                    });
                 }
             });
         });
@@ -312,7 +330,7 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
         //             this.status_error.clone(),
         //             theme,
         //             updater.clone(),
-        //             store.clone(),
+        //             opener,
         //         )
         //         .boxed(),
         //     );
@@ -338,15 +356,17 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                 .enumerate()
                 .map(|(idx, entry)| {
                     let selected = idx == this.selected;
-                    let open_store = store;
                     let open_path = entry.path.clone();
                     let remove_path = entry.path.clone();
                     WorkspaceRow::new(
                         entry.name.clone(),
                         entry.display_path.clone(),
                         selected,
+                        running.contains(&entry.path),
                         theme,
-                        move || open_workspace(&open_store, open_path.clone()),
+                        move || {
+                            opener.open(open_path.clone());
+                        },
                         move || {
                             let path = remove_path.clone();
                             this.set_state(move |state| state.remove_entry(&path));
@@ -377,7 +397,6 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                     .children(content),
             );
 
-        let enter_store = store;
         Shortcuts::new()
             .window(true)
             .bind_str("ArrowDown", move || {
@@ -387,13 +406,12 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                 this.set_state(|state| state.step_selection(-1));
             })
             .bind_str("Enter", move || {
-                let store = enter_store;
                 this.set_state(move |state| {
                     if state.clone_open {
                         return;
                     }
                     if let Some(entry) = state.entries.get(state.selected) {
-                        open_workspace(&store, entry.path.clone());
+                        opener.open(entry.path.clone());
                     }
                 });
             })
@@ -401,11 +419,14 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                 this.set_state(|state| state.toggle_search());
             })
             .bind_str("Escape", move || {
-                this.set_state(|state| {
+                this.set_state(move |state| {
                     if state.clone_open {
                         state.toggle_clone();
                     } else if state.search_open {
                         state.toggle_search();
+                    } else if let Some(folder) = opener.windows.read().others().first() {
+                        // Back to the workspace that was closed last.
+                        OpenWorkspaces::switch_to(&opener.windows, folder);
                     }
                 });
             })
@@ -479,6 +500,8 @@ struct WorkspaceRow {
     name: String,
     display_path: String,
     selected: bool,
+    /// Whether the folder is open in the window.
+    open: bool,
     theme: CodeTheme,
     on_open: std::rc::Rc<dyn Fn()>,
     on_remove: std::rc::Rc<dyn Fn()>,
@@ -489,6 +512,7 @@ impl WorkspaceRow {
         name: String,
         display_path: String,
         selected: bool,
+        open: bool,
         theme: CodeTheme,
         on_open: impl Fn() + 'static,
         on_remove: impl Fn() + 'static,
@@ -497,6 +521,7 @@ impl WorkspaceRow {
             name,
             display_path,
             selected,
+            open,
             theme,
             on_open: std::rc::Rc::new(on_open),
             on_remove: std::rc::Rc::new(on_remove),
@@ -508,6 +533,7 @@ struct WorkspaceRowState {
     name: String,
     display_path: String,
     selected: bool,
+    open: bool,
     theme: CodeTheme,
     on_open: std::rc::Rc<dyn Fn()>,
     on_remove: std::rc::Rc<dyn Fn()>,
@@ -520,6 +546,7 @@ impl State<WorkspaceRow> for WorkspaceRowState {
             name: widget.name,
             display_path: widget.display_path,
             selected: widget.selected,
+            open: widget.open,
             theme: widget.theme,
             on_open: widget.on_open,
             on_remove: widget.on_remove,
@@ -531,6 +558,7 @@ impl State<WorkspaceRow> for WorkspaceRowState {
         self.name = new.name;
         self.display_path = new.display_path;
         self.selected = new.selected;
+        self.open = new.open;
         self.theme = new.theme;
         self.on_open = new.on_open;
         self.on_remove = new.on_remove;
@@ -577,11 +605,16 @@ impl State<WorkspaceRow> for WorkspaceRowState {
                                 SizedBox::new()
                                     .width(Dimension::Percent(100.0))
                                     .child(
-                                        Text::new(this.name.clone()).text_style(
+                                        Text::new(if this.open {
+                                            format!("{}  \u{b7}  open", this.name)
+                                        } else {
+                                            this.name.clone()
+                                        })
+                                        .text_style(
                                             fonts::ui()
                                                 .font_size(12)
                                                 .font_weight(FontWeight::Bold)
-                                                .color(theme.text)
+                                                .color(if this.open { theme.marker } else { theme.text })
                                                 .text_overflow(TextOverflow::Ellipsis),
                                         ),
                                     )
@@ -678,7 +711,7 @@ fn clone_bar(
     error: Option<String>,
     theme: CodeTheme,
     updater: StateUpdater<WorkspacesScreenState>,
-    store: ProviderHandle<Workspace>,
+    opener: Opener,
 ) -> impl Widget {
     let on_changed_updater = updater.clone();
     let esc_updater = updater.clone();
@@ -706,7 +739,6 @@ fn clone_bar(
         });
 
     let start_updater = updater.clone();
-    let start_store = store;
     let clone_btn = Button::new()
         .no_decor()
         .on_press(move || {
@@ -724,7 +756,6 @@ fn clone_bar(
                 return;
             };
             let updater = start_updater.clone();
-            let store = start_store;
             venus.spawn(async move {
                 let Ok(Some(picked)) = FilePicker::new()
                     .title("Choose Clone Destination")
@@ -770,7 +801,7 @@ fn clone_bar(
                                 state.clone_busy = false;
                                 state.clone_open = false;
                             });
-                            open_workspace(&store, cloned);
+                            opener.open(cloned);
                             break;
                         }
                         Ok(Err(msg)) => {

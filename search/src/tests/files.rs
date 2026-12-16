@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::Pattern;
+use crate::{Pattern, Scope};
 use crate::scratch::Scratch;
 
 fn index(dir: &Scratch) -> FileIndex {
@@ -155,4 +155,54 @@ fn what_is_not_a_position_is_left_as_typed() {
     assert_eq!(split_position(":12"), (":12", None));
     assert_eq!(split_position(""), ("", None));
     assert_eq!(split_position("日本:3"), ("日本", Some((3, 0))));
+}
+
+#[test]
+fn a_scope_keeps_the_files_below_its_folder() {
+    let dir = Scratch::new("files-scope");
+    dir.file("src/body/request.rs", "");
+    dir.file("src/request.rs", "");
+    dir.file("src2/request.rs", "");
+    dir.file("tests/request.rs", "");
+    let index = index(&dir);
+    let src = Scope::Folder("src".into());
+    let hits = index.find_in(&Pattern::new("request"), &src, 10);
+    let mut directories: Vec<_> = hits.iter().map(|hit| hit.directory.as_str()).collect();
+    directories.sort();
+    // The folder is still told from the folder that is open, and `src2` is not `src`.
+    assert_eq!(directories, ["src", "src/body"]);
+    let deeper = index.find_in(&Pattern::new("request"), &Scope::Folder("src/body".into()), 10);
+    assert_eq!(names(&deeper), ["request.rs"]);
+    assert_eq!(deeper[0].directory, "src/body");
+    assert_eq!(deeper[0].path, dir.path().join("src/body/request.rs"));
+    assert_eq!(
+        index.find_in(&Pattern::new("request"), &Scope::Everywhere, 10),
+        index.find(&Pattern::new("request"), 10)
+    );
+    assert!(index.find_in(&Pattern::new("request"), &Scope::Nowhere, 10).is_empty());
+}
+
+#[test]
+fn a_scope_is_matched_before_the_name_so_the_limit_counts_what_is_in_it() {
+    let dir = Scratch::new("files-scope-limit");
+    for n in 0..5 {
+        dir.file(&format!("a/request{n}.rs"), "");
+    }
+    dir.file("z/request.rs", "");
+    let hits = index(&dir).find_in(&Pattern::new("request"), &Scope::Folder("z".into()), 3);
+    assert_eq!(names(&hits), ["request.rs"]);
+}
+
+#[test]
+fn it_says_whether_a_folder_has_files() {
+    let dir = Scratch::new("files-folder");
+    dir.file("src/body/request.rs", "");
+    dir.file("empty/.keep", "");
+    let index = index(&dir);
+    assert!(index.has_folder(&Scope::Everywhere));
+    assert!(index.has_folder(&Scope::Folder("src".into())));
+    assert!(index.has_folder(&Scope::Folder("src/body".into())));
+    assert!(!index.has_folder(&Scope::Folder("src/bod".into())), "half of a name is no folder");
+    assert!(!index.has_folder(&Scope::Folder("nothing".into())));
+    assert!(!index.has_folder(&Scope::Nowhere));
 }

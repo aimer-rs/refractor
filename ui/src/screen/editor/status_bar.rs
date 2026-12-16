@@ -2,6 +2,7 @@ use super::breadcrumb::{Breadcrumb, text_width};
 use super::context_menu::show_target_menu;
 use super::read_only_button::ReadOnlyButton;
 use super::svg_toggle::SvgToggle;
+use super::workspace_label::WorkspaceLabel;
 use crate::components::icon::{icon, icon_stroked};
 use crate::components::pad::pad;
 use crate::components::rule;
@@ -28,6 +29,7 @@ use aimer::text::Text;
 use refractor_base::image_file;
 use refractor_base::language::Language;
 use refractor_lsp::{Status, Summary};
+use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_text::document::Document;
 use refractor_workspace::workspace::Workspace;
 use std::rc::Rc;
@@ -175,6 +177,15 @@ impl StatelessWidget for StatusBar {
 
         let mut left = Vec::new();
 
+        // Which workspace this is, and how many others are open.
+        let name = ctx.select::<Workspace, String>(|space| space.name());
+        let others = match ProviderHandle::<OpenWorkspaces>::try_of(ctx) {
+            Some(_) => ctx.select::<OpenWorkspaces, usize>(|open| open.other_count()),
+            None => 0,
+        };
+        let workspace = WorkspaceLabel::text(&name, others);
+        left.push(WorkspaceLabel::new(&name, others).boxed());
+
         let has_git = ctx.select::<Workspace, bool>(|space| space.branch.is_some());
         if has_git {
             let (branch, git_dirty) = ctx.select::<Workspace, (String, bool)>(|space| {
@@ -197,6 +208,7 @@ impl StatelessWidget for StatusBar {
             .is_some_and(|doc| doc.language == Language::Rust);
         // What the other items of the bar take, which is how much room the breadcrumb is left (see `Taken`).
         let mut taken = Taken::new(ctx);
+        taken.left((2 * WorkspaceLabel::PADDING) as f32 + taken.text(&workspace, 12));
         if has_git {
             let label = ctx.select::<Workspace, String>(|space| {
                 space.branch.clone().unwrap_or_default()

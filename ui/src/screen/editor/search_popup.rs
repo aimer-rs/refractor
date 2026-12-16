@@ -2,8 +2,6 @@ use super::search_go;
 use super::search_preview::{self, SearchPreview};
 use super::search_row::{ROW_HEIGHT, SearchRow};
 use super::search_tabs::{self, SearchTabs};
-use refractor_workspace::workspace::{Workspace, notifier};
-use refractor_search::{Hit, Search, Tab};
 use crate::components::icon::icon;
 use crate::components::popup::Popup;
 use crate::components::rule;
@@ -16,13 +14,16 @@ use aimer::input::button::Button;
 use aimer::input::gesture::DragUpdateData;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::input::TextField;
+use aimer::style::TextAlign;
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row,
-    ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Widget,
-    ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
+    ProviderHandle, Row, ScrollController, Scrollable, SizedBox, Stack, State, StateUpdater,
+    StateView, StatefulWidget, Vec2d, Widget, ZeroSizedBox,
+};
+use refractor_search::{Hit, Scope, Search, Tab};
+use refractor_workspace::workspace::{Workspace, notifier};
 use std::rc::Rc;
 
 /// How wide the popup is, and how far from the top of the window.
@@ -98,6 +99,26 @@ fn reveal_offset(index: usize, offset: f32, viewport: f32) -> Option<f32> {
     }
 }
 
+/// Where the list is to be scrolled to after the search changed, for the choice to be in view: the choice is `index`, the list is at
+/// `offset`, and `was_previewing` and `previewing` say whether the preview was shown before and is now. `replaced` is that the list is
+/// another. None for a change that leaves both as they were, so that a list that was scrolled by hand, with the wheel, stays where
+/// it was put; and none when the choice is in view already.
+///
+/// The preview takes room from the list, and what is chosen near its end is then below the end of it; and the list that comes when a
+/// source answers may be shorter than where the list was scrolled to.
+fn after_change(
+    index: usize,
+    offset: f32,
+    was_previewing: bool,
+    previewing: bool,
+    replaced: bool,
+) -> Option<f32> {
+    if !replaced && was_previewing == previewing {
+        return None;
+    }
+    reveal_offset(index, offset, list_height(previewing))
+}
+
 /// The search, over the window: the tabs, the field the query is typed in, the hits and, while the preview key is held, the lines
 /// of the file under the one that is chosen. The keys of the list are taken from the field: the arrows choose, Return goes, Escape
 /// shuts it, and Tab or Alt with the arrows to the sides shows another tab.
@@ -128,18 +149,44 @@ struct SearchPopupState {
     focus: FocusNode,
     /// What makes a build differ from the one before, so the framework builds it again.
     changes: u32,
+    /// The list and whether the preview was shown when the list was last put in view, to tell what changed.
+    shown: Rc<Vec<Hit>>,
+    previewing: bool,
+}
+
+impl SearchPopupState {
+    /// Scrolls the list to keep the choice in view after the search changed: see [`after_change`].
+    fn keep_choice_in_view(&mut self) {
+        let (hits, previewing) = (self.search.hits(), self.search.shift());
+        let replaced = !Rc::ptr_eq(&hits, &self.shown);
+        let was_previewing = std::mem::replace(&mut self.previewing, previewing);
+        self.shown = hits;
+        if let Some(offset) = after_change(
+            self.search.selected(),
+            self.scroll.offset().y,
+            was_previewing,
+            previewing,
+            replaced,
+        ) {
+            self.scroll.jump_to(Vec2d { x: 0.0, y: offset });
+        }
+    }
 }
 
 impl State<SearchPopup> for SearchPopupState {
     fn create(widget: SearchPopup) -> Self {
+        let controller = TextEditingController::with_text(widget.search.query());
         Self {
             search: widget.search,
             close: widget.close,
-            controller: TextEditingController::new(),
+            // A search that is opened for a folder starts with it typed, and the caret after it.
+            controller,
             scroll: ScrollController::new(),
             offset: (0.0, 0.0),
             focus: FocusNode::new(),
             changes: 0,
+            shown: Rc::default(),
+            previewing: false,
         }
     }
 
@@ -151,7 +198,10 @@ impl State<SearchPopup> for SearchPopupState {
         self.focus.set_holds_tab(true);
         self.search
             .redraw()
-            .add(Popup::redraw_watcher(updater, |state| state.changes += 1));
+            .add(Popup::redraw_watcher(updater, |state| {
+                state.changes += 1;
+                state.keep_choice_in_view();
+            }));
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -184,8 +234,12 @@ impl State<SearchPopup> for SearchPopupState {
                 this.scroll.clone(),
             );
             move |key: &NamedKey, modifiers: &aimer::events::element::Modifiers| {
-                let step = |delta: isize| {
-                    search.move_selection(delta);
+                let step = |delta: isize, by_page: bool| {
+                    if by_page {
+                        search.move_selection_by_page(delta);
+                    } else {
+                        search.move_selection(delta);
+                    }
                     let height = list_height(search.shift());
                     if let Some(offset) =
                         reveal_offset(search.selected(), scroll.offset().y, height)
@@ -195,10 +249,10 @@ impl State<SearchPopup> for SearchPopupState {
                     true
                 };
                 match key {
-                    NamedKey::ArrowDown => step(1),
-                    NamedKey::ArrowUp => step(-1),
-                    NamedKey::PageDown => step(ROWS as isize),
-                    NamedKey::PageUp => step(-(ROWS as isize)),
+                    NamedKey::ArrowDown => step(1, false),
+                    NamedKey::ArrowUp => step(-1, false),
+                    NamedKey::PageDown => step(ROWS as isize, true),
+                    NamedKey::PageUp => step(-(ROWS as isize), true),
                     NamedKey::Enter => {
                         if let Some(hit) = search.current() {
                             go_to(hit, &store, &*close);
@@ -270,16 +324,18 @@ impl State<SearchPopup> for SearchPopupState {
             );
 
         // The hits, or the words that say why there are none.
+        let scope = search.scope();
         let body: AnyWidget = if hits.is_empty() {
-            let words = if search.query().trim().is_empty() {
-                "Type to search files, definitions and text".to_owned()
-            } else if search.busy() {
-                "Searching\u{2026}".to_owned()
-            } else {
-                search
-                    .note()
-                    .map_or_else(|| "No results".to_owned(), str::to_owned)
-            };
+            let (words, how) = empty_words(search.is_blank(), &scope, search.busy(), search.note());
+            let lines = vec![
+                Text::new(words)
+                    .text_style(
+                        fonts::ui()
+                            .font_size(UI_SIZE)
+                            .color(theme.muted),
+                    )
+                    .boxed(),
+            ];
             // As tall as a list is: what is typed goes from having nothing to show to having a list, and the popup must not change
             // size under the one who types.
             SizedBox::new()
@@ -287,24 +343,21 @@ impl State<SearchPopup> for SearchPopupState {
                 .height(height)
                 .box_child(
                     Container::new()
-                        .padding(LayoutSpacing::new().top(26).left(14))
+                        .padding(LayoutSpacing::new().top(8).left(14))
                         .child(
-                            Text::new(words).text_style(
-                                fonts::ui()
-                                    .font_size(UI_SIZE)
-                                    .color(theme.muted),
-                            ),
+                            Column::new()
+                                .gaps(LayoutSpacing::all(6))
+                                .children(lines),
                         ),
                 )
                 .boxed()
         } else {
             let choose: Rc<dyn Fn(usize)> = {
                 let search = Rc::clone(&search);
-                Rc::new(move |index| search.select(index))
+                Rc::new(move |index| search.hover(index))
             };
             let go: Rc<dyn Fn(usize)> = {
-                let (search, close, store) =
-                    (Rc::clone(&search), Rc::clone(&this.close), store);
+                let (search, close, store) = (Rc::clone(&search), Rc::clone(&this.close), store);
                 let hits = Rc::clone(&hits);
                 Rc::new(move |index| {
                     if let Some(hit) = hits.get(index) {
@@ -327,6 +380,7 @@ impl State<SearchPopup> for SearchPopupState {
                 .height(height)
                 .box_child(
                     Scrollable::new()
+                        
                         .controller(this.scroll.clone())
                         .vertical_scroll_bar(None)
                         .child(
@@ -351,30 +405,40 @@ impl State<SearchPopup> for SearchPopupState {
         } else {
             "Hold \u{21e7} to preview"
         };
-        let footer = SizedBox::new()
+        let footer = Container::new()
             .width(Dimension::Percent(100.0))
             .height(FOOTER_HEIGHT)
-            .box_child(
-                Container::new()
-                    .padding(LayoutSpacing::new().left(12).right(12))
-                    .child(
-                        Row::new()
-                            .vertical_alignment(BoxAlignment::Center)
-                            .children([
-                                Text::new(status)
-                                    .text_style(
-                                        fonts::ui()
-                                            .font_size(11)
-                                            .color(theme.muted)
-                                            .text_overflow(TextOverflow::Clip),
-                                    )
-                                    .boxed(),
-                                Expanded::new().child(ZeroSizedBox).boxed(),
-                                Text::new(hint)
-                                    .text_style(fonts::ui().font_size(11).color(theme.muted))
-                                    .boxed(),
-                            ]),
-                    ),
+            .padding(LayoutSpacing::new().left(12).right(12))
+            .child(
+                Row::new()
+                    .vertical_alignment(BoxAlignment::Center)
+                    .gaps(LayoutSpacing::all(6))
+                    .children([
+                        Text::new(status)
+                            .text_style(
+                                fonts::ui()
+                                    .font_size(11)
+                                    .color(theme.muted)
+                                    .text_overflow(TextOverflow::Clip),
+                            )
+                            .boxed(),
+                        // The folder that is searched, in the pink of the app: what the list is of is not hidden in the text.
+                        match scope.label() {
+                            Some(folder) => Text::new(format!("in {folder}"))
+                                .text_style(
+                                    fonts::ui()
+                                        .font_size(11)
+                                        .color(theme.marker)
+                                        .text_overflow(TextOverflow::Clip),
+                                )
+                                .boxed(),
+                            None => ZeroSizedBox.boxed(),
+                        },
+                        Expanded::new().child(ZeroSizedBox).boxed(),
+                        Text::new(hint)
+                            .text_style(fonts::ui().font_size(11).color(theme.muted))
+                            .boxed(),
+                    ]),
             );
         let mut card: Vec<AnyWidget> = vec![
             // The strip of tabs is what the popup is held by.
@@ -454,6 +518,35 @@ impl State<SearchPopup> for SearchPopupState {
             ),
         )
     }
+}
+
+/// The words in place of a list that is empty, and under them, for a search that is blank and has no folder, how to name one.
+///
+/// `blank` is that there is nothing to look for in what is typed (it may have a folder), and `note` is why the search cannot say
+/// more: the folder is not there, or the language server is not running.
+fn empty_words(
+    blank: bool,
+    scope: &Scope,
+    busy: bool,
+    note: Option<&str>,
+) -> (String, Option<&'static str>) {
+    if blank {
+        // A folder that is not there is said as soon as it is typed, and not only when there is something to look for.
+        if let Some(note) = note {
+            return (note.to_owned(), None);
+        }
+        return match scope.label() {
+            Some(folder) => (format!("Type to search in {folder}"), None),
+            None => (
+                "Type to search files, definitions and text".to_owned(),
+                None,
+            ),
+        };
+    }
+    if busy {
+        return ("Searching\u{2026}".to_owned(), None);
+    }
+    (note.unwrap_or("No results").to_owned(), None)
 }
 
 /// Brings the list back to its top, for a list that is another.
@@ -546,6 +639,95 @@ mod tests {
         assert_eq!(
             Popup::centering_padding((-10.4, 0.0), windowed),
             LayoutSpacing::new().right(21).top(0)
+        );
+    }
+
+    #[test]
+    fn the_preview_hides_a_choice_near_the_bottom_of_the_list_and_it_is_brought_back_into_view() {
+        // The ninth row is the last that the list shows; the preview leaves room for five.
+        let (last, offset) = (ROWS - 1, 0.0);
+        assert_eq!(reveal_offset(last, offset, list_height(false)), None);
+        assert!(
+            reveal_offset(last, offset, list_height(true)).is_some(),
+            "the shorter list has the row below its end"
+        );
+        let brought = after_change(last, offset, false, true, false).expect("is brought back");
+        assert_eq!(
+            reveal_offset(last, brought, list_height(true)),
+            None,
+            "and then it is in view"
+        );
+    }
+
+    #[test]
+    fn a_list_that_was_replaced_is_scrolled_to_keep_the_choice_in_view() {
+        // The results of another source come, and the list is shorter than where it was scrolled to.
+        let height = list_height(false);
+        assert!(after_change(3, 2000.0, false, false, true).is_some());
+        let brought = after_change(3, 2000.0, false, false, true).expect("is brought back");
+        assert_eq!(reveal_offset(3, brought, height), None);
+    }
+
+    #[test]
+    fn nothing_is_scrolled_for_a_change_that_leaves_the_list_and_the_room_as_they_were() {
+        // The list that was scrolled by hand, with the wheel, is left where it is: the choice is not what is looked at.
+        assert_eq!(after_change(0, 500.0, false, false, false), None);
+        assert_eq!(after_change(0, 500.0, true, true, false), None);
+    }
+
+    #[test]
+    fn a_choice_that_is_in_view_is_left_where_it_is_whatever_changed() {
+        assert_eq!(after_change(2, 0.0, false, true, true), None);
+        assert_eq!(after_change(0, 0.0, true, false, true), None);
+    }
+
+    #[test]
+    fn a_blank_search_says_what_to_type_and_how_to_name_a_folder() {
+        let (words, how) = empty_words(true, &Scope::Everywhere, false, None);
+        assert_eq!(words, "Type to search files, definitions and text");
+        assert_eq!(
+            how,
+            Some("Add in:folder to search one folder, as in:src/body")
+        );
+    }
+
+    #[test]
+    fn a_blank_search_in_a_folder_says_which_and_does_not_explain_what_is_done() {
+        let scope = Scope::Folder("src/body".into());
+        assert_eq!(
+            empty_words(true, &scope, false, None),
+            ("Type to search in src/body".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_said_even_before_anything_else_is_typed() {
+        let scope = Scope::Folder("sr".into());
+        let words = empty_words(true, &scope, false, Some(Search::NO_SUCH_FOLDER));
+        assert_eq!(words, (Search::NO_SUCH_FOLDER.to_owned(), None));
+        let words = empty_words(false, &scope, false, Some(Search::NO_SUCH_FOLDER));
+        assert_eq!(words, (Search::NO_SUCH_FOLDER.to_owned(), None));
+    }
+
+    #[test]
+    fn a_search_that_found_nothing_says_it_is_going_on_or_that_there_are_no_results() {
+        assert_eq!(
+            empty_words(false, &Scope::Everywhere, true, None).0,
+            "Searching\u{2026}"
+        );
+        assert_eq!(
+            empty_words(false, &Scope::Everywhere, false, None).0,
+            "No results"
+        );
+        assert_eq!(
+            empty_words(
+                false,
+                &Scope::Everywhere,
+                false,
+                Some("The server is not running")
+            )
+            .0,
+            "The server is not running"
         );
     }
 
