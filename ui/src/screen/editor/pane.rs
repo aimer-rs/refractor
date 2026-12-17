@@ -19,6 +19,7 @@ use crate::indent_guides::{Block, GuideStyle, IndentGuides};
 use crate::macro_expand::{Links, MacroExpander};
 use crate::problem_lines::{LineColors, ProblemLines};
 use crate::rename::RenamePrompt;
+use crate::pane_answers::PaneAnswers;
 use crate::semantic::Semantic;
 use crate::theme::CodeTheme;
 use crate::usages::{LinkColors, Taken, Usages};
@@ -151,6 +152,8 @@ impl State<EditorPane> for EditorPaneState {
         if let Some(syntax) = &widget.document.syntax {
             completer.set_syntax(syntax.clone());
         }
+        // What the server said when the document was last shown is drawn until it says otherwise.
+        let answers = widget.document.kept_by_view::<PaneAnswers>();
         Self {
             completer,
             document: widget.document,
@@ -164,12 +167,12 @@ impl State<EditorPane> for EditorPaneState {
             tab_listener: None,
             linked_listener: None,
             hover: Rc::default(),
-            usages: Rc::default(),
+            usages: Rc::new(Usages::resume(Rc::clone(&answers.usages))),
             usages_listener: None,
-            hints: Rc::default(),
-            semantic: Rc::default(),
+            hints: Rc::new(Hints::resume(Rc::clone(&answers.hints))),
+            semantic: Rc::new(Semantic::resume(Rc::clone(&answers.semantic))),
             expander: Rc::default(),
-            problem_lines: Rc::default(),
+            problem_lines: Rc::new(ProblemLines::resume(Rc::clone(&answers.problems))),
             rename: Rc::default(),
             param_hint: Rc::default(),
             pointer: Rc::default(),

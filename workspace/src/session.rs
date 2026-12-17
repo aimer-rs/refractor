@@ -269,7 +269,7 @@ impl Session {
             let mut last: Option<(PathBuf, Session)> = None;
             loop {
                 let _ = sleeper.sleep(Self::INTERVAL).await;
-                // A workspace that was terminated was replaced in its store by one that nothing keeps.
+                // A workspace that was closed was replaced in its store by one that nothing keeps.
                 if !Rc::ptr_eq(&claimed, &store.read().session_keeper()) {
                     break;
                 }

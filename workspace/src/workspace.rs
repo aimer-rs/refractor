@@ -171,6 +171,8 @@ pub struct Workspace {
     find: Rc<FindState>,
     /// What the file tree's menu opens the search through. Shared by the copies of the workspace.
     search_launcher: Rc<SearchLauncher>,
+    /// Opens Run Anything with something typed, for what is far from its layer (see [`Workspace::run_launcher`]).
+    run_launcher: Rc<SearchLauncher>,
     /// Modal prompt state for Git Commit (`CmdOrCtrl+K`) and Git Push (`CmdOrCtrl+Shift+K`).
     git_prompt: Rc<git::GitPrompt>,
     /// Focus node of the file tree sidebar, shared so `CmdOrCtrl+1` focuses the tree.
@@ -254,6 +256,7 @@ impl Workspace {
             go_to_line: Rc::default(),
             find: Rc::default(),
             search_launcher: Rc::default(),
+            run_launcher: Rc::default(),
             git_prompt: Rc::default(),
             tree_focus: FocusNode::new(),
             terminal_focus: FocusNode::new(),
@@ -318,6 +321,7 @@ impl Workspace {
             go_to_line: Rc::default(),
             find: Rc::default(),
             search_launcher: Rc::default(),
+            run_launcher: Rc::default(),
             git_prompt: Rc::default(),
             tree_focus: FocusNode::new(),
             terminal_focus: FocusNode::new(),
@@ -433,6 +437,12 @@ impl Workspace {
         }
     }
 
+    /// What opens Run Anything for something that is far from it, such as the status bar and the menu, with what is
+    /// given typed in.
+    pub fn run_launcher(&self) -> Rc<SearchLauncher> {
+        Rc::clone(&self.run_launcher)
+    }
+
     /// What opens the search for something that is far from it, with a query typed in.
     pub fn search_launcher(&self) -> Rc<SearchLauncher> {
         Rc::clone(&self.search_launcher)
@@ -513,7 +523,7 @@ impl Workspace {
         Rc::clone(&self.session_keeper_started)
     }
 
-    /// Ends what runs for the folder, its shells and language servers, for a workspace that is terminated.
+    /// Ends what runs for the folder, its shells and language servers, for a workspace that is closed.
     pub(crate) fn stop_processes(&self) {
         self.terminals.hang_up_all();
         self.lsp.shutdown();

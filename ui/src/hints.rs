@@ -4,6 +4,7 @@
 //! What it said is kept as the offsets of the text it was asked about, and the area moves them by the edits made since: so the
 //! notes keep to their names while the text is typed in, and are asked for again when it has settled.
 
+use crate::pane_answers::Kept;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -34,7 +35,7 @@ struct Context {
 }
 
 /// What the server said, and the text it said it about.
-struct Loaded {
+pub(crate) struct Loaded {
     hints: Vec<Hint>,
     text: TextSnapshot,
 }
@@ -43,7 +44,7 @@ struct Loaded {
 #[derive(Default)]
 pub struct Hints {
     context: RefCell<Option<Context>>,
-    loaded: RefCell<Option<Loaded>>,
+    loaded: Kept<Loaded>,
     /// What was made of `loaded` for the colors it has, so that a build that changes nothing does not make it again.
     built: RefCell<Option<Inlays>>,
     /// The request that is waiting for its answer.
@@ -59,6 +60,14 @@ pub struct Hints {
 }
 
 impl Hints {
+    /// A cell for a pane of a document that was shown before: it has what the server said then.
+    pub(crate) fn resume(loaded: Kept<Loaded>) -> Self {
+        Self {
+            loaded,
+            ..Self::default()
+        }
+    }
+
     /// How long after the text settles the hints are asked for again.
     pub const EDIT_DELAY: Duration = Duration::from_millis(500);
     /// How long after a pane is shown, or the server is idle, they are asked for.

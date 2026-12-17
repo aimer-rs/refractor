@@ -7,6 +7,7 @@ pub(crate) mod macro_expand;
 pub(crate) mod hints;
 pub(crate) mod hover;
 pub(crate) mod notifications;
+pub(crate) mod pane_answers;
 pub(crate) mod indent_guides;
 pub(crate) mod problem_lines;
 pub(crate) mod rename;

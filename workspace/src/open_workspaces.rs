@@ -15,15 +15,13 @@ use refractor_base::settings::Settings;
 use crate::session::Session;
 use crate::workspace::{Workspace, open_workspace};
 
-/// What [`OpenWorkspaces::terminate_shown`] did.
+/// What [`OpenWorkspaces::close_shown`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Terminated {
+pub enum Closed {
     /// Something would be lost: it was said so, and nothing was done. Asking again does it.
     Asked,
-    /// It was ended, and another workspace is shown.
-    Switched,
-    /// It was the only one: its processes were ended, and the editor is to be closed.
-    Quit,
+    /// It was ended. The one shown before it is shown, or the welcome screen if it was the only one.
+    Closed,
     /// No workspace is shown.
     Nothing,
 }
@@ -36,7 +34,7 @@ struct Open {
     store: ProviderStore<Workspace>,
 }
 
-/// What would be lost by terminating a workspace, as it was when that was said.
+/// What would be lost by closing a workspace, as it was when that was said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Asked {
     root: PathBuf,
@@ -50,16 +48,15 @@ struct Asked {
 #[derive(Clone)]
 pub struct OpenWorkspaces {
     open: BTreeMap<PathBuf, Open>,
-    /// The folders of `open`, the one shown last first.
+    /// The folders of `open`, the one shown last first: the first is the one that is shown, and with none the welcome
+    /// screen is.
     recent: Vec<PathBuf>,
-    /// Whether the first of `recent` is shown; if not, the welcome screen is.
-    showing: bool,
     /// The workspace of the welcome screen, which has no folder.
     welcome: Open,
-    /// The workspaces that were terminated, emptied. They are kept so that what still holds a handle of one finds
+    /// The workspaces that were closed, emptied. They are kept so that what still holds a handle of one finds
     /// nothing to do, and not a store that is gone.
     retired: Vec<ProviderStore<Workspace>>,
-    /// Set when [`Self::terminate_shown`] has said what would be lost, until the workspace is left.
+    /// Set when [`Self::close_shown`] has said what would be lost, until the workspace is left.
     asked: Option<Asked>,
     next_id: u64,
 }
@@ -71,7 +68,6 @@ impl OpenWorkspaces {
         let mut open = Self {
             open: BTreeMap::new(),
             recent: Vec::new(),
-            showing: false,
             welcome: Open {
                 id: 0,
                 store: ProviderStore::new(Workspace::empty()),
@@ -91,9 +87,7 @@ impl OpenWorkspaces {
 
     /// The folder of the workspace that is shown, or `None` on the welcome screen.
     pub fn shown_root(&self) -> Option<&Path> {
-        self.showing
-            .then(|| self.recent.first().map(PathBuf::as_path))
-            .flatten()
+        self.recent.first().map(PathBuf::as_path)
     }
 
     fn shown_entry(&self) -> &Open {
@@ -119,16 +113,12 @@ impl OpenWorkspaces {
 
     /// The folders that are open and not shown, the one shown last first.
     pub fn others(&self) -> Vec<PathBuf> {
-        self.recent
-            .iter()
-            .skip(usize::from(self.showing))
-            .cloned()
-            .collect()
+        self.recent.iter().skip(1).cloned().collect()
     }
 
     /// How many workspaces are open and not shown.
     pub fn other_count(&self) -> usize {
-        self.recent.len() - usize::from(self.showing)
+        self.recent.len().saturating_sub(1)
     }
 
     /// Whether the folder `root` is open. The path is as it is kept, which is without links.
@@ -143,7 +133,6 @@ impl OpenWorkspaces {
         };
         let root = self.recent.remove(at);
         self.recent.insert(0, root);
-        self.showing = true;
         self.asked = None;
     }
 
@@ -155,16 +144,12 @@ impl OpenWorkspaces {
         self.show(&root);
     }
 
-    /// Takes the workspace of `root` out of the open ones. The one that was shown last is shown if it was the one.
+    /// Takes the workspace of `root` out of the open ones. If it was shown, the one shown before it is.
     fn retire(&mut self, root: &Path) {
-        let shown = self.shown_root() == Some(root);
         if let Some(open) = self.open.remove(root) {
             self.retired.push(open.store);
         }
         self.recent.retain(|open| open != root);
-        if shown {
-            self.showing = !self.recent.is_empty();
-        }
         self.asked = None;
     }
 
@@ -244,27 +229,15 @@ impl OpenWorkspaces {
         true
     }
 
-    /// Takes the shown workspace off the screen for the welcome screen. It stays open, with what runs for it.
-    pub fn close_shown(registry: &ProviderHandle<Self>) {
-        if registry.read().shown_root().is_none() {
-            return;
-        }
-        Self::leave_shown(registry);
-        registry.update(|open| {
-            open.showing = false;
-            open.asked = None;
-        });
-    }
-
-    /// Ends the shown workspace: its shells and language servers, and what it had open. When it has something that would
-    /// be lost, that is said the first time and nothing is done.
-    pub fn terminate_shown(registry: &ProviderHandle<Self>) -> Terminated {
-        let (root, handle, only) = {
+    /// Closes the shown workspace: ends its shells and language servers, and lets go of what it had open. When it has
+    /// something that would be lost, that is said the first time and nothing is done.
+    pub fn close_shown(registry: &ProviderHandle<Self>) -> Closed {
+        let (root, handle) = {
             let open = registry.read();
             let Some(root) = open.shown_root() else {
-                return Terminated::Nothing;
+                return Closed::Nothing;
             };
-            (root.to_path_buf(), open.shown(), open.recent.len() == 1)
+            (root.to_path_buf(), open.shown())
         };
         let lost = Self::would_be_lost(&root, &handle);
         if (!lost.unsaved.is_empty() || lost.running > 0)
@@ -273,16 +246,12 @@ impl OpenWorkspaces {
             let warning = Self::warning(&handle.read().name(), lost.unsaved.len(), lost.running);
             registry.update(|open| open.asked = Some(lost));
             handle.update(|space| space.notify_warning(warning));
-            return Terminated::Asked;
+            return Closed::Asked;
         }
         Session::flush(&handle);
-        if only {
-            handle.read().stop_processes();
-            return Terminated::Quit;
-        }
         registry.update(|open| open.retire(&root));
         Self::end(handle);
-        Terminated::Switched
+        Closed::Closed
     }
 
     fn would_be_lost(root: &Path, handle: &ProviderHandle<Workspace>) -> Asked {
@@ -317,7 +286,7 @@ impl OpenWorkspaces {
         .flatten()
         .collect();
         // Short, for a toast shows two lines: the project's name, what would be lost, and what to do.
-        format!("{name} has {}. Terminate again to discard.", lost.join(", "))
+        format!("{name} has {}. Close again to discard.", lost.join(", "))
     }
 
     /// Stops what runs for a workspace that was retired, and empties it.

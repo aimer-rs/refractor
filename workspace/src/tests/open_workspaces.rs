@@ -41,7 +41,7 @@ use aimer::{ProviderHandle, ProviderStore};
 use refractor_base::settings::{AutoSave, Settings};
 
 use crate::notifications::Level;
-use crate::open_workspaces::{OpenWorkspaces, Terminated};
+use crate::open_workspaces::{Closed, OpenWorkspaces};
 
 /// A window with the workspaces of the folders `names` open, each with `a.txt` in a tab, the last one shown.
 struct Window {
@@ -193,35 +193,22 @@ fn leaving_a_workspace_saves_its_file_when_files_are_saved_on_focus_lost() {
 }
 
 #[test]
-fn closing_shows_the_welcome_screen_and_the_workspace_stays_open() {
-    let window = Window::new("close", &["first"]);
-    window.type_in_shown("unsaved");
-
-    OpenWorkspaces::close_shown(&window.handle());
-
-    assert_eq!(window.shown_name(), None);
-    assert!(!window.shown().read().has_workspace);
-    assert_eq!(window.others(), ["first"]);
-    assert!(OpenWorkspaces::switch_to(&window.handle(), &window.folder("first")));
-    assert_eq!(window.text_of_shown(), "unsaved");
-}
-
-#[test]
-fn terminating_ends_the_workspace_and_shows_the_one_that_was_shown_last() {
-    let window = Window::new("terminate", &["a", "b", "c"]);
+fn closing_ends_the_workspace_and_shows_the_one_that_was_shown_last() {
+    let window = Window::new("close", &["a", "b", "c"]);
     OpenWorkspaces::switch_to(&window.handle(), &window.folder("a"));
-    let terminated = window.shown();
-    terminated.update(|space| space.new_terminal());
-    let session = terminated.read().terminals().iter().next().map(|tab| std::sync::Arc::clone(&tab.session));
+    let closed = window.shown();
+    closed.update(|space| space.new_terminal());
+    let session = closed.read().terminals().iter().next().map(|tab| std::sync::Arc::clone(&tab.session));
     let session = session.expect("a terminal tab");
 
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Switched);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
 
     assert_eq!(window.shown_name().as_deref(), Some("c"));
     assert_eq!(window.others(), ["b"]);
+    assert!(!OpenWorkspaces::switch_to(&window.handle(), &window.folder("a")), "it is not open any more");
     // What still holds its handle finds an empty workspace and not one that is gone.
-    assert!(!terminated.read().has_workspace);
-    assert!(terminated.read().documents.is_empty());
+    assert!(!closed.read().has_workspace);
+    assert!(closed.read().documents.is_empty());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while session.is_running() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -230,49 +217,68 @@ fn terminating_ends_the_workspace_and_shows_the_one_that_was_shown_last() {
 }
 
 #[test]
-fn terminating_the_only_workspace_asks_for_the_editor_to_be_closed() {
-    let window = Window::new("terminate-only", &["only"]);
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Quit);
+fn closing_the_only_workspace_shows_the_welcome_screen_and_nothing_stays_open() {
+    let window = Window::new("close-only", &["only"]);
 
-    let welcome = Window::new("terminate-welcome", &[]);
-    assert_eq!(OpenWorkspaces::terminate_shown(&welcome.handle()), Terminated::Nothing);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
+
+    assert_eq!(window.shown_name(), None);
+    assert!(!window.shown().read().has_workspace);
+    assert!(window.others().is_empty());
+    assert_eq!(window.registry.read().other_count(), 0);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Nothing, "the welcome screen is not closed");
 }
 
 #[test]
-fn a_workspace_with_unsaved_text_is_terminated_only_when_it_is_asked_twice() {
-    let window = Window::new("terminate-unsaved", &["a", "b"]);
+fn a_folder_can_be_opened_again_after_it_was_closed() {
+    let window = Window::new("close-reopen", &["a", "b"]);
+    window.type_in_shown("unsaved");
+    OpenWorkspaces::close_shown(&window.handle());
+    OpenWorkspaces::close_shown(&window.handle());
+
+    window.open("b");
+
+    assert_eq!(window.shown_name().as_deref(), Some("b"));
+    assert_eq!(window.text_of_shown(), "text\n", "it is read anew");
+}
+
+#[test]
+fn a_workspace_with_unsaved_text_is_closed_only_when_it_is_asked_twice() {
+    let window = Window::new("close-unsaved", &["a", "b"]);
     window.type_in_shown("unsaved");
     let asked = window.shown();
 
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Asked);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Asked);
     assert_eq!(window.shown_name().as_deref(), Some("b"));
     assert_eq!(window.text_of_shown(), "unsaved");
     let said = asked.read().notifications.items().last().cloned().expect("a warning");
     assert_eq!(said.level, Level::Warning);
-    assert_eq!(said.message, "b has 1 unsaved file. Terminate again to discard.");
+    assert_eq!(said.message, "b has 1 unsaved file. Close again to discard.");
 
     // Leaving it and coming back is not asking twice in a row.
     OpenWorkspaces::switch_to(&window.handle(), &window.folder("a"));
     OpenWorkspaces::switch_to(&window.handle(), &window.folder("b"));
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Asked);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Asked);
 
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Switched);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
     assert_eq!(window.shown_name().as_deref(), Some("a"));
     assert_eq!(window.file("b"), "text\n", "what was not saved was let go, as was said");
 }
 
 #[test]
-fn the_only_workspace_with_unsaved_text_asks_before_the_editor_is_closed() {
-    let window = Window::new("quit-unsaved", &["only"]);
+fn the_only_workspace_with_unsaved_text_asks_before_it_is_closed() {
+    let window = Window::new("close-only-unsaved", &["only"]);
     window.type_in_shown("unsaved");
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Asked);
-    assert_eq!(OpenWorkspaces::terminate_shown(&window.handle()), Terminated::Quit);
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Asked);
+    assert_eq!(window.shown_name().as_deref(), Some("only"));
+    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
+    assert_eq!(window.shown_name(), None);
 }
 
 /// A toast shows two lines of about forty letters: more is cut off.
 #[test]
-fn what_is_said_before_terminating_fits_a_toast() {
+fn what_is_said_before_closing_fits_a_toast() {
     let said = OpenWorkspaces::warning("refractor", 12, 3);
-    assert_eq!(said, "refractor has 12 unsaved files, 3 running commands. Terminate again to discard.");
+    assert_eq!(said, "refractor has 12 unsaved files, 3 running commands. Close again to discard.");
     assert!(said.chars().count() <= 80, "{} letters: {said}", said.chars().count());
 }

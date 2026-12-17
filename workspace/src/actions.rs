@@ -12,14 +12,14 @@ use refractor_search::{Match, Pattern};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionId {
     OpenSettings,
-    /// Take the workspace off the screen for the welcome screen. It stays open.
+    /// End the workspace and what runs for it, and show the one shown before it.
     CloseWorkspace,
     /// Open one more folder in the window.
     OpenWorkspace,
-    /// Show another of the open workspaces.
+    /// Show another of the open workspaces, or open a recent folder.
     SwitchWorkspace,
-    /// End the workspace and what runs for it, and close the editor if it is the only one.
-    TerminateWorkspace,
+    /// Open a folder in another instance of the editor.
+    OpenFolderInNewWindow,
     ToggleProblems,
     ProjectProblems,
     ToggleTerminal,
@@ -51,46 +51,42 @@ pub struct Action {
 /// What the actions that take an argument can be given.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Choices {
-    /// The open workspaces that are not shown, the one shown last first.
-    pub others: Vec<PathBuf>,
+    /// The open workspaces that are not shown, the one shown last first, and how each is written.
+    pub others: Vec<(PathBuf, String)>,
     /// The recent folders that are not open, and how each is written.
     pub recent: Vec<(PathBuf, String)>,
 }
 
 impl Choices {
-    /// The choices where `others` are open besides `shown`, and `recent` were opened before, open or not.
+    /// The choices where `others` are open besides `shown`, and `recent` were opened before, open or not. An open
+    /// folder is written as `recent` writes it.
     pub fn of(others: Vec<PathBuf>, shown: Option<&Path>, mut recent: Vec<(PathBuf, String)>) -> Self {
-        recent.retain(|(path, _)| Some(path.as_path()) != shown && !others.contains(path));
-        Self { others, recent }
-    }
-
-    /// The name of each of the others, with the folder it is in where two have one name.
-    fn labels(&self) -> Vec<String> {
-        let name = |path: &Path| {
-            path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        };
-        self.others
-            .iter()
+        let others: Vec<(PathBuf, String)> = others
+            .into_iter()
             .map(|path| {
-                let own = name(path);
-                let shared = self.others.iter().filter(|other| name(other) == own).count() > 1;
-                match path.parent() {
-                    Some(parent) if shared => format!("{own} ({})", parent.display()),
-                    _ => own,
-                }
+                let written = recent
+                    .iter()
+                    .find(|(known, _)| *known == path)
+                    .map_or_else(|| path.display().to_string(), |(_, written)| written.clone());
+                (path, written)
             })
-            .collect()
+            .collect();
+        recent.retain(|(path, _)| {
+            Some(path.as_path()) != shown && !others.iter().any(|(open, _)| open == path)
+        });
+        Self { others, recent }
     }
 }
 
 impl Action {
     const OPEN_WORKSPACE: &'static str = "Open Workspace";
+    const SWITCH_WORKSPACE: &'static str = "Switch Workspace";
+
+    /// What is typed in Run Anything for it to list what can be switched to.
+    pub const SWITCHER: &'static str = ":Switch Workspace ";
 
     /// Every action, in the order they are listed when they fit equally well.
-    pub const ALL: [Action; 17] = [
+    pub const ALL: [Action; 18] = [
         Action {
             id: ActionId::OpenSettings,
             title: Cow::Borrowed("Open Settings"),
@@ -104,14 +100,20 @@ impl Action {
             target: None,
         },
         Action {
+            id: ActionId::SwitchWorkspace,
+            title: Cow::Borrowed(Self::SWITCH_WORKSPACE),
+            detail: Cow::Borrowed("File"),
+            target: None,
+        },
+        Action {
             id: ActionId::OpenWorkspace,
             title: Cow::Borrowed(Self::OPEN_WORKSPACE),
             detail: Cow::Borrowed("File"),
             target: None,
         },
         Action {
-            id: ActionId::TerminateWorkspace,
-            title: Cow::Borrowed("Terminate Workspace"),
+            id: ActionId::OpenFolderInNewWindow,
+            title: Cow::Borrowed("Open Folder in New Window"),
             detail: Cow::Borrowed("File"),
             target: None,
         },
@@ -209,38 +211,33 @@ impl Action {
         Self::list_with(typed, &Choices::default())
     }
 
-    /// [`Self::list`], with the rows that are an action and its argument: `Switch Workspace` and each open workspace.
-    /// The rows of one action stay together, the one with no argument first, so that typing its name and `Return`
-    /// does the plain thing. The recent folders are many, so they are listed only where `typed` is `Open Workspace`
-    /// and a space: then they are all there is, and what follows is looked for in them.
+    /// [`Self::list`], or, where `typed` is `Switch Workspace` (or `Open Workspace`) and a space, what can be
+    /// switched to: the open workspaces, then the folder picker, then the recent folders. What follows the space is
+    /// looked for in them. They are listed only when asked for, for the recent folders are many.
     pub fn list_with(typed: &str, choices: &Choices) -> Vec<(Action, Match)> {
-        if let Some(wanted) = Self::argument_of(typed, Self::OPEN_WORKSPACE) {
+        let wanted = Self::argument_of(typed, Self::SWITCH_WORKSPACE)
+            .or_else(|| Self::argument_of(typed, Self::OPEN_WORKSPACE));
+        if let Some(wanted) = wanted {
             return Self::folders(wanted, choices);
         }
         let pattern = Pattern::new(typed.trim());
-        let fit = |action: Action| {
-            let found = if pattern.is_empty() {
-                Some(Match {
-                    score: 0,
-                    ranges: Vec::new(),
-                })
-            } else {
-                pattern.matches(&action.title)
-            };
-            found.map(|found| (action, found))
-        };
-        let mut families: Vec<Vec<(Action, Match)>> = Vec::with_capacity(Self::ALL.len() + 1);
-        for action in &Self::ALL {
-            families.push(fit(action.clone()).into_iter().collect());
-            if action.id == ActionId::CloseWorkspace {
-                families.push(Self::switches(choices).filter_map(fit).collect());
-            }
-        }
+        let mut found: Vec<(Action, Match)> = Self::ALL
+            .iter()
+            .filter_map(|action| {
+                let found = if pattern.is_empty() {
+                    Some(Match {
+                        score: 0,
+                        ranges: Vec::new(),
+                    })
+                } else {
+                    pattern.matches(&action.title)
+                };
+                found.map(|found| (action.clone(), found))
+            })
+            .collect();
         // A stable sort: the ones that fit equally well stay in the order of the list.
-        families.sort_by_key(|family| {
-            std::cmp::Reverse(family.iter().map(|(_, found)| found.score).max())
-        });
-        families.into_iter().flatten().collect()
+        found.sort_by_key(|(_, found)| std::cmp::Reverse(found.score));
+        found
     }
 
     /// What is typed after `title` and a space, however its letters are cased, or `None` if it is not that.
@@ -249,36 +246,42 @@ impl Action {
         (head.eq_ignore_ascii_case(title) && rest.starts_with(char::is_whitespace)).then(|| rest.trim())
     }
 
-    /// The recent folders that `wanted` fits, by name first and then by path. With nothing wanted they are all
-    /// listed as they were opened, under `Open Workspace` itself, which asks for a folder the way the system does.
+    /// The rows of the switcher that `wanted` fits, by name first and then by path, the open workspaces before the
+    /// recent folders. With nothing wanted they are all listed, with the picker between the two.
     fn folders(wanted: &str, choices: &Choices) -> Vec<(Action, Match)> {
         let unmarked = |score| Match {
             score,
             ranges: Vec::new(),
         };
-        let folders = choices
+        let open = choices
+            .others
+            .iter()
+            .map(|(path, shown)| Self::folder(ActionId::SwitchWorkspace, path, shown));
+        let recent = choices
             .recent
             .iter()
-            .map(|(path, shown)| Self::folder(path, shown));
+            .map(|(path, shown)| Self::folder(ActionId::OpenWorkspace, path, shown));
         if wanted.is_empty() {
-            let open = Self::ALL
+            let picker = Self::ALL
                 .iter()
                 .find(|action| action.id == ActionId::OpenWorkspace)
                 .cloned();
             return open
-                .into_iter()
-                .chain(folders)
+                .chain(picker)
+                .chain(recent)
                 .map(|action| (action, unmarked(0)))
                 .collect();
         }
         let pattern = Pattern::new(wanted);
-        let mut found: Vec<_> = folders
+        let mut found: Vec<_> = open
+            .chain(recent)
             .filter_map(|folder| {
                 let path = folder.written_path();
                 // What was completed to is first, however well the others fit it.
                 let exact = path == wanted;
                 let by_name = pattern.matches(&folder.title);
-                let rank = (exact, by_name.is_some());
+                let is_open = folder.id == ActionId::SwitchWorkspace;
+                let rank = (exact, by_name.is_some(), is_open);
                 let found = match by_name {
                     Some(found) => found,
                     None => unmarked(pattern.matches(&path)?.score),
@@ -294,8 +297,8 @@ impl Action {
             .collect()
     }
 
-    /// The row that opens the folder `target`, written `shown`: its name, with the folder it is in beside it.
-    fn folder(target: &Path, shown: &str) -> Action {
+    /// The row that does `id` to the folder `target`, written `shown`: its name, with the folder it is in beside it.
+    fn folder(id: ActionId, target: &Path, shown: &str) -> Action {
         let written = Path::new(shown);
         let (title, detail) = match (written.file_name(), written.parent()) {
             (Some(name), Some(parent)) => (
@@ -305,7 +308,7 @@ impl Action {
             _ => (shown.to_owned(), String::new()),
         };
         Action {
-            id: ActionId::OpenWorkspace,
+            id,
             title: Cow::Owned(title),
             detail: Cow::Owned(detail),
             target: Some(target.to_path_buf()),
@@ -320,48 +323,20 @@ impl Action {
             .to_string()
     }
 
-    /// The rows of `Switch Workspace`: with no argument where there is only one to switch to, and with each.
-    fn switches(choices: &Choices) -> impl Iterator<Item = Action> {
-        let switch = Action {
-            id: ActionId::SwitchWorkspace,
-            title: Cow::Borrowed("Switch Workspace"),
-            detail: Cow::Borrowed("File"),
-            target: None,
-        };
-        let alone = match choices.others.as_slice() {
-            [only] => Some(Action {
-                target: Some(only.clone()),
-                ..switch.clone()
-            }),
-            _ => None,
-        };
-        let each = choices
-            .labels()
-            .into_iter()
-            .zip(&choices.others)
-            .map(move |(label, path)| switch.with_argument(&label, path));
-        alone.into_iter().chain(each)
+    /// Whether choosing this row lists what it can be given, in place of doing something.
+    pub fn opens_list(&self) -> bool {
+        self.id == ActionId::SwitchWorkspace && self.target.is_none()
     }
 
     /// What `Tab` puts after the prefix for this row.
     pub fn completion(&self) -> String {
         match (self.id, &self.target) {
             // The space after the title is what lists the folders.
-            (ActionId::OpenWorkspace, None) => format!("{} ", self.title),
-            (ActionId::OpenWorkspace, Some(_)) => {
-                format!("{} {}", Self::OPEN_WORKSPACE, self.written_path())
+            (ActionId::OpenWorkspace | ActionId::SwitchWorkspace, None) => format!("{} ", self.title),
+            (ActionId::OpenWorkspace | ActionId::SwitchWorkspace, Some(_)) => {
+                format!("{} {}", Self::SWITCH_WORKSPACE, self.written_path())
             }
             _ => self.title.to_string(),
-        }
-    }
-
-    /// This action with the folder `target` as its argument, written `shown`.
-    fn with_argument(&self, shown: &str, target: &Path) -> Action {
-        Action {
-            id: self.id,
-            title: Cow::Owned(format!("{} {shown}", self.title)),
-            detail: self.detail.clone(),
-            target: Some(target.to_path_buf()),
         }
     }
 }
@@ -387,12 +362,12 @@ pub enum Later {
     CargoCheck,
     /// Open the folder of the action's target, or ask for one, as one more workspace.
     OpenWorkspace,
-    /// Take the workspace off the screen (see [`OpenWorkspaces`](crate::open_workspaces::OpenWorkspaces)).
+    /// Close the workspace (see [`OpenWorkspaces`](crate::open_workspaces::OpenWorkspaces)).
     CloseWorkspace,
     /// Show the workspace of the action's target.
     SwitchWorkspace,
-    /// End the workspace.
-    TerminateWorkspace,
+    /// Ask for a folder and open it in another instance of the editor.
+    OpenFolderInNewWindow,
 }
 
 impl ActionId {
@@ -403,7 +378,7 @@ impl ActionId {
             ActionId::CloseWorkspace => return Later::CloseWorkspace,
             ActionId::OpenWorkspace => return Later::OpenWorkspace,
             ActionId::SwitchWorkspace => return Later::SwitchWorkspace,
-            ActionId::TerminateWorkspace => return Later::TerminateWorkspace,
+            ActionId::OpenFolderInNewWindow => return Later::OpenFolderInNewWindow,
             ActionId::ToggleProblems => space.toggle_problems(),
             // Reading the counts is a few atomics, so it is done here and not left for later.
             ActionId::MemoryUsage => space.notify_info(memory_report(&memory::report())),
@@ -545,7 +520,10 @@ mod tests {
 
     fn choices(others: &[&str], recent: &[(&str, &str)]) -> Choices {
         Choices {
-            others: others.iter().map(std::path::PathBuf::from).collect(),
+            others: others
+                .iter()
+                .map(|path| (std::path::PathBuf::from(path), (*path).to_owned()))
+                .collect(),
             recent: recent
                 .iter()
                 .map(|(path, shown)| (std::path::PathBuf::from(path), (*shown).to_owned()))
@@ -570,53 +548,69 @@ mod tests {
     }
 
     #[test]
-    fn switch_workspace_is_not_listed_with_no_other_workspace() {
-        assert!(rows("switch", &choices(&[], &[])).is_empty());
-        assert_eq!(Action::list("").len(), Action::ALL.len());
+    fn switch_workspace_is_one_row_however_many_are_open() {
+        for open in [&[][..], &["/home/me/ureq"][..], &["/home/me/ureq", "/home/me/aimer"][..]] {
+            let choices = choices(open, &[]);
+            assert_eq!(rows("switch", &choices), [row("Switch Workspace", None)]);
+            assert_eq!(Action::list_with("", &choices).len(), Action::ALL.len());
+        }
     }
 
     #[test]
-    fn with_two_workspaces_switch_workspace_alone_goes_to_the_other() {
-        let two = choices(&["/home/me/ureq"], &[]);
+    fn the_switcher_lists_the_open_workspaces_then_the_picker_then_the_recent_folders() {
+        let made = choices(&["/home/me/ureq", "/home/me/aimer"], &[("/home/me/saltty", "~/saltty")]);
+        let listed = Action::list_with("switch workspace ", &made);
+        let found: Vec<_> = listed
+            .iter()
+            .map(|(action, _)| (action.id, action.title.as_ref()))
+            .collect();
         assert_eq!(
-            rows("switch workspace", &two),
+            found,
             [
-                row("Switch Workspace", Some("/home/me/ureq")),
-                row("Switch Workspace ureq", Some("/home/me/ureq")),
-            ]
-        );
-    }
-
-    #[test]
-    fn with_more_workspaces_each_is_a_completion_in_the_order_they_were_shown() {
-        let three = choices(&["/home/me/ureq", "/home/me/aimer"], &[]);
-        assert_eq!(
-            rows("switch", &three),
-            [
-                row("Switch Workspace ureq", Some("/home/me/ureq")),
-                row("Switch Workspace aimer", Some("/home/me/aimer")),
-            ]
-        );
-        assert_eq!(
-            rows("switch workspace aim", &three),
-            [row("Switch Workspace aimer", Some("/home/me/aimer"))]
-        );
-        assert!(
-            rows("", &three).iter().any(|(title, _)| title == "Switch Workspace ureq"),
-            "nothing typed lists them too: they are few"
+                (ActionId::SwitchWorkspace, "ureq"),
+                (ActionId::SwitchWorkspace, "aimer"),
+                (ActionId::OpenWorkspace, "Open Workspace"),
+                (ActionId::OpenWorkspace, "saltty"),
+            ],
+            "the one shown last is first, so that Return goes back to it"
         );
     }
 
     #[test]
-    fn two_folders_of_one_name_are_told_apart_by_the_folder_they_are_in() {
-        let same = choices(&["/a/ureq", "/b/ureq"], &[]);
+    fn the_switcher_looks_for_what_is_typed_and_puts_the_open_workspaces_first() {
+        let made = choices(&["/home/me/aimer_web"], &[("/home/me/aimer", "~/aimer")]);
         assert_eq!(
-            rows("switch", &same),
+            rows("switch workspace aim", &made),
             [
-                row("Switch Workspace ureq (/a)", Some("/a/ureq")),
-                row("Switch Workspace ureq (/b)", Some("/b/ureq")),
+                row("aimer_web", Some("/home/me/aimer_web")),
+                row("aimer", Some("/home/me/aimer")),
             ]
         );
+        assert!(rows("switch workspace zzzz", &made).is_empty());
+        for (action, _) in Action::list_with("switch workspace ", &made) {
+            if action.target.is_some() {
+                let completed = action.completion();
+                assert_eq!(Action::list_with(&completed, &made)[0].0.target, action.target, "{completed}");
+            }
+        }
+    }
+
+    #[test]
+    fn choosing_switch_workspace_with_no_folder_asks_for_the_list() {
+        let switch = &Action::list("switch workspace")[0].0;
+        assert!(switch.opens_list());
+        assert_eq!(switch.completion(), "Switch Workspace ");
+        let made = choices(&["/home/me/ureq"], &[]);
+        assert!(!Action::list_with("switch workspace ", &made)[0].0.opens_list());
+    }
+
+    #[test]
+    fn a_folder_is_opened_in_a_new_window_by_an_action_of_its_own() {
+        let found = Action::list("open folder in new");
+        assert_eq!(found[0].0.id, ActionId::OpenFolderInNewWindow);
+        let dir = Scratch::new("run-new-window");
+        let mut space = Workspace::new(dir.0.clone());
+        assert_eq!(ActionId::OpenFolderInNewWindow.run(&mut space), Later::OpenFolderInNewWindow);
     }
 
     /// The title of each row and what is written dimmed at its end.
@@ -667,7 +661,7 @@ mod tests {
             ],
         );
         let listed = Action::list_with("open workspace ", &recent);
-        assert_eq!(listed[0].0.completion(), "Open Workspace ");
+        assert_eq!(listed[0].0.completion(), "Open Workspace ", "the picker row lists the folders again");
         for (action, _) in &listed[1..] {
             let completed = action.completion();
             assert_eq!(Action::list_with(&completed, &recent)[0].0.target, action.target, "{completed}");
@@ -675,17 +669,19 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_is_open_or_shown_is_not_offered_to_be_opened() {
+    fn an_open_folder_is_offered_once_to_be_switched_to_and_the_shown_one_not_at_all() {
         // `recent` of the choices is what is not open: see `Choices::of`.
         let open = [std::path::PathBuf::from("/home/me/ureq")];
         let recent = vec![
+            (std::path::PathBuf::from("/home/me/shown"), "~/shown".to_owned()),
             (open[0].clone(), "~/ureq".to_owned()),
             (std::path::PathBuf::from("/home/me/aimer"), "~/aimer".to_owned()),
         ];
         let made = Choices::of(open.to_vec(), Some(std::path::Path::new("/home/me/shown")), recent);
         assert_eq!(
-            rows("open workspace ", &made),
-            [row("Open Workspace", None), row("aimer", Some("/home/me/aimer"))]
+            written("switch workspace ", &made),
+            [said("ureq", "~"), said("Open Workspace", "File"), said("aimer", "~")],
+            "an open folder is written as a recent one is"
         );
     }
 
@@ -715,7 +711,6 @@ mod tests {
             (ActionId::OpenWorkspace, Later::OpenWorkspace),
             (ActionId::CloseWorkspace, Later::CloseWorkspace),
             (ActionId::SwitchWorkspace, Later::SwitchWorkspace),
-            (ActionId::TerminateWorkspace, Later::TerminateWorkspace),
         ] {
             assert_eq!(action.run(&mut space), later, "it is the window's to do");
             assert!(space.has_workspace);

@@ -380,7 +380,7 @@ impl State<SearchPopup> for SearchPopupState {
                 .height(height)
                 .box_child(
                     Scrollable::new()
-                        
+                        .no_scroll_bounce()
                         .controller(this.scroll.clone())
                         .vertical_scroll_bar(None)
                         .child(

@@ -1,6 +1,7 @@
 //! A file open in the editor: its text, its caret, its syntax, and whether it has changed.
 
-use std::cell::{Cell, RefCell};
+use std::any::Any;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -109,6 +110,8 @@ pub struct Document {
     stamp: Cell<Option<Stamp>>,
     /// Whether the text is being replaced by what the file says, in which time the document is not said to be changed.
     reloading: Rc<Cell<bool>>,
+    /// See [`Document::kept_by_view`].
+    kept_by_view: OnceCell<Rc<dyn Any>>,
     /// Keeps `dirty` following the controller for as long as the document is open.
     _listener: ControllerListener,
 }
@@ -153,6 +156,18 @@ impl Document {
         Ok(Self::from_parts(
             id, path, false, true, controller, saved, false, notify,
         ))
+    }
+
+    /// What the view of the document keeps from one time the document is shown to the next, made by the first that
+    /// asks. The document does not know what it is: it lives and goes with the document.
+    ///
+    /// # Panics
+    ///
+    /// Panics if it is asked for as another type than the first time: a document has one kind of view.
+    pub fn kept_by_view<T: Default + 'static>(&self) -> Rc<T> {
+        let kept = Rc::clone(self.kept_by_view.get_or_init(|| Rc::new(T::default())));
+        kept.downcast()
+            .expect("a document is asked for what one kind of view keeps")
     }
 
     /// Whether this is a picture that is shown and not edited; see [`Document::open_image`].
@@ -276,6 +291,7 @@ impl Document {
             stamp: Cell::new(Stamp::of(path)),
             reloading,
             _listener: listener,
+            kept_by_view: OnceCell::new(),
         })
     }
 
@@ -754,6 +770,22 @@ mod tests {
             Language::PlainText,
             "a file called rs has no extension"
         );
+    }
+
+    #[test]
+    fn what_a_view_keeps_is_there_for_the_same_document_and_not_for_another() {
+        #[derive(Default)]
+        struct Kept(Cell<u32>);
+        let scratch = Scratch::new("kept-by-view");
+        let path = scratch.file("a.txt", "");
+        let first = Document::open(1, &path, Rc::new(|| {})).expect("the file opens");
+        let second = Document::open(2, &path, Rc::new(|| {})).expect("the file opens");
+        first.kept_by_view::<Kept>().0.set(7);
+        assert_eq!(first.kept_by_view::<Kept>().0.get(), 7);
+        assert_eq!(second.kept_by_view::<Kept>().0.get(), 0);
+        let kept = Rc::downgrade(&first.kept_by_view::<Kept>());
+        drop(first);
+        assert!(kept.upgrade().is_none(), "it goes with the document");
     }
 
     #[test]

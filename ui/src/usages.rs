@@ -5,6 +5,7 @@
 //! when the server has finished loading the project. What is in view is a lookup, line by line; what is asked of the server,
 //! and the files that are read for the list, is not done while drawing.
 
+use crate::pane_answers::Kept;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -350,7 +351,7 @@ struct Context {
 }
 
 /// The lenses of a file, and the lines they are on.
-struct Loaded {
+pub(crate) struct Loaded {
     lenses: Vec<Lens>,
     /// The line of each lens that has a label, to the lens.
     lines: HashMap<usize, usize>,
@@ -382,7 +383,7 @@ impl Loaded {
 #[derive(Default)]
 pub struct Usages {
     context: RefCell<Option<Context>>,
-    loaded: RefCell<Option<Rc<Loaded>>>,
+    loaded: Kept<Rc<Loaded>>,
     /// The labels that were made, for each lens, so that drawing asks for none anew.
     labels: RefCell<HashMap<usize, Rc<LineLabel>>>,
     list: RefCell<Option<Rc<UsageList>>>,
@@ -415,6 +416,14 @@ pub struct Usages {
 }
 
 impl Usages {
+    /// A cell for a pane of a document that was shown before: it has what the server said then.
+    pub(crate) fn resume(loaded: Kept<Rc<Loaded>>) -> Self {
+        Self {
+            loaded,
+            ..Self::default()
+        }
+    }
+
     /// How long after the text settles the lenses are asked for again.
     pub const EDIT_DELAY: Duration = Duration::from_millis(800);
     /// How long after a pane is shown, or the server is idle, they are asked for.

@@ -160,9 +160,6 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
             windows: ProviderHandle::<OpenWorkspaces>::of(ctx),
             settings: ProviderHandle::<Settings>::of(ctx),
         };
-        // What is open in the window, to say so on its row and to go back to it.
-        let running = ctx.select::<OpenWorkspaces, Vec<PathBuf>>(|open| open.others());
-
         // Header row: "Workspaces" on the left, optional search field + search toggle on the right.
         let mut header_items: Vec<AnyWidget> = vec![
             Text::new("Workspaces")
@@ -362,7 +359,6 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                         entry.name.clone(),
                         entry.display_path.clone(),
                         selected,
-                        running.contains(&entry.path),
                         theme,
                         move || {
                             opener.open(open_path.clone());
@@ -424,9 +420,6 @@ impl State<WorkspacesScreen> for WorkspacesScreenState {
                         state.toggle_clone();
                     } else if state.search_open {
                         state.toggle_search();
-                    } else if let Some(folder) = opener.windows.read().others().first() {
-                        // Back to the workspace that was closed last.
-                        OpenWorkspaces::switch_to(&opener.windows, folder);
                     }
                 });
             })
@@ -500,8 +493,6 @@ struct WorkspaceRow {
     name: String,
     display_path: String,
     selected: bool,
-    /// Whether the folder is open in the window.
-    open: bool,
     theme: CodeTheme,
     on_open: std::rc::Rc<dyn Fn()>,
     on_remove: std::rc::Rc<dyn Fn()>,
@@ -512,7 +503,6 @@ impl WorkspaceRow {
         name: String,
         display_path: String,
         selected: bool,
-        open: bool,
         theme: CodeTheme,
         on_open: impl Fn() + 'static,
         on_remove: impl Fn() + 'static,
@@ -521,7 +511,6 @@ impl WorkspaceRow {
             name,
             display_path,
             selected,
-            open,
             theme,
             on_open: std::rc::Rc::new(on_open),
             on_remove: std::rc::Rc::new(on_remove),
@@ -533,7 +522,6 @@ struct WorkspaceRowState {
     name: String,
     display_path: String,
     selected: bool,
-    open: bool,
     theme: CodeTheme,
     on_open: std::rc::Rc<dyn Fn()>,
     on_remove: std::rc::Rc<dyn Fn()>,
@@ -546,7 +534,6 @@ impl State<WorkspaceRow> for WorkspaceRowState {
             name: widget.name,
             display_path: widget.display_path,
             selected: widget.selected,
-            open: widget.open,
             theme: widget.theme,
             on_open: widget.on_open,
             on_remove: widget.on_remove,
@@ -558,7 +545,6 @@ impl State<WorkspaceRow> for WorkspaceRowState {
         self.name = new.name;
         self.display_path = new.display_path;
         self.selected = new.selected;
-        self.open = new.open;
         self.theme = new.theme;
         self.on_open = new.on_open;
         self.on_remove = new.on_remove;
@@ -605,16 +591,12 @@ impl State<WorkspaceRow> for WorkspaceRowState {
                                 SizedBox::new()
                                     .width(Dimension::Percent(100.0))
                                     .child(
-                                        Text::new(if this.open {
-                                            format!("{}  \u{b7}  open", this.name)
-                                        } else {
-                                            this.name.clone()
-                                        })
+                                        Text::new(this.name.clone())
                                         .text_style(
                                             fonts::ui()
                                                 .font_size(12)
                                                 .font_weight(FontWeight::Bold)
-                                                .color(if this.open { theme.marker } else { theme.text })
+                                                .color(theme.text)
                                                 .text_overflow(TextOverflow::Ellipsis),
                                         ),
                                     )

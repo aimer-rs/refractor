@@ -343,7 +343,7 @@ impl Lsp {
         self.let_go(|core| core.set_root(root.clone()));
     }
 
-    /// Stops every server and forgets the open files, so that none is run again: for a workspace that is terminated.
+    /// Stops every server and forgets the open files, so that none is run again: for a workspace that is closed.
     /// What waited on a server is given nothing.
     pub fn shutdown(&self) {
         self.shared.listeners.borrow_mut().clear();

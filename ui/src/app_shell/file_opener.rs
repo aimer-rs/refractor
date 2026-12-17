@@ -5,6 +5,7 @@ use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::workspace::{notifier, refresh_status};
 use aimer::dnd::{DragTargetState, DropZone};
 use aimer::events::file_open::{self, FileGuard};
+use aimer::file_picker::FilePicker;
 use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, State, StateView, StatefulWidget,
     StatelessWidget, Venus, Widget,
@@ -132,21 +133,41 @@ enum FolderAction {
     Keep,
     /// It becomes the folder of this window.
     Adopt,
-    /// It is another folder: it gets a window of its own.
-    NewWindow,
+    /// It is another folder: it is opened as one more workspace of this window, or shown if it is open.
+    Open,
 }
 
 /// Decides what a dropped `folder` means for a window showing `current`. The folder that launches the
-/// app (`launching`) arrives after the window chose its starting folder, so it is adopted, not given a
-/// second window.
+/// app (`launching`) arrives after the window chose its starting folder, so it takes its place, and is not
+/// opened beside it.
 fn folder_action(current: &Path, folder: &Path, launching: bool) -> FolderAction {
     if current == folder {
         FolderAction::Keep
     } else if launching {
         FolderAction::Adopt
     } else {
-        FolderAction::NewWindow
+        FolderAction::Open
     }
+}
+
+/// Asks for a folder and starts another instance of the editor on it, which is how a folder is opened in a window of
+/// its own. Does nothing when the picker is dismissed or there is no runtime.
+pub(crate) fn pick_folder_for_new_window() {
+    let Some(venus) = Venus::current() else {
+        return;
+    };
+    venus.spawn(async move {
+        if let Ok(Some(picked)) = FilePicker::new()
+            .title("Open Folder in New Window")
+            .folder(true)
+            .pick_one()
+            .await
+            && let Some(folder) = picked.path()
+            && !open_new_window(folder)
+        {
+            aimer::console::warn!("Could not start the editor on {}", folder.display());
+        }
+    });
 }
 
 /// Starts another instance of the app on `folder`; `Workspace::initial` reads it as its first argument.
@@ -179,8 +200,7 @@ impl Accept {
     }
 }
 
-/// Opens what `paths` hold: a folder becomes the workspace of the window, or gets a window of its own when another folder
-/// is already shown, unless it is open here, and then it is shown. A file that `accept` takes opens in a tab of the shown
+/// Opens what `paths` hold: a folder becomes a workspace of the window, or is shown if it is one already. A file that `accept` takes opens in a tab of the shown
 /// workspace. Returns whether any was taken. A path that is neither is left for whatever else may take it.
 fn open(
     windows: &ProviderHandle<OpenWorkspaces>,
@@ -207,9 +227,8 @@ fn open(
                         OpenWorkspaces::replace_shown(windows, &settings.read(), path.clone());
                         taken = true;
                     }
-                    FolderAction::NewWindow => {
-                        let folder = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                        taken |= OpenWorkspaces::switch_to(windows, &folder) || open_new_window(path);
+                    FolderAction::Open => {
+                        taken |= OpenWorkspaces::open(windows, &settings.read(), path.clone()).is_some();
                     }
                 }
             }
@@ -242,13 +261,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn another_folder_gets_a_window_unless_it_launches_the_app() {
+    fn another_folder_is_opened_in_the_window_and_takes_the_place_of_the_first_when_it_launches_the_app() {
         let here = Path::new("/work/a");
         assert_eq!(folder_action(here, here, false), FolderAction::Keep);
         assert_eq!(folder_action(here, here, true), FolderAction::Keep);
         assert_eq!(
             folder_action(here, Path::new("/work/b"), false),
-            FolderAction::NewWindow
+            FolderAction::Open
         );
         assert_eq!(
             folder_action(here, Path::new("/work/b"), true),

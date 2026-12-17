@@ -1,5 +1,6 @@
 //! The Git tool panel in the left sidebar (`CmdOrCtrl+2`), modeled after IntelliJ IDEA's Commit & Push tool window.
 
+use super::folder_key::folder_key;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -623,6 +624,7 @@ fn sections(
     theme: CodeTheme,
 ) -> impl Widget + use<> {
     let mut items: Vec<AnyWidget> = Vec::new();
+    let scroll_key = folder_key("refractor-panel-changes", &store.read().root);
 
     if !listed.conflicts.is_empty() {
         items.push(
@@ -704,7 +706,7 @@ fn sections(
     }
 
     Scrollable::new()
-        .key("refractor-panel-changes-scrollable")
+        .key(scroll_key)
         .scroll_behavior(ScrollBehavior::no_bounce())
         .vertical_scroll_bar(None)
         .child(

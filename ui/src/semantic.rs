@@ -8,6 +8,7 @@
 
 mod scheme;
 
+use crate::pane_answers::Kept;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -154,7 +155,7 @@ fn overlaid(base: Vec<StyledRange>, tokens: &[Styled], styles: &[SpanStyle]) -> 
 pub struct Semantic {
     context: RefCell<Option<Context>>,
     /// The last answer of the server.
-    loaded: RefCell<Option<SemanticTokens>>,
+    loaded: Kept<SemanticTokens>,
     /// What was made of `loaded` for a mode.
     resolved: RefCell<Option<Rc<Resolved>>>,
     /// The tokens as they are in the text that was last highlighted, which is moved over the edits once for each text.
@@ -181,6 +182,14 @@ struct Context {
 }
 
 impl Semantic {
+    /// A cell for a pane of a document that was shown before: it has what the server said then.
+    pub(crate) fn resume(loaded: Kept<SemanticTokens>) -> Self {
+        Self {
+            loaded,
+            ..Self::default()
+        }
+    }
+
     /// How long after the text settles the tokens are asked for again: they are moved over what is typed in the meantime.
     pub const EDIT_DELAY: Duration = Duration::from_millis(400);
     /// How long after a pane is shown, or the server is idle, or it says that its tokens are not as they were, they are asked for.

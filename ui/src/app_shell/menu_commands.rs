@@ -1,3 +1,5 @@
+use crate::screen::editor::run_anything_layer::RunAnythingLayer;
+use refractor_workspace::actions::Action;
 use refractor_base::settings::Settings;
 use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::tab_menu::Action as TabAction;
@@ -33,6 +35,9 @@ impl AimerKeyChord {
 
     /// The chord of `File > Close Workspace`.
     const CLOSE_WORKSPACE_CHORD: &str = "CmdOrCtrl+Shift+W";
+
+    /// The chord of `File > Switch Workspace…`, which the editor binds as well.
+    const SWITCH_WORKSPACE_CHORD: &str = RunAnythingLayer::SWITCH_CHORD;
 
     /// The chord of `File > Copy Path`.
     const COPY_PATH_CHORD: &str = TreeAction::CopyPath.chord().expect("chord");
@@ -115,6 +120,7 @@ enum NavAction {
     FocusFileTree,
     ToggleTerminal,
     CloseWorkspace,
+    SwitchWorkspace,
     PreviousTab,
     NextTab,
     CloseTab,
@@ -170,6 +176,16 @@ pub fn install() {
                         "Open Folder\u{2026}",
                         AimerKeyChord::OPEN_FOLDER_CHORD,
                         || pick(true),
+                    )
+                    .item_with(
+                        "Open Folder in New Window\u{2026}",
+                        None,
+                        crate::app_shell::pick_folder_for_new_window,
+                    )
+                    .item(
+                        "Switch Workspace\u{2026}",
+                        AimerKeyChord::SWITCH_WORKSPACE_CHORD,
+                        || dispatch_nav_action(NavAction::SwitchWorkspace),
                     )
                     .item(
                         "Close Workspace",
@@ -281,8 +297,8 @@ pub fn install() {
 }
 
 /// What `File > Open…` and `File > Open Folder…` do: show the system's picker, for files or for a folder, and
-/// hand what is chosen to the same handler that takes what is dropped on the app's icon (a folder other than
-/// the open one gets its own window). Does nothing when the picker is dismissed or there is no runtime.
+/// hand what is chosen to the same handler that takes what is dropped on the app's icon (a folder becomes
+/// one more workspace of the window). Does nothing when the picker is dismissed or there is no runtime.
 fn pick(folder: bool) {
     let Some(venus) = Venus::current() else {
         return;
@@ -536,6 +552,11 @@ impl State<MenuCommands> for MenuCommandsState {
                         OpenWorkspaces::close_shown(&windows);
                     }
                 }
+                NavAction::SwitchWorkspace => {
+                    // Not while the store is read: what opens the popup reads it.
+                    let launcher = nav_store.read().run_launcher();
+                    launcher.launch(Action::SWITCHER.to_owned());
+                }
                 NavAction::PreviousTab => nav_store.update(|space| space.step_tab(-1)),
                 NavAction::NextTab => nav_store.update(|space| space.step_tab(1)),
                 NavAction::CloseTab => nav_store.update(|space| space.close_active_tab()),
@@ -623,6 +644,8 @@ mod tests {
             AimerKeyChord::NEW_FOLDER_CHORD,
             AimerKeyChord::OPEN_CHORD,
             AimerKeyChord::OPEN_FOLDER_CHORD,
+            AimerKeyChord::SWITCH_WORKSPACE_CHORD,
+            AimerKeyChord::CLOSE_WORKSPACE_CHORD,
             AimerKeyChord::COPY_PATH_CHORD,
             AimerKeyChord::SHOW_IN_FILE_MANAGER_CHORD,
             AimerKeyChord::RENAME_CHORD,
@@ -755,6 +778,8 @@ mod tests {
                     "New Folder",
                     "Open\u{2026}",
                     "Open Folder\u{2026}",
+                    "Open Folder in New Window\u{2026}",
+                    "Switch Workspace\u{2026}",
                     "Close Workspace",
                     "Copy Path",
                     TreeAction::ShowInFileManager.label(mac),

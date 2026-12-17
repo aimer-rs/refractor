@@ -358,6 +358,16 @@ impl RunAnythingPopupState {
         });
     }
 
+    /// Where the chosen row is one that lists what it can be given, types what lists it, and says that it did.
+    fn list_chosen(&mut self) -> bool {
+        if !self.chosen().is_some_and(Action::opens_list) {
+            return false;
+        }
+        self.type_text(Action::SWITCHER);
+        self.focus.request_focus();
+        true
+    }
+
     /// Moves the choice by `delta` rows, round the ends of the list.
     fn step_selection(&mut self, delta: isize) {
         self.move_selection(delta, false);
@@ -687,7 +697,9 @@ impl State<RunAnythingPopup> for RunAnythingPopupState {
                     let settings = settings;
                     let on_close = Rc::clone(&on_close);
                     updater.set_state(move |state| {
-                        if let Some(action) = state.chosen().cloned() {
+                        if state.list_chosen() {
+                            // The popup stays, for what is to be chosen from the list.
+                        } else if let Some(action) = state.chosen().cloned() {
                             // Shut first: what an action does can rebuild what the popup is part of.
                             on_close();
                             run_action::run(&store, &settings, windows, &action);
@@ -902,14 +914,19 @@ impl RunAnythingPopupState {
                     .map(|(idx, (action, found))| {
                         let run_close = Rc::clone(&on_close);
                         let chosen = action.clone();
-                        // A folder to open is a thing to act on, not an action, and is drawn as one.
+                        // A folder to go to is a thing to act on, not an action, and is drawn as one.
+                        let folder_in = || {
+                            shortened_start(&action.detail, RunAnythingPopup::MAX_DETAIL_CHARS)
+                        };
                         let (glyph, detail) = match (action.id, &action.target) {
-                            (ActionId::OpenWorkspace, Some(_)) => (
-                                CommandIcon::Folder,
-                                shortened_start(&action.detail, RunAnythingPopup::MAX_DETAIL_CHARS),
-                            ),
+                            (ActionId::OpenWorkspace, Some(_)) => (CommandIcon::Folder, folder_in()),
+                            (ActionId::SwitchWorkspace, Some(_)) => {
+                                (CommandIcon::Folder, format!("open \u{b7} {}", folder_in()))
+                            }
                             _ => (CommandIcon::Action, action.detail.to_string()),
                         };
+                        let updater = this.updater();
+                        let row = idx;
                         command_row_widget(
                             glyph,
                             action.title.to_string(),
@@ -919,8 +936,15 @@ impl RunAnythingPopupState {
                             this.selected == Some(idx),
                             theme,
                             move || {
-                                run_close();
-                                run_action::run(&store, &settings, windows, &chosen);
+                                if chosen.opens_list() {
+                                    updater.set_state(move |state| {
+                                        state.selected = Some(row);
+                                        state.list_chosen();
+                                    });
+                                } else {
+                                    run_close();
+                                    run_action::run(&store, &settings, windows, &chosen);
+                                }
                             },
                         )
                         .boxed()
@@ -1401,9 +1425,26 @@ mod tests {
 
         state.step_selection(1);
         state.complete_selected();
-        assert_eq!(state.query, ":Open Workspace ~/aimer");
+        assert_eq!(state.query, ":Switch Workspace ~/aimer");
         assert_eq!(titles(&state), ["aimer"]);
         assert_eq!(state.chosen().and_then(|action| action.target.as_deref()), Some(std::path::Path::new("/home/me/aimer")));
+    }
+
+    #[test]
+    fn choosing_switch_workspace_lists_what_can_be_switched_to_and_does_nothing_else() {
+        let mut state = opened(":");
+        state.choices = Choices {
+            others: vec![(PathBuf::from("/home/me/ureq"), "~/ureq".to_owned())],
+            recent: Vec::new(),
+        };
+        state.refresh_entries(":switch".to_owned());
+        assert!(state.list_chosen(), "it is a list to choose from, and not a thing to do");
+        assert_eq!(state.query, Action::SWITCHER);
+        assert_eq!(state.controller.value().text(), Action::SWITCHER);
+        assert_eq!(titles(&state), ["ureq", "Open Workspace"]);
+        assert_eq!(state.selected, Some(0), "Return goes back to the one shown last");
+        assert!(!state.list_chosen(), "a folder of the list is a thing to do");
+        assert_eq!(state.query, Action::SWITCHER);
     }
 
     #[test]

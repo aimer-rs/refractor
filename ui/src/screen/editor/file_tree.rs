@@ -1,3 +1,4 @@
+use super::folder_key::folder_key;
 use super::context_menu::show_tree_menu;
 use super::file_row::{FileRow, HEIGHT as ROW_HEIGHT};
 use super::tree_drag::{DraggedEntries, accept_drop, accept_files};
@@ -88,6 +89,7 @@ impl State<FileTree> for FileTreeState {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
         let focus = store.read().tree_focus();
+        let scroll_key = folder_key("refractor-panel-filetree", &store.read().root);
         // The rows are made when the folder changes, and shared: this is a handle to them.
         let rows = ctx.select::<Workspace, Rc<Vec<Row>>>(|space| space.rows());
         let top_pad = if rows.is_empty() { 8 } else { 2 };
@@ -195,7 +197,7 @@ impl State<FileTree> for FileTreeState {
             .add_child(below_header)
             .add_child(
                 Scrollable::new()
-                    .key("refractor-panel-filetree-scrollable")
+                    .key(scroll_key.clone())
                     .controller(this.scroll.clone())
                     .vertical_scroll_bar(None)
                     .scroll_behavior(ScrollBehavior::no_bounce())

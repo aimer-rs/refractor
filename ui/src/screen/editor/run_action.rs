@@ -2,7 +2,7 @@
 
 use refractor_base::settings::Settings;
 use refractor_workspace::actions::{Action, Later, install_shell_script};
-use refractor_workspace::open_workspaces::{OpenWorkspaces, Terminated};
+use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::workspace::{
     Workspace, begin_loading, finish_loading, open_git_commit, open_git_push, refresh_status,
     run_cargo_check,
@@ -28,6 +28,7 @@ pub fn run(
         }
         Later::CloseWorkspace => {
             if let Some(windows) = windows {
+                // What would be lost is said by the workspace, and choosing it again does it.
                 OpenWorkspaces::close_shown(&windows);
             }
         }
@@ -38,13 +39,7 @@ pub fn run(
                 OpenWorkspaces::switch_to(&windows, folder);
             }
         }
-        Later::TerminateWorkspace => {
-            if let Some(windows) = windows
-                && OpenWorkspaces::terminate_shown(&windows) == Terminated::Quit
-            {
-                aimer::quiver::windows::quit();
-            }
-        }
+        Later::OpenFolderInNewWindow => crate::app_shell::pick_folder_for_new_window(),
         Later::Nothing => {}
         Later::Save => super::save_active(store),
         Later::Reload => refresh_status(store),

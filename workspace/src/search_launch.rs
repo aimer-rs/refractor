@@ -1,4 +1,4 @@
-//! How something that is not the search asks for it to be opened, with what is typed in it.
+//! How something that is not the search, or Run Anything, asks for it to be opened, with what is typed in it.
 
 use std::cell::RefCell;
 use std::rc::Rc;

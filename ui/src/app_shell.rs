@@ -3,6 +3,8 @@ pub mod menu_commands;
 mod workspace_host;
 mod workspace_screen;
 
+pub(crate) use self::file_opener::pick_folder_for_new_window;
+
 use self::file_opener::FileOpener;
 use self::workspace_host::WorkspaceHost;
 use self::workspace_screen::WorkspaceScreen;

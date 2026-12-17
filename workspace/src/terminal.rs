@@ -34,7 +34,7 @@ impl TerminalStore {
         Self::default()
     }
 
-    /// Tells every shell to end: for a workspace that is terminated.
+    /// Tells every shell to end: for a workspace that is closed.
     pub fn hang_up_all(&self) {
         for tab in &self.tabs {
             tab.session.hang_up();

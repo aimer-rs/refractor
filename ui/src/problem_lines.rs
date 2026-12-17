@@ -5,6 +5,7 @@
 //! said last is kept, with the text it is of, and the area moves it over the edits made since, so that a line stays under its
 //! word while it is typed beside, and is replaced when the server has said what is wrong with the new text.
 
+use crate::pane_answers::Kept;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -70,7 +71,7 @@ pub struct Found {
 }
 
 /// What the server said, and the text it said it about.
-struct Loaded {
+pub(crate) struct Loaded {
     marks: Vec<Mark>,
     text: TextSnapshot,
     /// The problems of `marks` that are about several places.
@@ -103,7 +104,7 @@ struct Context {
 #[derive(Default)]
 pub struct ProblemLines {
     context: RefCell<Option<Context>>,
-    loaded: RefCell<Option<Loaded>>,
+    loaded: Kept<Loaded>,
     /// What was made of `loaded` for the colors it has, so that a build that changes nothing does not make it again.
     built: RefCell<Option<Underlines>>,
     listening: std::cell::Cell<bool>,
@@ -126,6 +127,14 @@ pub struct ProblemLines {
 }
 
 impl ProblemLines {
+    /// A cell for a pane of a document that was shown before: it has what the server said then.
+    pub(crate) fn resume(loaded: Kept<Loaded>) -> Self {
+        Self {
+            loaded,
+            ..Self::default()
+        }
+    }
+
     /// The most lines a file has: one with more has the worst of them.
     pub const MOST: usize = 1000;
 
