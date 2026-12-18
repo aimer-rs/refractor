@@ -44,6 +44,8 @@ pub struct Tab {
     settings: bool,
     /// Whether the tab is the diff viewer and not a file.
     diff: bool,
+    /// Whether the tab is the game of Sudoku and not a file.
+    sudoku: bool,
     /// Tab bar edge auto-scroller started when a tab drag begins.
     auto_scroll: Option<Rc<TabAutoScroll>>,
 }
@@ -72,6 +74,7 @@ impl Tab {
             pinned,
             settings: false,
             diff: false,
+            sudoku: false,
             auto_scroll: Some(auto_scroll),
         }
     }
@@ -87,6 +90,23 @@ impl Tab {
             pinned: false,
             settings: true,
             diff: false,
+            sudoku: false,
+            auto_scroll: None,
+        }
+    }
+
+    /// The tab of the game of Sudoku, which is not a file.
+    pub fn sudoku(active: bool) -> Self {
+        Self {
+            id: Workspace::SUDOKU_TAB,
+            index: 0,
+            name: "Sudoku".to_string(),
+            path: PathBuf::new(),
+            active,
+            pinned: false,
+            settings: false,
+            diff: false,
+            sudoku: true,
             auto_scroll: None,
         }
     }
@@ -102,6 +122,7 @@ impl Tab {
             pinned: false,
             settings: false,
             diff: true,
+            sudoku: false,
             auto_scroll: None,
         }
     }
@@ -133,7 +154,8 @@ impl StatelessWidget for Tab {
         let label = name.clone();
         let settings = self.settings;
         let diff = self.diff;
-        let special = settings || diff;
+        let sudoku = self.sudoku;
+        let special = settings || diff || sudoku;
         let auto_scroll = self.auto_scroll.clone();
         // A dot while there are changes, which turns into the cross (or unpin for pinned tabs) under the pointer;
         // a pin icon when pinned (pressing it unpins), or the cross otherwise.
@@ -167,6 +189,8 @@ impl StatelessWidget for Tab {
                 icon(Icons::SETTINGS, 15, color).notype()
             } else if diff {
                 icon(Icons::GIT_COMPARE_ARROWS, 15, color).notype()
+            } else if sudoku {
+                icon(Icons::GRID_3X3, 15, color).notype()
             } else {
                 material(file_icon(&label), 16).notype()
             };

@@ -47,6 +47,9 @@ impl AimerKeyChord {
         .chord()
         .expect("chord");
 
+    /// The chord of `File > Show Ignored Files`.
+    const SHOW_IGNORED_CHORD: &str = TreeAction::ShowIgnored.chord().expect("chord");
+
     /// The chord of `File > Rename…`.
     const RENAME_CHORD: &str = TreeAction::Rename.chord().expect("chord");
 
@@ -202,6 +205,11 @@ pub fn install() {
                         TreeAction::ShowInFileManager.label(mac),
                         AimerKeyChord::SHOW_IN_FILE_MANAGER_CHORD,
                         || dispatch_tree_action(TreeAction::ShowInFileManager),
+                    )
+                    .item(
+                        TreeAction::ShowIgnored.label(mac),
+                        AimerKeyChord::SHOW_IGNORED_CHORD,
+                        || dispatch_tree_action(TreeAction::ShowIgnored),
                     )
                     .separator()
                     .item(
@@ -783,6 +791,7 @@ mod tests {
                     "Close Workspace",
                     "Copy Path",
                     TreeAction::ShowInFileManager.label(mac),
+                    "Show Ignored Files",
                     "Rename\u{2026}",
                     "Delete",
                 ]
@@ -902,6 +911,7 @@ mod tests {
                 AimerKeyChord::SHOW_IN_FILE_MANAGER_CHORD,
                 TreeAction::ShowInFileManager,
             ),
+            (AimerKeyChord::SHOW_IGNORED_CHORD, TreeAction::ShowIgnored),
             (AimerKeyChord::RENAME_CHORD, TreeAction::Rename),
             (AimerKeyChord::DELETE_CHORD, TreeAction::Delete),
         ] {

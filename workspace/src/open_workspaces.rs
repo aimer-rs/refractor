@@ -126,6 +126,16 @@ impl OpenWorkspaces {
         self.open.contains_key(root)
     }
 
+    /// The folder of the open workspace that holds `path`: the deepest of them when one is inside another. `path` is as the folders are
+    /// kept, without links.
+    pub fn root_holding(&self, path: &Path) -> Option<PathBuf> {
+        self.open
+            .keys()
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count())
+            .cloned()
+    }
+
     /// Shows the workspace of `root`, which is open.
     fn show(&mut self, root: &Path) {
         let Some(at) = self.recent.iter().position(|open| open == root) else {

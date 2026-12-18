@@ -4,6 +4,7 @@
 pub mod cli_install;
 pub mod image_file;
 pub mod language;
+pub mod place;
 pub mod redraw;
 #[cfg(any(test, feature = "test-util"))]
 pub mod scratch;

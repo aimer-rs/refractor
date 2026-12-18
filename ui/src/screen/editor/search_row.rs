@@ -5,9 +5,7 @@ use crate::file_icons::file_icon;
 use crate::fonts;
 use crate::theme::CodeTheme;
 use aimer::decoration::Decoration;
-use aimer::events::pointer::PointerSource;
 use aimer::input::button::Button;
-use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing, TextOverflow, TextStyle, Theme};
 use aimer::text::{RichText, SpanStyle, Text, TextSpan};
 use aimer::{

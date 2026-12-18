@@ -9,6 +9,7 @@ use super::image_preview::ImagePreview;
 use super::pane::EditorPane;
 use super::panel_sizes::Panel;
 use super::problems_panel::{PANEL_HEIGHT, PANEL_MAX, PANEL_MIN, ProblemsPanel};
+use super::sudoku_view::SudokuView;
 use super::svg_preview::SvgPreview;
 use super::tab_bar::TabBar;
 use super::terminal_panel::TerminalPanel;
@@ -53,6 +54,7 @@ impl StatelessWidget for EditorArea {
         });
         let settings = ctx.select::<Workspace, bool>(|space| space.settings_active());
         let diff_active = ctx.select::<Workspace, bool>(|space| space.diff_active());
+        let sudoku_active = ctx.select::<Workspace, bool>(|space| space.sudoku_active());
         let doc_is_conflicted = ctx.select::<Workspace, bool>(|space| {
             let Some(doc) = space.active_document() else {
                 return false;
@@ -72,7 +74,7 @@ impl StatelessWidget for EditorArea {
                 (space.problems_open, space.problems_tab)
             });
         let problems_open =
-            problems_open_raw && (problems_tab == ProblemsTab::Project || (!settings && !diff_active));
+            problems_open_raw && (problems_tab == ProblemsTab::Project || (!settings && !diff_active && !sudoku_active));
         let terminal_open = ctx.select::<Workspace, bool>(|space| space.terminal_open);
         let cargo_output_open = ctx.select::<Workspace, bool>(|space| space.cargo_output_open);
         let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);
@@ -87,6 +89,8 @@ impl StatelessWidget for EditorArea {
                 Some(Workspace::SETTINGS_TAB)
             } else if diff_active {
                 Some(Workspace::DIFF_TAB)
+            } else if sudoku_active {
+                Some(Workspace::SUDOKU_TAB)
             } else {
                 shown.as_ref().map(|document| document.id)
             };
@@ -98,6 +102,7 @@ impl StatelessWidget for EditorArea {
         let body: AnyWidget = match shown {
             _ if settings => SettingsPage.notype(),
             _ if diff_active => DiffView.notype(),
+            _ if sudoku_active => SudokuView.notype(),
             Some(document) => {
                 if document.is_image() {
                     // A picture has no text: it is shown, and there is nothing to find in it.

@@ -824,6 +824,7 @@ pub fn run_tree_action(
             let launcher = store.read().search_launcher();
             launcher.launch(query);
         }
+        TreeAction::ShowIgnored => store.update(|space| space.toggle_show_ignored()),
         TreeAction::Rename => {
             if selected.len() == 1
                 && let Some((path, is_dir)) = selected.into_iter().next()

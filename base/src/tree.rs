@@ -66,16 +66,35 @@ fn sort_key(entry: &Entry) -> (bool, String, String) {
 /// The rows under `root`, with the directories in `expanded` open. A directory that cannot be read
 /// is open and empty.
 pub fn rows(root: &Path, expanded: &HashSet<PathBuf>) -> Vec<Row> {
+    rows_without(root, expanded, |_| false)
+}
+
+/// The rows under `root` as [`rows`] makes them, without the entries `hidden` is true of. A hidden folder is not read, open or not, so
+/// what is inside of it costs nothing and shows nothing.
+pub fn rows_without(
+    root: &Path,
+    expanded: &HashSet<PathBuf>,
+    hidden: impl Fn(&Path) -> bool,
+) -> Vec<Row> {
     let mut rows = Vec::new();
-    push_rows(root, 0, expanded, &mut rows);
+    push_rows(root, 0, expanded, &hidden, &mut rows);
     rows
 }
 
-fn push_rows(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut Vec<Row>) {
+fn push_rows(
+    dir: &Path,
+    depth: usize,
+    expanded: &HashSet<PathBuf>,
+    hidden: &impl Fn(&Path) -> bool,
+    rows: &mut Vec<Row>,
+) {
     let Ok(entries) = read_dir(dir) else {
         return;
     };
     for entry in entries {
+        if hidden(&entry.path) {
+            continue;
+        }
         let open = entry.is_dir && expanded.contains(&entry.path);
         rows.push(Row {
             path: entry.path.clone(),
@@ -85,7 +104,7 @@ fn push_rows(dir: &Path, depth: usize, expanded: &HashSet<PathBuf>, rows: &mut V
             expanded: open,
         });
         if open {
-            push_rows(&entry.path, depth + 1, expanded, rows);
+            push_rows(&entry.path, depth + 1, expanded, hidden, rows);
         }
     }
 }
@@ -158,6 +177,28 @@ mod tests {
         // Opening something that is not a directory does nothing.
         expanded.insert(scratch.0.join("README.md"));
         assert_eq!(rows(&scratch.0, &expanded).len(), 5);
+    }
+
+    #[test]
+    fn a_hidden_entry_is_left_out_with_everything_inside_it_and_is_not_read() {
+        let scratch = Scratch::new("hidden");
+        scratch.file("src/main.rs", "");
+        scratch.file("target/debug/out", "");
+        scratch.file("debug.log", "");
+        let mut expanded = HashSet::new();
+        expanded.insert(scratch.0.join("src"));
+        expanded.insert(scratch.0.join("target"));
+        let hidden = |path: &Path| path.ends_with("target") || path.ends_with("debug.log");
+        assert_eq!(
+            names(&rows_without(&scratch.0, &expanded, hidden)),
+            [(0, "src"), (1, "main.rs")],
+            "an open folder that is hidden shows nothing of what is in it"
+        );
+        assert_eq!(
+            rows_without(&scratch.0, &expanded, |_| false),
+            rows(&scratch.0, &expanded),
+            "hiding nothing is the tree as it is"
+        );
     }
 
     #[test]

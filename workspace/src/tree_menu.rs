@@ -17,13 +17,15 @@ pub enum Action {
     ShowInFileManager,
     /// Opens the search with its folder that of the entry: `in:src/body `.
     SearchInFolder,
+    /// Shows the files git ignores in the tree, or hides them again.
+    ShowIgnored,
     Rename,
     Delete,
 }
 
 impl Action {
     /// Every action, in the order the menu draws them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::NewFile,
         Self::NewFolder,
         Self::Cut,
@@ -32,6 +34,7 @@ impl Action {
         Self::CopyPath,
         Self::ShowInFileManager,
         Self::SearchInFolder,
+        Self::ShowIgnored,
         Self::Rename,
         Self::Delete,
     ];
@@ -48,8 +51,17 @@ impl Action {
             (Self::ShowInFileManager, true) => "Show in Finder",
             (Self::ShowInFileManager, false) => "Show in Explorer",
             (Self::SearchInFolder, _) => "Search in Folder\u{2026}",
+            (Self::ShowIgnored, _) => "Show Ignored Files",
             (Self::Rename, _) => "Rename\u{2026}",
             (Self::Delete, _) => "Delete",
+        }
+    }
+
+    /// What the row says when `ignored_shown` says whether the tree shows the ignored files already: the row that shows them then hides them.
+    pub const fn label_for(self, mac: bool, ignored_shown: bool) -> &'static str {
+        match self {
+            Self::ShowIgnored if ignored_shown => "Hide Ignored Files",
+            _ => self.label(mac),
         }
     }
 
@@ -65,6 +77,7 @@ impl Action {
             Self::CopyPath => Some("CmdOrCtrl+Alt+C"),
             Self::ShowInFileManager => Some("CmdOrCtrl+Alt+R"),
             Self::SearchInFolder => None,
+            Self::ShowIgnored => Some("CmdOrCtrl+Shift+S"),
             Self::Rename => Some("F2"),
             Self::Delete => Some("CmdOrCtrl+Backspace"),
         }
@@ -88,6 +101,8 @@ impl Action {
             (Self::CopyPath, false) => "Ctrl+Alt+C",
             (Self::ShowInFileManager, true) => "\u{2325}\u{2318}R",
             (Self::ShowInFileManager, false) => "Ctrl+Alt+R",
+            (Self::ShowIgnored, true) => "\u{21e7}\u{2318}S",
+            (Self::ShowIgnored, false) => "Ctrl+Shift+S",
             (Self::Rename, _) => "F2",
             (Self::Delete, true) => "\u{2318}\u{232b}",
             (Self::Delete, false) => "Ctrl+Backspace",
@@ -105,6 +120,7 @@ impl Action {
             | Self::CopyPath => None,
             Self::ShowInFileManager => Some(aimer::Icons::FOLDER_OPEN),
             Self::SearchInFolder => Some(aimer::Icons::SEARCH),
+            Self::ShowIgnored => Some(aimer::Icons::EYE),
             Self::Rename => Some(aimer::Icons::PENCIL),
             Self::Delete => Some(aimer::Icons::TRASH),
         }
@@ -119,7 +135,11 @@ impl Action {
     /// multi-selection) and whether the file clipboard holds an entry to paste (`can_paste`).
     pub const fn enabled(self, selection_count: usize, can_paste: bool) -> bool {
         match self {
-            Self::NewFile | Self::NewFolder | Self::CopyPath | Self::ShowInFileManager => true,
+            Self::NewFile
+            | Self::NewFolder
+            | Self::CopyPath
+            | Self::ShowInFileManager
+            | Self::ShowIgnored => true,
             Self::Paste => can_paste,
             Self::Cut | Self::Copy | Self::Delete => selection_count > 0,
             // One folder, or the folder of one file: more than one entry has no folder that is the one.

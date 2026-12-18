@@ -34,6 +34,8 @@ pub enum ActionId {
     GitPush,
     /// Say what the framework's tracked allocators hold (see [`memory_report`]).
     MemoryUsage,
+    /// Open the game of Sudoku in a tab. It is [hidden](Action::HIDDEN): nothing lists it but typing its whole title.
+    OpenSudoku,
 }
 
 /// An action as it is listed.
@@ -197,6 +199,15 @@ impl Action {
         },
     ];
 
+    /// The actions that are not in [`ALL`](Self::ALL), and so are in no list and no completion: [`list`](Self::list) offers one only
+    /// when what was typed is its whole title, in any case of letters.
+    pub const HIDDEN: [Action; 1] = [Action {
+        id: ActionId::OpenSudoku,
+        title: Cow::Borrowed("Open Sudoku"),
+        detail: Cow::Borrowed("Game"),
+        target: None,
+    }];
+
     /// What is typed in Run Anything starts with this to ask for the actions, not a command.
     pub const PREFIX: char = ':';
 
@@ -237,7 +248,12 @@ impl Action {
             .collect();
         // A stable sort: the ones that fit equally well stay in the order of the list.
         found.sort_by_key(|(_, found)| std::cmp::Reverse(found.score));
-        found
+        // A hidden action is the first of what is listed, and is not listed for anything that is not its whole title.
+        let hidden = Self::HIDDEN
+            .iter()
+            .filter(|action| typed.trim().eq_ignore_ascii_case(&action.title))
+            .filter_map(|action| Some((action.clone(), pattern.matches(&action.title)?)));
+        hidden.chain(found).collect()
     }
 
     /// What is typed after `title` and a space, however its letters are cased, or `None` if it is not that.
@@ -382,6 +398,7 @@ impl ActionId {
             ActionId::ToggleProblems => space.toggle_problems(),
             // Reading the counts is a few atomics, so it is done here and not left for later.
             ActionId::MemoryUsage => space.notify_info(memory_report(&memory::report())),
+            ActionId::OpenSudoku => space.open_sudoku(),
             ActionId::ProjectProblems => space.toggle_problems_tab(ProblemsTab::Project),
             ActionId::ToggleTerminal => space.toggle_terminal(),
             ActionId::NewTerminal => space.new_terminal(),
@@ -472,6 +489,32 @@ mod tests {
         assert_eq!(&found[0].0.title[found[0].1.ranges[0].clone()], "Settings");
         let found = Action::list("tpp");
         assert_eq!(found[0].0.id, ActionId::ToggleProblems);
+    }
+
+    #[test]
+    fn the_game_is_listed_only_when_its_whole_title_is_typed_and_never_in_what_completes() {
+        let sudoku = |found: &[(Action, Match)]| ids(found).contains(&ActionId::OpenSudoku);
+        for typed in ["", " ", "o", "open", "Open S", "Open Su", "sudoku", "Sudok", "Open Sudok", "Open Sudoku x", "OpenSudoku", "su"] {
+            assert!(!sudoku(&Action::list(typed)), "{typed:?} lists it");
+            assert!(!sudoku(&Action::list_with(typed, &Choices::default())), "{typed:?} lists it");
+        }
+        assert!(!Action::ALL.iter().any(|action| action.id == ActionId::OpenSudoku), "it is no action of the list");
+        for typed in ["Open Sudoku", "open sudoku", "OPEN SUDOKU", "  Open Sudoku  "] {
+            let found = Action::list(typed);
+            assert_eq!(ids(&found).iter().filter(|id| **id == ActionId::OpenSudoku).count(), 1, "{typed:?}");
+            assert_eq!(found[0].0.id, ActionId::OpenSudoku, "the first, whatever else fits");
+            assert_eq!(found[0].0.title, "Open Sudoku");
+            assert_eq!(found[0].1.ranges, [0..4, 5..11], "both words are marked, as the letters that were typed");
+        }
+        assert_eq!(Action::list("Open Sudoku")[0].0.completion(), "Open Sudoku");
+    }
+
+    #[test]
+    fn running_the_game_opens_its_tab() {
+        let scratch = Scratch::new("action-sudoku");
+        let mut space = Workspace::new(scratch.0.clone());
+        assert_eq!(ActionId::OpenSudoku.run(&mut space), Later::Nothing);
+        assert!(space.sudoku_open && space.sudoku_active());
     }
 
     #[test]

@@ -109,6 +109,26 @@ impl Status {
             .map(|_| Change::Ignored)
     }
 
+    /// Whether git lists `path` itself as ignored. Not what is inside an ignored folder, which is the folder's to say: a tree that
+    /// leaves out the folder never asks about what is in it, and one that asks of each entry does not walk up from it each time.
+    pub fn is_ignored(&self, path: &Path) -> bool {
+        self.files.get(path) == Some(&Change::Ignored)
+    }
+
+    /// Whether `other` lists the same paths as ignored, whatever else differs: a save changes the status, and only the ignored
+    /// paths change what a tree that leaves them out shows.
+    pub fn same_ignored(&self, other: &Self) -> bool {
+        fn ignored(status: &Status) -> HashSet<&PathBuf> {
+            status
+                .files
+                .iter()
+                .filter(|(_, change)| **change == Change::Ignored)
+                .map(|(path, _)| path)
+                .collect()
+        }
+        ignored(self) == ignored(other)
+    }
+
     /// Whether something inside the folder `path` is changed.
     pub fn has_changes_inside(&self, path: &Path) -> bool {
         self.folders.contains(path)
@@ -273,6 +293,29 @@ mod tests {
             None,
             "a folder with the same start is another folder"
         );
+    }
+
+    #[test]
+    fn a_path_is_ignored_by_its_own_entry_only() {
+        let status = parse("!! target/\0!! debug.log\0 M src/a.rs\0");
+        assert!(status.is_ignored(Path::new("/repo/target")));
+        assert!(status.is_ignored(Path::new("/repo/debug.log")));
+        assert!(!status.is_ignored(Path::new("/repo/src/a.rs")), "a change is not ignored");
+        assert!(!status.is_ignored(Path::new("/repo/clean.rs")));
+        assert!(
+            !status.is_ignored(Path::new("/repo/target/debug")),
+            "what is inside is not listed: the folder that holds it is"
+        );
+    }
+
+    #[test]
+    fn the_ignored_paths_are_the_same_when_only_the_changes_differ() {
+        let ignored = parse("!! target/\0 M a.rs\0");
+        assert!(ignored.same_ignored(&parse("!! target/\0 M b.rs\0?? c.rs\0")));
+        assert!(ignored.same_ignored(&ignored));
+        assert!(!ignored.same_ignored(&parse(" M a.rs\0")), "one fewer");
+        assert!(!ignored.same_ignored(&parse("!! target/\0!! out/\0")), "one more");
+        assert!(!ignored.same_ignored(&parse("!! other/\0 M a.rs\0")), "another one");
     }
 
     #[test]

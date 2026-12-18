@@ -1,4 +1,5 @@
 mod file_opener;
+mod link_opener;
 pub mod menu_commands;
 mod workspace_host;
 mod workspace_screen;

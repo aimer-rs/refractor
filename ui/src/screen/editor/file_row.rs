@@ -317,15 +317,18 @@ impl FileRow {
             }
         });
         let own = row.clone();
-        let (change, inside, cut) = ctx.select::<Workspace, (Option<Change>, bool, bool)>({
-            move |space| {
-                (
-                    space.change_of(&own.path),
-                    space.has_changes_inside(&own.path),
-                    space.is_cut(&own.path),
-                )
-            }
-        });
+        let (change, inside, cut, crate_name) = ctx
+            .select::<Workspace, (Option<Change>, bool, bool, Option<Rc<str>>)>({
+                move |space| {
+                    (
+                        space.change_of(&own.path),
+                        space.has_changes_inside(&own.path),
+                        space.is_cut(&own.path),
+                        // Only a folder that holds a crate of another name has one, so this is not an allocation for most rows.
+                        space.crate_name_of(&own.path),
+                    )
+                }
+            });
         let drop_store = store;
         let hover_timer = drop_timer.clone();
         let hovered = updater.read_state().hovered;
@@ -349,6 +352,7 @@ impl FileRow {
                     chevron_controller.clone(),
                 );
                 let (zone_dir, zone_store) = (dest_dir.clone(), store);
+                let crate_name = crate_name.clone();
                 // Files dragged in from another application are copied into the folder of this row, or the one of the file's: the row
                 // is lit as it is for a row of the tree dragged onto it.
                 DropZone::new()
@@ -396,21 +400,38 @@ impl FileRow {
                             },
                             16,
                         );
+                        let name = Text::new(row.name.clone()).text_style(
+                            fonts::ui()
+                                .font_size(13)
+                                .color(name_color)
+                                .text_overflow(TextOverflow::Clip)
+                                .font_weight(aimer::FontWeight::Normal),
+                        );
+                        // A folder that holds a crate of another name than its own: `moew aimer_moew`.
+                        let label: AnyWidget = match &crate_name {
+                            Some(crate_name) => Line::new()
+                                .vertical_alignment(BoxAlignment::Center)
+                                .gaps(LayoutSpacing::all(6))
+                                .children(list![
+                                    name,
+                                    Text::new(crate_name.to_string()).text_style(
+                                        fonts::ui()
+                                            .font_size(12)
+                                            .color(theme.muted)
+                                            .text_overflow(TextOverflow::Clip)
+                                            .font_weight(aimer::FontWeight::Normal),
+                                    ),
+                                ])
+                                .notype(),
+                            None => name.notype(),
+                        };
                         let content = Line::new()
                             .vertical_alignment(BoxAlignment::Center)
                             .gaps(LayoutSpacing::all(6))
                             .children(list![
                                 lead,
                                 kind,
-                                Expanded::new().child(
-                                    Text::new(row.name.clone()).text_style(
-                                        fonts::ui()
-                                            .font_size(13)
-                                            .color(name_color)
-                                            .text_overflow(TextOverflow::Clip)
-                                            .font_weight(aimer::FontWeight::Normal),
-                                    ),
-                                ),
+                                Expanded::new().child(label),
                                 // mark,
                             ]);
 

@@ -1,6 +1,6 @@
 //! What is open: the folder, the files in it that are open, and which one is shown.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -99,6 +99,10 @@ pub struct Workspace {
     pub settings_open: bool,
     /// Whether the diff viewer is open in a tab.
     pub diff_open: bool,
+    /// Whether the game of Sudoku is open in a tab (see [`Self::open_sudoku`]).
+    pub sudoku_open: bool,
+    /// The game that is played, kept when its tab is closed.
+    sudoku: Option<crate::sudoku::Game>,
     /// State of the diff viewer tab, when open.
     pub diff_session: Option<diff::DiffSession>,
     /// The folders that are open in the file tree.
@@ -114,6 +118,10 @@ pub struct Workspace {
     /// The rows of the file tree, made when the folder or what is open in it changes, and not each
     /// time something is drawn.
     rows: Rc<Vec<tree::Row>>,
+    /// Whether the tree shows the files git ignores, which it does not until asked.
+    show_ignored: bool,
+    /// The crate of each folder among `rows` that holds one of another name than its own, made with them.
+    crate_names: Rc<HashMap<PathBuf, Rc<str>>>,
     /// What git says of the files, read again when the folder is opened and after a save. Nothing
     /// until the first answer, or for a folder that is not in a repository.
     status: Rc<git::Status>,
@@ -221,6 +229,8 @@ impl Workspace {
             svg_previews: HashSet::new(),
             settings_open: false,
             diff_open: false,
+            sudoku_open: false,
+            sudoku: None,
             diff_session: None,
             expanded: HashSet::new(),
             notifications: Notifications::default(),
@@ -229,6 +239,8 @@ impl Workspace {
             closing: None,
             rows: Rc::new(Vec::new()),
             status: Rc::default(),
+            show_ignored: false,
+            crate_names: Rc::default(),
             lsp,
             problems_open: false,
             problems_tab: ProblemsTab::File,
@@ -286,6 +298,8 @@ impl Workspace {
             svg_previews: HashSet::new(),
             settings_open: false,
             diff_open: false,
+            sudoku_open: false,
+            sudoku: None,
             diff_session: None,
             expanded: HashSet::new(),
             notifications: Notifications::default(),
@@ -294,6 +308,8 @@ impl Workspace {
             closing: None,
             rows: Rc::new(Vec::new()),
             status: Rc::default(),
+            show_ignored: false,
+            crate_names: Rc::default(),
             lsp,
             problems_open: false,
             problems_tab: ProblemsTab::File,
@@ -357,6 +373,8 @@ impl Workspace {
         self.svg_previews.clear();
         self.settings_open = false;
         self.diff_open = false;
+        self.sudoku_open = false;
+        self.sudoku = None;
         self.diff_session = None;
         self.problems_open = false;
         self.problems_tab = ProblemsTab::File;
@@ -370,6 +388,8 @@ impl Workspace {
         self.terminals = TerminalStore::new();
         self.expanded.clear();
         self.rows = Rc::new(Vec::new());
+        self.crate_names = Rc::default();
+        self.show_ignored = false;
         self.branch = None;
         self.status = Rc::default();
         self.notifications_open = false;
@@ -384,7 +404,9 @@ impl Workspace {
 
     /// Reads the folders that are open again, for what changed on disk.
     pub fn refresh(&mut self) {
-        self.rows = Rc::new(tree::rows(&self.root, &self.expanded));
+        let rows = self.read_rows();
+        self.crate_names = Rc::new(Self::read_crate_names(&rows));
+        self.rows = Rc::new(rows);
     }
 
     /// The name of the folder, for the title.
@@ -414,6 +436,7 @@ impl Workspace {
         self.find.close(None);
         self.git_prompt.close();
         self.status = Rc::default();
+        self.show_ignored = false;
         self.manifest_dirty = false;
         self.lock_library_files();
         self.refresh();
@@ -479,7 +502,12 @@ impl Workspace {
     /// Takes what git said of `root`, unless the folder has changed since it was asked.
     pub fn set_status(&mut self, root: &Path, status: git::Status) {
         if self.root == root {
+            // Only the paths git ignores are of the rows, and a save changes the others: the folders are read again for the first.
+            let hidden_differently = !self.show_ignored && !self.status.same_ignored(&status);
             self.status = Rc::new(status);
+            if hidden_differently {
+                self.refresh();
+            }
         }
     }
 
@@ -766,6 +794,7 @@ impl Workspace {
             .any(|document| document.id == id)
             || (id == Self::SETTINGS_TAB && self.settings_open)
             || (id == Self::DIFF_TAB && self.diff_open)
+            || (id == Self::SUDOKU_TAB && self.sudoku_open)
         {
             self.active = Some(id);
             self.selected_entries.clear();
@@ -786,8 +815,8 @@ impl Workspace {
     /// Asks to close the tab `id`. A tab with no unsaved changes closes at once. One with changes
     /// does not: the status bar says so, and asking again closes it and throws the changes away.
     pub fn request_close(&mut self, id: u64) {
-        if id == Self::SETTINGS_TAB || id == Self::DIFF_TAB {
-            // Settings and diff tabs are read-only / auto-persisted, so there is nothing to lose.
+        if id == Self::SETTINGS_TAB || id == Self::DIFF_TAB || id == Self::SUDOKU_TAB {
+            // Settings, diff and game tabs are read-only / auto-persisted (a game is kept), so there is nothing to lose.
             return self.close(id);
         }
         let Some(document) = self
@@ -820,6 +849,21 @@ impl Workspace {
                         .documents
                         .last()
                         .map(|document| document.id)
+                        .or_else(|| self.settings_open.then_some(Self::SETTINGS_TAB));
+                }
+            }
+            return;
+        }
+        if id == Self::SUDOKU_TAB {
+            if self.sudoku_open {
+                self.sudoku_open = false;
+                if self.active == Some(id) {
+                    // What is before it in the tab bar: the last file, the diff or the settings.
+                    self.active = self
+                        .documents
+                        .last()
+                        .map(|document| document.id)
+                        .or_else(|| self.diff_open.then_some(Self::DIFF_TAB))
                         .or_else(|| self.settings_open.then_some(Self::SETTINGS_TAB));
                 }
             }
@@ -1906,11 +1950,14 @@ pub fn open_workspace(store: &ProviderHandle<Workspace>, root: PathBuf) {
 
 pub mod diff;
 mod format;
+mod ignored;
 mod import;
+mod linked_place;
 mod preview;
 mod read_only;
 mod rename;
 mod search_scope;
+mod sudoku_tab;
 mod tabs;
 mod tree_actions;
 pub use self::format::{FormatStyle, format_active_document};

@@ -5,6 +5,8 @@ use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::workspace::{notifier, refresh_status};
 use aimer::dnd::{DragTargetState, DropZone};
 use aimer::events::file_open::{self, FileGuard};
+use aimer::events::link::{self, LinkGuard};
+use super::link_opener::PlaceLinks;
 use aimer::file_picker::FilePicker;
 use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, State, StateView, StatefulWidget,
@@ -38,6 +40,8 @@ struct FileOpenerState {
     child: ChildBuilder,
     /// Keeps the handler registered for as long as the app has this screen.
     registration: Option<FileGuard>,
+    /// Keeps the handler of the app's links registered for as long as the app has this screen.
+    links: Option<LinkGuard>,
 }
 
 impl State<FileOpener> for FileOpenerState {
@@ -45,6 +49,7 @@ impl State<FileOpener> for FileOpenerState {
         Self {
             child: widget.child,
             registration: None,
+            links: None,
         }
     }
 
@@ -57,6 +62,8 @@ impl State<FileOpener> for FileOpenerState {
         self.registration = Some(file_open::register(move |paths: &[PathBuf]| {
             open(&windows, &settings, paths, false, Accept::Sources)
         }));
+
+        self.links = Some(link::register(PlaceLinks::new(windows, settings)));
 
         // Only restore session and watch git/session when a workspace is already open on launch;
         // otherwise the Workspaces welcome screen waits for the user to pick or open a folder.
@@ -85,6 +92,9 @@ impl State<FileOpener> for FileOpenerState {
                 file_open::claim_waiting_files(|paths| {
                     open(&windows, &settings, paths, true, Accept::Sources)
                 });
+                // The same for the link that launched the app.
+                let links = PlaceLinks::new(windows, settings);
+                link::claim_waiting_link(|url| links.open(url));
             });
         }
     }

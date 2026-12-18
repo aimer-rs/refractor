@@ -70,11 +70,13 @@ impl Dense {
 }
 
 /// The rows of a file tree menu, styled for `theme`, with `selection_count` saying how many entries are targeted (0 for blank space,
-/// 1 for a single row, >1 for a multi-selection) and `can_paste` saying whether the file clipboard holds an entry.
+/// 1 for a single row, >1 for a multi-selection), `can_paste` saying whether the file clipboard holds an entry, and `ignored_shown`
+/// whether the tree shows the ignored files, which the row that shows them then offers to hide.
 pub fn tree_items(
     theme: CodeTheme,
     selection_count: usize,
     can_paste: bool,
+    ignored_shown: bool,
     on_action: Rc<dyn Fn(refractor_workspace::tree_menu::Action)>,
 ) -> Vec<ContextMenuItem> {
     let mac = cfg!(any(target_os = "macos", target_os = "ios"));
@@ -83,7 +85,7 @@ pub fn tree_items(
         .map(|row| {
             let color = if row.enabled { theme.text } else { theme.muted };
             let run = Rc::clone(&on_action);
-            let mut item = ContextMenuItem::new(row.action.label(mac))
+            let mut item = ContextMenuItem::new(row.action.label_for(mac, ignored_shown))
                 .enabled(row.enabled)
                 .on_select(move || run(row.action));
             if let Some(icon) = row.action.icon() {
@@ -107,14 +109,14 @@ pub fn show_tree_menu(
     target: Option<(std::path::PathBuf, bool)>,
     store: aimer::ProviderHandle<refractor_workspace::workspace::Workspace>,
 ) {
-    let (selection_count, can_paste) = {
+    let (selection_count, can_paste, ignored_shown) = {
         let space = store.read();
         let count = match &target {
             Some((path, _)) if space.is_selected(path) => space.selected_entries.len().max(1),
             Some(_) => 1,
             None => 0,
         };
-        (count, space.can_paste())
+        (count, space.can_paste(), space.show_ignored())
     };
     let on_action: Rc<dyn Fn(refractor_workspace::tree_menu::Action)> = Rc::new(move |action| {
         refractor_workspace::workspace::run_tree_action(action, target.clone(), &store);
@@ -123,7 +125,13 @@ pub fn show_tree_menu(
         .shape(aimer::ContextMenuShape::List)
         .style(style(theme))
         .at(at)
-        .items(tree_items(theme, selection_count, can_paste, on_action))
+        .items(tree_items(
+            theme,
+            selection_count,
+            can_paste,
+            ignored_shown,
+            on_action,
+        ))
         .show();
 }
 
@@ -451,7 +459,7 @@ mod tests {
     #[test]
     fn the_file_tree_menu_items_have_icons_hints_and_lines_between_their_groups() {
         let noop: Rc<dyn Fn(refractor_workspace::tree_menu::Action)> = Rc::new(|_| {});
-        let on_row = tree_items(CodeTheme::dark(), 1, true, Rc::clone(&noop));
+        let on_row = tree_items(CodeTheme::dark(), 1, true, false, Rc::clone(&noop));
         assert_eq!(on_row.len(), refractor_workspace::tree_menu::Action::ALL.len());
         assert!(on_row.iter().all(|item| item.is_enabled()));
         let has_icon: Vec<bool> = on_row
@@ -460,7 +468,7 @@ mod tests {
             .collect();
         assert_eq!(
             has_icon,
-            [false, false, false, false, false, false, true, true, true, true]
+            [false, false, false, false, false, false, true, true, true, true, true]
         );
         // Every row has the keys that do the same, but the search in a folder, which has none: it is for the pointer.
         assert!(
@@ -487,7 +495,7 @@ mod tests {
         };
         assert_eq!(separated, ["Cut", show, "Rename\u{2026}"]);
 
-        let on_blank = tree_items(CodeTheme::dark(), 0, false, noop);
+        let on_blank = tree_items(CodeTheme::dark(), 0, false, false, Rc::clone(&noop));
         let enabled: Vec<(&str, bool)> = on_blank
             .iter()
             .map(|item| (item.label(), item.is_enabled()))
@@ -503,10 +511,24 @@ mod tests {
                 ("Copy Path", true),
                 (show, true),
                 ("Search in Folder\u{2026}", false),
+                ("Show Ignored Files", true),
                 ("Rename\u{2026}", false),
                 ("Delete", false),
             ]
         );
+
+        let shown = tree_items(CodeTheme::dark(), 0, false, true, noop);
+        let ignored: Vec<(&str, Option<&str>)> = shown
+            .iter()
+            .filter(|item| item.label().ends_with("Ignored Files"))
+            .map(|item| (item.label(), item.hint_text()))
+            .collect();
+        let hint = if cfg!(any(target_os = "macos", target_os = "ios")) {
+            "\u{21e7}\u{2318}S"
+        } else {
+            "Ctrl+Shift+S"
+        };
+        assert_eq!(ignored, [("Hide Ignored Files", Some(hint))]);
     }
 
     #[test]

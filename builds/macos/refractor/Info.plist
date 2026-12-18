@@ -24,6 +24,21 @@
     <string>10.11</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <!-- The links of the app, `refractor://open?file=/path&line=1&column=1`: they are what tools such as the inspector of Vue open to show a source.
+         Not generated: Aimer.toml has no section for them, so they are kept here, outside of the generated markers. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>rs.aimer.refractor</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>refractor</string>
+            </array>
+        </dict>
+    </array>
     <!-- aimer:documents:start: generated from [[documents]] in Aimer.toml, edits between the markers are overwritten -->
     <key>CFBundleDocumentTypes</key>
     <array>

@@ -61,6 +61,12 @@ impl State<TabBar> for TabBarState {
                 .diff_tab_title()
                 .map(|title| (title, space.diff_active()))
         });
+        // The game of Sudoku, when it is open: `Some` of whether it is shown.
+        let sudoku = ctx.select::<Workspace, Option<bool>>(|space| {
+            space
+                .sudoku_open
+                .then(|| space.sudoku_active())
+        });
         // The settings are the last tab, when they are open: `Some` of whether they are shown.
         let settings = ctx.select::<Workspace, Option<bool>>(|space| {
             space
@@ -96,6 +102,7 @@ impl State<TabBar> for TabBarState {
                                     Tab::diff(title, active).boxed()
                                 }),
                             )
+                            .chain(sudoku.map(|active| Tab::sudoku(active).boxed()))
                             .chain(settings.map(|active| Tab::settings(active).boxed()))
                             .collect::<Vec<_>>(),
                     ),

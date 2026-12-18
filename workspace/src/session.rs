@@ -81,6 +81,9 @@ pub struct Session {
     pub active: Option<usize>,
     /// The folders of the file tree that were open, as paths sorted so that the same tree is always the same text.
     pub folders: Vec<String>,
+    /// Whether the tree showed the files git ignores. They are hidden until asked for, so nothing is written for a tree that hid them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_ignored: bool,
     /// Recently executed commands in Run Anything for this workspace, most recent first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_commands: Vec<String>,
@@ -130,6 +133,7 @@ impl Session {
             files,
             active,
             folders,
+            show_ignored: space.show_ignored(),
             recent_commands,
         }
     }
@@ -147,6 +151,9 @@ impl Session {
     pub fn restore(&self, space: &mut Workspace, notify: &Rc<dyn Fn()>) -> bool {
         // The tree and recent commands are brought back whether or not there are files to bring back.
         space.restore_expanded(self.folders.iter().map(PathBuf::from));
+        if self.show_ignored {
+            space.set_show_ignored(true);
+        }
         if !self.recent_commands.is_empty() {
             space.set_recent_commands(self.recent_commands.clone());
         }
@@ -328,6 +335,7 @@ mod tests {
             files: vec![remembered(Path::new("/p/Cargo.toml"), 3, 0)],
             active: Some(0),
             folders: vec!["/p/src".to_owned()],
+            show_ignored: true,
             recent_commands: vec!["cargo test".to_owned()],
         };
         assert_eq!(Session::from_toml(&session.to_toml()), Ok(session));
@@ -362,8 +370,34 @@ mod tests {
                 ],
                 active: Some(0),
                 folders: Vec::new(),
+                show_ignored: false,
                 recent_commands: Vec::new(),
             }
+        );
+    }
+
+    #[test]
+    fn the_ignored_files_shown_are_kept_and_brought_back_and_hidden_ones_are_not_written() {
+        let dir = Scratch::new("session-ignored");
+        dir.file("target/out", "");
+        let mut space = Workspace::new(dir.0.clone());
+        assert!(!Session::of(&space).show_ignored);
+        assert!(
+            !Session::of(&space).to_toml().contains("show_ignored"),
+            "a session of the default is as small as it was"
+        );
+        space.set_show_ignored(true);
+        let session = Session::of(&space);
+        assert!(session.show_ignored);
+        assert_eq!(Session::from_toml(&session.to_toml()), Ok(session.clone()));
+
+        let mut again = Workspace::new(dir.0.clone());
+        session.restore(&mut again, &notify());
+        assert!(again.show_ignored(), "shown again");
+        assert_eq!(
+            Session::from_toml("files = []\n"),
+            Ok(Session::default()),
+            "a session written before the choice is one that hid them"
         );
     }
 

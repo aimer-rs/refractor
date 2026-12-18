@@ -13,7 +13,11 @@ impl Workspace {
     /// Pins the document tab `id` and moves it to the end of the pinned group on the left of the tab bar.
     /// Does nothing for the settings tab, an unknown id, or a tab that is already pinned.
     pub fn pin_tab(&mut self, id: u64) {
-        if id == Self::SETTINGS_TAB || id == Self::DIFF_TAB || self.pinned.contains(&id) {
+        if id == Self::SETTINGS_TAB
+            || id == Self::DIFF_TAB
+            || id == Self::SUDOKU_TAB
+            || self.pinned.contains(&id)
+        {
             return;
         }
         let Some(index) = self
@@ -68,16 +72,17 @@ impl Workspace {
     pub fn tab_menu_facts(&self, id: u64) -> Facts {
         let pinned = self.is_pinned(id);
         let is_doc = self.documents.iter().any(|doc| doc.id == id);
-        let can_pin = id != Self::SETTINGS_TAB && id != Self::DIFF_TAB && is_doc;
+        let can_pin = id != Self::SETTINGS_TAB && id != Self::DIFF_TAB && id != Self::SUDOKU_TAB && is_doc;
         let unpinned_docs = self
             .documents
             .iter()
             .filter(|doc| !self.pinned.contains(&doc.id))
             .count();
         let unpinned_tabs =
-            unpinned_docs + usize::from(self.settings_open) + usize::from(self.diff_open);
+            unpinned_docs + usize::from(self.settings_open) + usize::from(self.diff_open) + usize::from(self.sudoku_open);
         let target_is_unpinned = (id == Self::SETTINGS_TAB && self.settings_open)
             || (id == Self::DIFF_TAB && self.diff_open)
+            || (id == Self::SUDOKU_TAB && self.sudoku_open)
             || (is_doc && !pinned);
         Facts {
             pinned,
@@ -129,6 +134,8 @@ impl Workspace {
             || to_id == Self::SETTINGS_TAB
             || from_id == Self::DIFF_TAB
             || to_id == Self::DIFF_TAB
+            || from_id == Self::SUDOKU_TAB
+            || to_id == Self::SUDOKU_TAB
         {
             return false;
         }
@@ -159,6 +166,7 @@ impl Workspace {
 
         let close_settings = self.settings_open && keep_id != Some(Self::SETTINGS_TAB);
         let close_diff = self.diff_open && keep_id != Some(Self::DIFF_TAB);
+        let close_sudoku = self.sudoku_open && keep_id != Some(Self::SUDOKU_TAB);
         let mut to_close = Vec::new();
         let mut skipped_dirty: Vec<(u64, String)> = Vec::new();
 
@@ -182,14 +190,19 @@ impl Workspace {
         if close_diff {
             self.close(Self::DIFF_TAB);
         }
+        if close_sudoku {
+            self.close(Self::SUDOKU_TAB);
+        }
 
         if let Some(keep) = keep_id {
             let keep_exists = (keep == Self::SETTINGS_TAB && self.settings_open)
                 || (keep == Self::DIFF_TAB && self.diff_open)
+                || (keep == Self::SUDOKU_TAB && self.sudoku_open)
                 || self.documents.iter().any(|doc| doc.id == keep);
             let active_exists = self.active.is_some_and(|active| {
                 (active == Self::SETTINGS_TAB && self.settings_open)
                     || (active == Self::DIFF_TAB && self.diff_open)
+                    || (active == Self::SUDOKU_TAB && self.sudoku_open)
                     || self
                         .documents
                         .iter()

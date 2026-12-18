@@ -243,4 +243,99 @@ mod tests {
         let here = dir.0.canonicalize().expect("it exists");
         assert_eq!(opened_by(&bin, &here, &[]), "[-a][Refractor]");
     }
+    /// What `refrac` hands `open` for `args`, run in a folder `project` that holds `src/App.vue` and `my app/a b.vue`.
+    #[cfg(target_os = "macos")]
+    fn opened_in_project(test: &str, args: &[&str]) -> (PathBuf, String) {
+        let dir = Scratch::new(test);
+        let app = dir.0.join("Here.app");
+        std::fs::create_dir_all(&app).expect("an app");
+        let bin = dir.0.join("bin");
+        install_into(&bin, Some(&app)).expect("installed");
+        let project = dir.0.join("project");
+        for file in ["src/App.vue", "my app/a b.vue", "src/odd:name.vue"] {
+            let file = project.join(file);
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+            std::fs::write(&file, "").expect("a file");
+        }
+        let project = project.canonicalize().expect("it exists");
+        let said = opened_by(&bin, &project, args);
+        let said = said.strip_prefix(&format!("[-a][{}]", app.display())).expect("opens the app").to_owned();
+        (project, said)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_with_a_line_and_a_column_is_opened_as_a_link_that_names_them() {
+        let (project, said) = opened_in_project(
+            "cli-place",
+            &["src/App.vue:12:5", "src/App.vue:7", "--goto", "src/App.vue:3:1", "-g", "src/App.vue:2"],
+        );
+        let file = project.join("src/App.vue");
+        let file = file.display();
+        assert_eq!(
+            said,
+            format!(
+                "[refractor://open?file={file}&line=12&column=5][refractor://open?file={file}&line=7]\
+                 [refractor://open?file={file}&line=3&column=1][refractor://open?file={file}&line=2]"
+            ),
+            "`--goto` and `-g` are what other editors ask for a place with, and say nothing more"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_name_with_a_space_or_a_colon_is_encoded_in_the_link_and_a_file_that_has_the_colon_in_its_name_is_found_first() {
+        let (project, said) = opened_in_project(
+            "cli-encode",
+            &["my app/a b.vue:4:2", "src/odd:name.vue", "src/odd:name.vue:9"],
+        );
+        let root = project.display();
+        assert_eq!(
+            said,
+            format!(
+                "[refractor://open?file={root}/my%20app/a%20b.vue&line=4&column=2]\
+                 [{root}/src/odd:name.vue][refractor://open?file={root}/src/odd%3Aname.vue&line=9]"
+            )
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_without_a_place_is_opened_as_a_file_and_the_links_of_other_editors_as_they_are() {
+        let (project, said) = opened_in_project(
+            "cli-links",
+            &[
+                "src/App.vue",
+                "vscode://file/work/App.vue:12:5",
+                "txmt://open?url=file:///work/App.vue&line=3",
+                "refractor://open?file=/work/App.vue&line=1",
+            ],
+        );
+        assert_eq!(
+            said,
+            format!(
+                "[{}][vscode://file/work/App.vue:12:5][txmt://open?url=file:///work/App.vue&line=3]\
+                 [refractor://open?file=/work/App.vue&line=1]",
+                project.join("src/App.vue").display()
+            ),
+            "the app reads them: a link is not a file of this machine to look for"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_place_in_a_file_that_is_not_there_opens_nothing_and_says_which() {
+        let dir = Scratch::new("cli-place-missing");
+        let bin = dir.0.join("bin");
+        install_into(&bin, Some(&dir.0)).expect("installed");
+        let output = std::process::Command::new(bin.join(SHORT))
+            .args(["gone.vue:3:4", "a:b:c"])
+            .current_dir(&dir.0)
+            .output()
+            .expect("runs");
+        assert!(!output.status.success());
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("gone.vue:3:4: no such file or folder"), "{said}");
+        assert!(said.contains("a:b:c: no such file or folder"), "{said}");
+    }
 }

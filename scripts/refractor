@@ -6,7 +6,13 @@
 #   refractor .                 the current folder
 #   refractor /path/to/project  another folder
 #   refractor path/to/file.rs   a file (its folder opens too, when no folder is open yet)
+#   refractor path/file.rs:12:5 a file at a line, and at a column (`-g` and `--goto` in front of it are what other editors ask for)
+#   refractor vscode://file/path/file.rs:12:5
+#                               a link of another editor (VS Code, Cursor, Zed, TextMate, Sublime Text, JetBrains and others), or
+#                               one of the app (`refractor://open?file=/path/file.rs&line=12&column=5`)
 #   refractor                   just the app
+#
+# So that a tool that opens a file in an editor can be told to run `refractor`, with whatever it makes: the file and the place, or the link.
 #
 # `refrac` is the same command under a shorter name. Set REFRACTOR_APP to a path of an app bundle
 # when it is not where macOS finds an app called "Refractor" (for instance a build in builds/macos/build).
@@ -23,7 +29,7 @@ fi
 
 case "${1:-}" in
 -h | --help)
-    echo "usage: refractor [path ...]   (a folder or a file; '.' is the current folder)"
+    echo "usage: refractor [path[:line[:column]] | link ...]   (a folder or a file; '.' is the current folder)"
     exit 0
     ;;
 --) shift ;;
@@ -42,16 +48,67 @@ absolute() {
     fi
 }
 
-# Replaces each argument by its absolute path, in order (the arguments rotate through "$@", which
-# keeps names with spaces whole). Nothing is opened when one of them does not exist.
+# Writes $1 percent-encoded, as it is in a link: what is not a letter, a digit or one of `-._~/` is written as its bytes.
+encode() {
+    printf %s "$1" | LC_ALL=C od -An -v -tu1 | LC_ALL=C awk '{
+        for (i = 1; i <= NF; i++) {
+            n = $i + 0
+            if ((n >= 48 && n <= 57) || (n >= 65 && n <= 90) || (n >= 97 && n <= 122) || n == 45 || n == 46 || n == 95 || n == 126 || n == 47)
+                printf "%c", n
+            else
+                printf "%%%02X", n
+        }
+    }'
+}
+
+# Splits $1, `file:line` or `file:line:column`, into $file, $line and $column (empty when it has none). Fails for what has no line.
+place_of() {
+    file=$1
+    line=
+    column=
+    case $file in *:*) ;; *) return 1 ;; esac
+    last=${file##*:}
+    case $last in '' | *[!0-9]*) return 1 ;; esac
+    file=${file%:*}
+    line=$last
+    case $file in
+    *:*)
+        middle=${file##*:}
+        case $middle in
+        '' | *[!0-9]*) ;;
+        *)
+            column=$last
+            line=$middle
+            file=${file%:*}
+            ;;
+        esac
+        ;;
+    esac
+    [ -n "$file" ]
+}
+
+# Replaces each argument by what `open` is given for it, in order (the arguments rotate through "$@", which keeps names with spaces
+# whole): a path by its absolute path; `file:line:column` by a link of the app that names the three; and a link (`scheme://...`, of
+# another editor or of the app) as it is, for the app to read. `-g` and `--goto` are dropped: they only say a place follows. Nothing is
+# opened when one of them is none of these.
 missing=0
 count=$#
 while [ "$count" -gt 0 ]; do
     path=$1
     shift
     count=$((count - 1))
-    if resolved=$(absolute "$path"); then
-        set -- "$@" "$resolved"
+    case $path in -g | --goto) continue ;; esac
+    if [ -e "$path" ]; then
+        # What exists is a path, even if it is named like a place.
+        if resolved=$(absolute "$path"); then
+            set -- "$@" "$resolved"
+        fi
+    elif case $path in [A-Za-z]*://*) true ;; *) false ;; esac then
+        set -- "$@" "$path"
+    elif place_of "$path" && [ -f "$file" ] && resolved=$(absolute "$file"); then
+        link="refractor://open?file=$(encode "$resolved")&line=$line"
+        [ -z "$column" ] || link="$link&column=$column"
+        set -- "$@" "$link"
     else
         echo "refractor: $path: no such file or folder" >&2
         missing=1

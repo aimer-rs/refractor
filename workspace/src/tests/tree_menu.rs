@@ -22,6 +22,7 @@ fn on_a_file_or_folder_every_row_except_paste_without_clipboard_can_be_chosen() 
             (Action::CopyPath, true),
             (Action::ShowInFileManager, true),
             (Action::SearchInFolder, true),
+            (Action::ShowIgnored, true),
             (Action::Rename, true),
             (Action::Delete, true),
         ]
@@ -45,6 +46,7 @@ fn on_a_multi_selection_rename_is_disabled_while_bulk_actions_stay_enabled() {
             (Action::CopyPath, true),
             (Action::ShowInFileManager, true),
             (Action::SearchInFolder, false),
+            (Action::ShowIgnored, true),
             (Action::Rename, false),
             (Action::Delete, true),
         ]
@@ -68,6 +70,7 @@ fn on_the_blank_space_what_acts_on_an_entry_is_listed_and_cannot_be_chosen() {
             (Action::CopyPath, true),
             (Action::ShowInFileManager, true),
             (Action::SearchInFolder, false),
+            (Action::ShowIgnored, true),
             (Action::Rename, false),
             (Action::Delete, false),
         ],
@@ -159,6 +162,7 @@ fn only_the_file_manager_and_mutation_groups_have_icons_and_each_is_distinct() {
             (Action::CopyPath, false),
             (Action::ShowInFileManager, true),
             (Action::SearchInFolder, true),
+            (Action::ShowIgnored, true),
             (Action::Rename, true),
             (Action::Delete, true),
         ]
@@ -179,4 +183,38 @@ fn only_the_file_manager_and_mutation_groups_have_icons_and_each_is_distinct() {
         sources.len(),
         "no two rows are drawn with the same picture"
     );
+}
+
+#[test]
+fn showing_the_ignored_files_is_always_possible_and_is_named_hiding_them_once_shown() {
+    for count in [0, 1, 4] {
+        assert!(
+            layout(count, false)
+                .iter()
+                .any(|row| row.action == Action::ShowIgnored && row.enabled),
+            "{count} entries targeted"
+        );
+    }
+    for mac in [true, false] {
+        assert_eq!(Action::ShowIgnored.label(mac), "Show Ignored Files");
+        assert_eq!(Action::ShowIgnored.label_for(mac, false), "Show Ignored Files");
+        assert_eq!(Action::ShowIgnored.label_for(mac, true), "Hide Ignored Files");
+        assert_eq!(
+            Action::Delete.label_for(mac, true),
+            Action::Delete.label(mac),
+            "no other row is a toggle"
+        );
+    }
+    assert_eq!(Action::ShowIgnored.chord(), Some("CmdOrCtrl+Shift+S"));
+    assert_eq!(Action::ShowIgnored.hint(true), Some("\u{21e7}\u{2318}S"));
+    assert_eq!(Action::ShowIgnored.hint(false), Some("Ctrl+Shift+S"));
+}
+
+#[test]
+fn no_two_rows_are_bound_to_the_same_chord() {
+    let mut chords: Vec<&str> = Action::ALL.into_iter().filter_map(Action::chord).collect();
+    let count = chords.len();
+    chords.sort_unstable();
+    chords.dedup();
+    assert_eq!(chords.len(), count);
 }

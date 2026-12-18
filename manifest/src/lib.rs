@@ -11,6 +11,7 @@ mod local;
 mod registry;
 pub mod model;
 pub mod navigate;
+pub mod package;
 pub mod scan;
 pub mod schema;
 pub mod source;

@@ -17,4 +17,4 @@ output = "89425e53f3e3a4616080432ed43abe3a01ff8da3647d6bc814ce920a439e88e9"
 
 [steps."sync:builds/macos/refractor/Info.plist"]
 input = "18b9d00b7219b5536a386c0449ceacdbbcba8c4cc8a66f4848738fcc1fcff5c6"
-output = "823e078b2ee867613c98cab6557a76d9fd8a4727ab86c79c21c7c53c5d8c7667"
+output = "c913e135a62a8d5a4aa076b30259753f885c0de46084c93f4fa5fe306ccae7d2"
