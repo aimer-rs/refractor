@@ -1,8 +1,6 @@
 use super::context_menu::show_tab_menu;
 use super::file_row::change_color;
 use super::tab_drag::{DraggedTab, TabAutoScroll, TabDragArea};
-use refractor_workspace::workspace::Workspace;
-use refractor_git::Change;
 use crate::components::dot::dot;
 use crate::components::icon::{icon, material};
 use crate::components::pad::pad;
@@ -16,16 +14,17 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Icons, Padding, ProviderContext, ProviderHandle, Row,
-    SizedBox, State, StateView, StatefulWidget, StatelessWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Icons, Padding, ProviderContext,
+    ProviderHandle, Row, SizedBox, State, StateView, StatefulWidget, StatelessWidget, Widget,
+};
+use refractor_git::Change;
+use refractor_workspace::workspace::Workspace;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 /// How tall a tab is.
-
 
 /// One open file in the row of tabs: its icon and name, the letter git gives it if it changed, and
 /// a button to close it that is a dot while there are unsaved changes. The tab of the file being
@@ -51,11 +50,10 @@ pub struct Tab {
 }
 
 impl Tab {
-    
     pub const HEIGHT_WITH_PADDING: u32 = Self::HEIGHT + 1;
-    
+
     pub const HEIGHT: u32 = 38;
-    
+
     pub fn new(
         id: u64,
         index: usize,
@@ -408,10 +406,10 @@ mod tests {
 
     #[test]
     fn right_click_on_tab_end_fires_on_press_down_and_not_again_on_release() {
-        use aimer::quiver::winit::dpi::PhysicalPosition;
-        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::AimerApp;
         use aimer::quiver::HeadlessOptions;
+        use aimer::quiver::winit::dpi::PhysicalPosition;
+        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
         let right_clicks: Rc<RefCell<Vec<aimer::Vec2d>>> = Rc::default();
         let right_clicks_in = Rc::clone(&right_clicks);

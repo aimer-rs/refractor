@@ -12,12 +12,12 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::gesture::{DragUpdateData, ScrollData, SwipeDirection};
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{LayoutSpacing, Theme};
+use aimer::text::Text;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, Icons, Key, ProviderHandle, Row, State,
-    StateUpdater, StateView, StatefulWidget, Venus, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, Icons, Key, ProviderHandle,
+    Row, State, StateUpdater, StateView, StatefulWidget, Venus, Widget,
 };
-use aimer::text::Text;
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
 
@@ -47,8 +47,14 @@ struct Memo {
 }
 
 impl Memo {
-    fn is_for(&self, (message, suffix, expanded, scale): (&String, &'static str, bool, f32)) -> bool {
-        self.message == *message && self.suffix == suffix && self.expanded == expanded && self.scale == scale
+    fn is_for(
+        &self,
+        (message, suffix, expanded, scale): (&String, &'static str, bool, f32),
+    ) -> bool {
+        self.message == *message
+            && self.suffix == suffix
+            && self.expanded == expanded
+            && self.scale == scale
     }
 }
 
@@ -87,7 +93,11 @@ impl ToastCard {
     /// How wide the text is, while the button that shows the rest of it is there (`chevron`) or is not: what the row has, less the
     /// mark and the buttons.
     fn text_width(chevron: bool) -> f32 {
-        let buttons = if chevron { 2.0 * Self::BUTTON + Self::BUTTON_GAP } else { Self::BUTTON };
+        let buttons = if chevron {
+            2.0 * Self::BUTTON + Self::BUTTON_GAP
+        } else {
+            Self::BUTTON
+        };
         TOAST_BAR_WIDTH - Self::ROW_EDGES - Self::MARK_AND_GAPS - buttons - Self::MEASURE_MARGIN
     }
 
@@ -116,16 +126,31 @@ impl ToastCard {
     /// lines, as wide as the text is with no chevron; otherwise, where it is not `expanded`, as much of it as is two lines of the width
     /// it has with the chevron (which is there, as there is more), and an ellipsis. `height_of` is how tall some text is in a width.
     /// Whether there is more than shows is `overflows`, which is what the chevron is for.
-    fn fit_text(message: &str, suffix: &str, expanded: bool, height_of: impl Fn(&str, f32) -> f32) -> Fitted {
-        let tall = |text: &str, width: f32| Self::overflows(height_of(&format!("{text}{suffix}"), width));
+    fn fit_text(
+        message: &str,
+        suffix: &str,
+        expanded: bool,
+        height_of: impl Fn(&str, f32) -> f32,
+    ) -> Fitted {
+        let tall =
+            |text: &str, width: f32| Self::overflows(height_of(&format!("{text}{suffix}"), width));
         if !tall(message, Self::text_width(false)) {
-            return Fitted { text: message.to_owned(), overflows: false };
+            return Fitted {
+                text: message.to_owned(),
+                overflows: false,
+            };
         }
         if expanded {
-            return Fitted { text: message.to_owned(), overflows: true };
+            return Fitted {
+                text: message.to_owned(),
+                overflows: true,
+            };
         }
         let narrow = Self::text_width(true);
-        Fitted { text: Self::cut_to_fit(message, |text| !tall(text, narrow)), overflows: true }
+        Fitted {
+            text: Self::cut_to_fit(message, |text| !tall(text, narrow)),
+            overflows: true,
+        }
     }
 
     /// The most of `message` that `fits`, with an ellipsis in place of the rest, and no space before it. Looked for by halves, as the
@@ -140,7 +165,11 @@ impl ToastCard {
             .collect();
         let cut = |letters: usize| match letters {
             0 => Self::ELLIPSIS.to_string(),
-            _ => format!("{}{}", message[..ends[letters - 1]].trim_end(), Self::ELLIPSIS),
+            _ => format!(
+                "{}{}",
+                message[..ends[letters - 1]].trim_end(),
+                Self::ELLIPSIS
+            ),
         };
         let (mut fitting, mut over) = (0, ends.len());
         while fitting < over {
@@ -333,7 +362,11 @@ impl State<ToastCard> for ToastCardState {
         let expanded = this.expanded;
         let style = fonts::ui().font_size(13).color(theme.text);
         // What a notification that is going on says after its message is not cut; the widest it is: ` 100%`.
-        let suffix = if notification.loading && notification.progress.is_some() { " 100%" } else { "" };
+        let suffix = if notification.loading && notification.progress.is_some() {
+            " 100%"
+        } else {
+            ""
+        };
         let message = ToastCard::collapse_spaces(&notification.message);
         let fitted = {
             let key = (&message, suffix, expanded, ctx.scale);
@@ -370,7 +403,11 @@ impl State<ToastCard> for ToastCardState {
 
         // The button that shows the rest of the text, and the first lines again: only when there is a rest.
         let more = (overflows || expanded).then(|| {
-            let glyph = if expanded { Icons::CHEVRON_UP } else { Icons::CHEVRON_DOWN };
+            let glyph = if expanded {
+                Icons::CHEVRON_UP
+            } else {
+                Icons::CHEVRON_DOWN
+            };
             Button::new()
                 .no_decor()
                 .on_press(move || this.set_state(|state| state.toggle_expanded()))
@@ -531,11 +568,20 @@ mod tests {
         let lines = |count: f32| count * ToastCard::LINE_HEIGHT;
         assert!(!ToastCard::overflows(0.0));
         assert!(!ToastCard::overflows(lines(1.0)));
-        assert!(!ToastCard::overflows(lines(2.0)), "two lines are what a toast shows");
+        assert!(
+            !ToastCard::overflows(lines(2.0)),
+            "two lines are what a toast shows"
+        );
         assert!(ToastCard::overflows(lines(3.0)));
         assert!(ToastCard::overflows(lines(40.0)));
-        assert!(!ToastCard::overflows(f32::NAN), "what is not a height is not a reason for a button");
-        assert!(!ToastCard::overflows(lines(2.0) + 0.3), "a part of a pixel is not a line");
+        assert!(
+            !ToastCard::overflows(f32::NAN),
+            "what is not a height is not a reason for a button"
+        );
+        assert!(
+            !ToastCard::overflows(lines(2.0) + 0.3),
+            "a part of a pixel is not a line"
+        );
     }
 
     /// A stand-in for measuring: a line holds as many letters as `width` has 6.5 px, and each line is a line tall.
@@ -549,7 +595,11 @@ mod tests {
     fn text_that_fits_two_lines_is_shown_whole_with_no_chevron() {
         for message in ["", "Indexing", &"a".repeat(70)] {
             let fitted = ToastCard::fit_text(message, "", false, height_of);
-            assert_eq!((fitted.text.as_str(), fitted.overflows), (message, false), "{message:?}");
+            assert_eq!(
+                (fitted.text.as_str(), fitted.overflows),
+                (message, false),
+                "{message:?}"
+            );
         }
         // As long as there is room for without the chevron: the chevron is not there to take room from it.
         let wide = ToastCard::text_width(false);
@@ -564,24 +614,41 @@ mod tests {
         let fitted = ToastCard::fit_text(&message, "", false, height_of);
         assert!(fitted.overflows);
         assert!(fitted.text.ends_with('\u{2026}'), "{:?}", fitted.text);
-        assert!(!fitted.text.contains(" \u{2026}"), "no space is left before it");
-        assert!(message.starts_with(fitted.text.trim_end_matches('\u{2026}')), "it is the start of the message");
+        assert!(
+            !fitted.text.contains(" \u{2026}"),
+            "no space is left before it"
+        );
+        assert!(
+            message.starts_with(fitted.text.trim_end_matches('\u{2026}')),
+            "it is the start of the message"
+        );
         // Two lines at the width the text has with the chevron, and not one letter fewer than that holds.
         let narrow = ToastCard::text_width(true);
-        assert!(!ToastCard::overflows(height_of(&fitted.text, narrow)), "it is two lines");
+        assert!(
+            !ToastCard::overflows(height_of(&fitted.text, narrow)),
+            "it is two lines"
+        );
         // The next letter of the message that is not a space would not fit: it is cut where it has to be.
         let cut = fitted.text.trim_end_matches('\u{2026}');
         let rest = &message[cut.len()..];
-        let next = rest.find(|letter: char| !letter.is_whitespace()).expect("there is more of the message");
+        let next = rest
+            .find(|letter: char| !letter.is_whitespace())
+            .expect("there is more of the message");
         let one_more = format!("{}{}\u{2026}", cut, &rest[..=next]);
-        assert!(ToastCard::overflows(height_of(&one_more, narrow)), "{one_more:?} fits");
+        assert!(
+            ToastCard::overflows(height_of(&one_more, narrow)),
+            "{one_more:?} fits"
+        );
     }
 
     #[test]
     fn expanded_text_is_shown_whole_and_still_asks_for_the_chevron() {
         let message = "word ".repeat(60);
         let fitted = ToastCard::fit_text(&message, "", true, height_of);
-        assert_eq!((fitted.text.as_str(), fitted.overflows), (message.as_str(), true));
+        assert_eq!(
+            (fitted.text.as_str(), fitted.overflows),
+            (message.as_str(), true)
+        );
     }
 
     #[test]
@@ -590,35 +657,72 @@ mod tests {
         let per_line = (narrow / 6.5).floor() as usize;
         let message = "a".repeat(2 * per_line - 2);
         assert!(!ToastCard::fit_text(&message, "", false, height_of).overflows);
-        assert!(ToastCard::fit_text(&message, " 100%", false, height_of).overflows, "the percentage takes room after it");
+        assert!(
+            ToastCard::fit_text(&message, " 100%", false, height_of).overflows,
+            "the percentage takes room after it"
+        );
     }
 
     #[test]
-    fn the_cut_is_at_a_letter_and_a_very_long_word_or_a_height_that_is_not_a_number_does_not_hurt() {
+    fn the_cut_is_at_a_letter_and_a_very_long_word_or_a_height_that_is_not_a_number_does_not_hurt()
+    {
         let fitted = ToastCard::fit_text(&"日本語".repeat(80), "", false, height_of);
-        assert!(fitted.text.ends_with('\u{2026}') && fitted.overflows, "{:?}", fitted.text);
+        assert!(
+            fitted.text.ends_with('\u{2026}') && fitted.overflows,
+            "{:?}",
+            fitted.text
+        );
         let word = "x".repeat(10_000);
         let fitted = ToastCard::fit_text(&word, "", false, height_of);
         assert!(fitted.overflows && fitted.text.chars().count() < 200);
         let fitted = ToastCard::fit_text("anything", "", false, |_, _| f32::NAN);
-        assert_eq!((fitted.text.as_str(), fitted.overflows), ("anything", false), "what is not a height is not a reason to cut");
-        assert_eq!(ToastCard::cut_to_fit("abc", |_| false), "\u{2026}", "when nothing fits there is the ellipsis");
+        assert_eq!(
+            (fitted.text.as_str(), fitted.overflows),
+            ("anything", false),
+            "what is not a height is not a reason to cut"
+        );
+        assert_eq!(
+            ToastCard::cut_to_fit("abc", |_| false),
+            "\u{2026}",
+            "when nothing fits there is the ellipsis"
+        );
         assert_eq!(ToastCard::cut_to_fit("", |_| true), "\u{2026}");
-        assert_eq!(ToastCard::cut_to_fit("a  b", |text| text.chars().count() <= 3), "a\u{2026}", "spaces before the ellipsis are dropped");
+        assert_eq!(
+            ToastCard::cut_to_fit("a  b", |text| text.chars().count() <= 3),
+            "a\u{2026}",
+            "spaces before the ellipsis are dropped"
+        );
     }
 
     #[test]
     fn the_text_is_as_wide_as_the_row_leaves_it_which_was_measured_in_the_app() {
         // The text box was measured at 243 px in the app with the one button; the width here is that, less the margin that is left out.
-        assert_eq!(ToastCard::text_width(false), 243.0 - ToastCard::MEASURE_MARGIN);
-        assert_eq!(ToastCard::text_width(true), ToastCard::text_width(false) - ToastCard::BUTTON - ToastCard::BUTTON_GAP);
+        assert_eq!(
+            ToastCard::text_width(false),
+            243.0 - ToastCard::MEASURE_MARGIN
+        );
+        assert_eq!(
+            ToastCard::text_width(true),
+            ToastCard::text_width(false) - ToastCard::BUTTON - ToastCard::BUTTON_GAP
+        );
     }
 
     #[test]
     fn a_run_of_spaces_is_one_space_in_what_is_shown_and_a_line_break_is_kept() {
-        assert_eq!(ToastCard::collapse_spaces("metadata:     Blocking"), "metadata: Blocking");
-        assert_eq!(ToastCard::collapse_spaces("a \t  b"), "a b", "a tab is a space");
-        assert_eq!(ToastCard::collapse_spaces("one\ntwo  three"), "one\ntwo three", "a line break stays");
+        assert_eq!(
+            ToastCard::collapse_spaces("metadata:     Blocking"),
+            "metadata: Blocking"
+        );
+        assert_eq!(
+            ToastCard::collapse_spaces("a \t  b"),
+            "a b",
+            "a tab is a space"
+        );
+        assert_eq!(
+            ToastCard::collapse_spaces("one\ntwo  three"),
+            "one\ntwo three",
+            "a line break stays"
+        );
         assert_eq!(ToastCard::collapse_spaces("日本  語"), "日本 語");
         assert_eq!(ToastCard::collapse_spaces(""), "");
         assert_eq!(ToastCard::collapse_spaces("   "), " ");

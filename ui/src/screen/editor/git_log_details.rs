@@ -9,16 +9,12 @@ use aimer::input::button::Button;
 use aimer::style::{
     BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow, TextStyle,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, Icons, Key, ProviderHandle, Row,
-    ScrollBehavior, Scrollable, SizedBox, Widget, list,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, Icons, Key,
+    ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, Widget, list,
+};
 
-use refractor_workspace::workspace::Workspace;
-use refractor_git::Change;
-use refractor_git::log::{LogCommit, format_commit_date};
-use refractor_git::operations::{ChangedFile, CommitSummary};
 use crate::components::icon::{icon, material};
 use crate::components::pad::pad;
 use crate::components::rule;
@@ -26,6 +22,10 @@ use crate::file_icons::{file_icon, folder_icon};
 use crate::fonts;
 use crate::screen::editor::file_row::change_color;
 use crate::theme::CodeTheme;
+use refractor_git::Change;
+use refractor_git::log::{LogCommit, format_commit_date};
+use refractor_git::operations::{ChangedFile, CommitSummary};
+use refractor_workspace::workspace::Workspace;
 
 /// Width of the right commit details pane in logical pixels.
 pub const DETAILS_PANE_WIDTH: u32 = 256;

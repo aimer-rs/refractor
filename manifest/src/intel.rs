@@ -14,10 +14,10 @@ use super::complete::{Candidate, Completion, Place};
 use super::crates::{
     CrateInfo, compare_semver, format_crate_hover, load_lock_versions, resolve_crate,
 };
-use refractor_lsp::ItemKind;
 use super::local::{LocalWorkspace, normal, relative};
 use super::registry;
 use super::scan::{Entry, EntryKind, Kind, Value};
+use refractor_lsp::ItemKind;
 
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
@@ -52,7 +52,11 @@ fn dependency_table_index(names: &[&str]) -> Option<usize> {
 }
 
 fn entry_names(entry: &Entry) -> Vec<&str> {
-    entry.segments.iter().map(|s| s.name.as_str()).collect()
+    entry
+        .segments
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect()
 }
 
 fn string_inner(value: &Value) -> Option<(&str, Range<usize>)> {
@@ -123,7 +127,9 @@ fn collect_dependencies<'a>(entries: &'a [Entry]) -> Vec<DepDecl<'a>> {
                 }
                 decl.inlay_at = decl.inlay_at.max(val.span.end);
             }
-            (["workspace"], Some(val)) if matches!(val.kind, Kind::Boolean) && val.text == "true" => {
+            (["workspace"], Some(val))
+                if matches!(val.kind, Kind::Boolean) && val.text == "true" =>
+            {
                 decl.workspace = true;
                 decl.inlay_at = decl.inlay_at.max(val.span.end);
             }
@@ -197,10 +203,7 @@ pub fn check_dependencies(entries: &[Entry], manifest_dir: Option<&Path>) -> Vec
                     problems.push(Problem {
                         span: span.clone(),
                         severity: Severity::Error,
-                        message: format!(
-                            "unknown feature `{feat}` for crate `{}`",
-                            info.name
-                        ),
+                        message: format!("unknown feature `{feat}` for crate `{}`", info.name),
                     });
                 }
             }
@@ -239,7 +242,10 @@ pub fn hover_dependency(
         let span = if let Some((_, fspan)) = on_feature {
             fspan.clone()
         } else if on_version {
-            dep.version.as_ref().map(|(_, s)| s.clone()).unwrap_or(dep.key_span.clone())
+            dep.version
+                .as_ref()
+                .map(|(_, s)| s.clone())
+                .unwrap_or(dep.key_span.clone())
         } else {
             dep.key_span.clone()
         };
@@ -265,7 +271,10 @@ pub fn dependency_inlays(entries: &[Entry], manifest_dir: Option<&Path>) -> Vec<
             continue;
         }
         let resolved = lock.get(dep.crate_name).and_then(|v| v.first());
-        let declared_exact = dep.version.as_ref().map(|(v, _)| v.trim_start_matches(['^', '~', '=']));
+        let declared_exact = dep
+            .version
+            .as_ref()
+            .map(|(v, _)| v.trim_start_matches(['^', '~', '=']));
         let Some(res) = resolved else {
             continue;
         };
@@ -380,7 +389,10 @@ pub fn complete_dependency(
         let shared = table_idx == 1;
         let mut items = manifest_dir.map_or_else(Vec::new, |dir| {
             local_items(dir, shared, |name| {
-                fits(name) && name.to_ascii_lowercase().contains(&typed.to_ascii_lowercase())
+                fits(name)
+                    && name
+                        .to_ascii_lowercase()
+                        .contains(&typed.to_ascii_lowercase())
             })
         });
         items.extend(
@@ -411,10 +423,17 @@ pub fn complete_dependency(
 
 /// The versions of `info` that begin as what is typed of one at `caret`, the newest first, in the string of `text` that
 /// starts at `start`. None in the middle of a version, whose rest would be left behind what is put in.
-fn version_completion(info: CrateInfo, text: &str, start: usize, caret: usize) -> Option<Completion> {
+fn version_completion(
+    info: CrateInfo,
+    text: &str,
+    start: usize,
+    caret: usize,
+) -> Option<Completion> {
     /// The most versions offered at once: more of a version finds the others.
     const OFFERED: usize = 25;
-    if text[caret..].starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')) {
+    if text[caret..]
+        .starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+    {
         return None;
     }
     // After the last of what compares, and separates, the versions of a requirement.
@@ -449,7 +468,11 @@ fn version_completion(info: CrateInfo, text: &str, start: usize, caret: usize) -
 
 /// What is typed of the name of a dependency where the caret is: the start of a line of a table of dependencies, which may be
 /// nothing. None where the caret is anywhere else.
-pub(super) fn name_being_typed<'a>(text: &'a str, entries: &[Entry], caret: usize) -> Option<&'a str> {
+pub(super) fn name_being_typed<'a>(
+    text: &'a str,
+    entries: &[Entry],
+    caret: usize,
+) -> Option<&'a str> {
     let before_caret = text.get(..caret)?;
     let line_start = before_caret.rfind('\n').map_or(0, |at| at + 1);
     let typed = text[line_start..caret].trim_start();
@@ -474,7 +497,11 @@ fn local_items(dir: &Path, shared: bool, fits: impl Fn(&str) -> bool) -> Vec<Can
     };
     let own = normal(dir);
     let mut items = Vec::new();
-    for local in workspace.crates.iter().filter(|local| local.dir != own && fits(&local.name)) {
+    for local in workspace
+        .crates
+        .iter()
+        .filter(|local| local.dir != own && fits(&local.name))
+    {
         let name = &local.name;
         // Before the crates of the registry, the workspace's own declaration first.
         let item = |order: u8, insert: String, detail: String| Candidate {
@@ -502,7 +529,12 @@ fn path_items(wanted: &str, content: &str, caret: usize, dir: &Path) -> Option<C
     let workspace = LocalWorkspace::of(dir)?;
     let word = content
         .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
-        .map_or(0, |at| at + content[at..].chars().next().map_or(1, char::len_utf8));
+        .map_or(0, |at| {
+            at + content[at..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8)
+        });
     let (kept, word) = content.split_at(word);
     let own = normal(dir);
     let items: Vec<Candidate> = workspace
@@ -511,9 +543,16 @@ fn path_items(wanted: &str, content: &str, caret: usize, dir: &Path) -> Option<C
         .filter(|local| local.dir != own)
         .filter_map(|local| {
             let way = relative(dir, &local.dir);
-            let rest = way.strip_prefix(kept).filter(|rest| !rest.is_empty())?.to_owned();
+            let rest = way
+                .strip_prefix(kept)
+                .filter(|rest| !rest.is_empty())?
+                .to_owned();
             // With nothing kept, the name of the crate is what is likely to be typed.
-            let filter = if kept.is_empty() { local.name.clone() } else { rest.clone() };
+            let filter = if kept.is_empty() {
+                local.name.clone()
+            } else {
+                rest.clone()
+            };
             let order = u8::from(local.name != wanted);
             Some(Candidate {
                 detail: format!("crate {}", local.name),
@@ -535,7 +574,10 @@ fn path_items(wanted: &str, content: &str, caret: usize, dir: &Path) -> Option<C
 
 /// Detects when the caret is inside the string of a `path` of a dependency, returning its name and what the string has up to
 /// the caret.
-fn path_completion_context<'a>(before: &'a str, header_dep: Option<&str>) -> Option<(String, &'a str)> {
+fn path_completion_context<'a>(
+    before: &'a str,
+    header_dep: Option<&str>,
+) -> Option<(String, &'a str)> {
     // Inside a string: one quote more than there are pairs of them.
     if before.matches('"').count() % 2 == 0 {
         return None;
@@ -571,7 +613,10 @@ fn feature_completion_context(
         return None;
     }
     // Must be inside an open double quote for the feature string.
-    let quote_count = inside_arr.bytes().filter(|&b| b == b'"').count();
+    let quote_count = inside_arr
+        .bytes()
+        .filter(|&b| b == b'"')
+        .count();
     if quote_count % 2 == 0 {
         return None;
     }
@@ -661,7 +706,10 @@ fn resolve_dep_override(
     }
     // Fallback: extract `path = "..."` from the current half-typed line if present.
     let path = before.find("path").and_then(|idx| {
-        let after = before[idx + 4..].trim_start().strip_prefix('=')?.trim_start();
+        let after = before[idx + 4..]
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start();
         let after_q = after.strip_prefix('"')?;
         let end = after_q.find('"')?;
         Some(after_q[..end].to_owned())
@@ -672,8 +720,8 @@ fn resolve_dep_override(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use refractor_base::scratch::Scratch;
     use crate::scan::Scan;
+    use refractor_base::scratch::Scratch;
 
     #[test]
     fn checks_unknown_and_duplicate_features_and_missing_path_dependencies() {
@@ -693,13 +741,15 @@ missing = { path = "does_not_exist" }
         assert!(
             problems
                 .iter()
-                .any(|p| p.severity == Severity::Warning && p.message.contains("duplicate feature `foo`")),
+                .any(|p| p.severity == Severity::Warning
+                    && p.message.contains("duplicate feature `foo`")),
             "expected duplicate feature warning, got {problems:?}"
         );
         assert!(
             problems
                 .iter()
-                .any(|p| p.severity == Severity::Error && p.message.contains("unknown feature `bogus`")),
+                .any(|p| p.severity == Severity::Error
+                    && p.message.contains("unknown feature `bogus`")),
             "expected unknown feature error, got {problems:?}"
         );
         assert!(
@@ -746,8 +796,15 @@ missing = { path = "does_not_exist" }
             "Cargo.toml",
             "[workspace]\nmembers = [\"first\", \"crates/*\", \"app\", \"gone\"]\n[workspace.dependencies]\nfirst = { path = \"first\" }\n",
         );
-        for (folder, name) in [("first", "first"), ("crates/second", "second"), ("app", "app")] {
-            scratch.file(&format!("{folder}/Cargo.toml"), &format!("[package]\nname = \"{name}\"\n"));
+        for (folder, name) in [
+            ("first", "first"),
+            ("crates/second", "second"),
+            ("app", "app"),
+        ] {
+            scratch.file(
+                &format!("{folder}/Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\n"),
+            );
         }
         scratch
     }
@@ -757,40 +814,76 @@ missing = { path = "does_not_exist" }
         let caret = marked.find('|').expect("a caret");
         let text = marked.replacen('|', "", 1);
         let dir = scratch.0.join(folder);
-        let Some(found) = complete_dependency(&text, &Scan::of(&text).entries, caret, Some(&dir)) else {
+        let Some(found) = complete_dependency(&text, &Scan::of(&text).entries, caret, Some(&dir))
+        else {
             return Default::default();
         };
         let mut items = found.items;
-        items.sort_by_key(|item| item.sort.clone().unwrap_or_else(|| item.label.clone()));
+        items.sort_by_key(|item| {
+            item.sort
+                .clone()
+                .unwrap_or_else(|| item.label.clone())
+        });
         (
             text[found.start..caret].to_owned(),
             items
                 .into_iter()
                 // Those of the registry are told by their detail, a version.
-                .filter(|item| !item.detail.starts_with(|c: char| c.is_ascii_digit()))
+                .filter(|item| {
+                    !item
+                        .detail
+                        .starts_with(|c: char| c.is_ascii_digit())
+                })
                 .map(|item| (item.label, item.insert))
                 .collect(),
         )
     }
 
     fn pairs(of: &[(&str, &str)]) -> Vec<(String, String)> {
-        of.iter().map(|&(a, b)| (a.to_owned(), b.to_owned())).collect()
+        of.iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect()
     }
 
     #[test]
     fn a_path_is_completed_to_the_crates_of_the_workspace_the_one_of_the_name_first() {
         let scratch = workspace();
-        let (word, items) = offered(&scratch, "app", "[dependencies]\nsecond = { path = \"|\" }\n");
+        let (word, items) = offered(
+            &scratch,
+            "app",
+            "[dependencies]\nsecond = { path = \"|\" }\n",
+        );
         assert_eq!(word, "");
-        assert_eq!(items, pairs(&[("../crates/second", "../crates/second"), ("../first", "../first")]));
+        assert_eq!(
+            items,
+            pairs(&[
+                ("../crates/second", "../crates/second"),
+                ("../first", "../first")
+            ])
+        );
         // After a folder of the path, what is left of it is written.
-        let (word, items) = offered(&scratch, "app", "[dependencies]\nfirst = { path = \"../fi|\" }\n");
+        let (word, items) = offered(
+            &scratch,
+            "app",
+            "[dependencies]\nfirst = { path = \"../fi|\" }\n",
+        );
         assert_eq!(word, "fi");
-        assert_eq!(items, pairs(&[("../first", "first"), ("../crates/second", "crates/second")]));
-        let (_, items) = offered(&scratch, "app", "[dependencies.first]\npath = \"../crates/|\n");
+        assert_eq!(
+            items,
+            pairs(&[("../first", "first"), ("../crates/second", "crates/second")])
+        );
+        let (_, items) = offered(
+            &scratch,
+            "app",
+            "[dependencies.first]\npath = \"../crates/|\n",
+        );
         assert_eq!(items, pairs(&[("../crates/second", "second")]));
         // From the root, and not to the root itself.
-        let (_, items) = offered(&scratch, "", "[workspace.dependencies]\nfirst = { path = \"|\" }\n");
+        let (_, items) = offered(
+            &scratch,
+            "",
+            "[workspace.dependencies]\nfirst = { path = \"|\" }\n",
+        );
         assert_eq!(items[0], ("first".to_owned(), "first".to_owned()));
     }
 
@@ -801,16 +894,33 @@ missing = { path = "does_not_exist" }
         assert_eq!(word, "fir");
         assert_eq!(
             items,
-            pairs(&[("first", "first = { workspace = true }"), ("first", "first = { path = \"../first\" }")])
+            pairs(&[
+                ("first", "first = { workspace = true }"),
+                ("first", "first = { path = \"../first\" }")
+            ])
         );
         let (_, items) = offered(&scratch, "app", "[dev-dependencies]\nsec|");
-        assert_eq!(items, pairs(&[("second", "second = { path = \"../crates/second\" }")]));
+        assert_eq!(
+            items,
+            pairs(&[("second", "second = { path = \"../crates/second\" }")])
+        );
         // For the whole workspace there is no `workspace = true`, and the path is from the root.
         let (_, items) = offered(&scratch, "", "[workspace.dependencies]\nsec|");
-        assert_eq!(items, pairs(&[("second", "second = { path = \"crates/second\" }")]));
+        assert_eq!(
+            items,
+            pairs(&[("second", "second = { path = \"crates/second\" }")])
+        );
         // What is declared is not offered again, nor the crate to itself.
-        assert!(offered(&scratch, "app", "[dependencies]\nfirst = \"1\"\nfir|").1.is_empty());
-        assert!(offered(&scratch, "app", "[dependencies]\nap|").1.is_empty());
+        assert!(
+            offered(&scratch, "app", "[dependencies]\nfirst = \"1\"\nfir|")
+                .1
+                .is_empty()
+        );
+        assert!(
+            offered(&scratch, "app", "[dependencies]\nap|")
+                .1
+                .is_empty()
+        );
     }
 
     #[test]
@@ -818,12 +928,20 @@ missing = { path = "does_not_exist" }
         let scratch = workspace();
         let dir = scratch.0.join("app");
         let text = "[dependencies]\nSec";
-        let found = complete_dependency(text, &Scan::of(text).entries, text.len(), Some(&dir)).expect("offered");
-        let local: Vec<_> = found.items.iter().filter(|item| item.kind == Some(ItemKind::LocalCrate)).collect();
+        let found = complete_dependency(text, &Scan::of(text).entries, text.len(), Some(&dir))
+            .expect("offered");
+        let local: Vec<_> = found
+            .items
+            .iter()
+            .filter(|item| item.kind == Some(ItemKind::LocalCrate))
+            .collect();
         assert_eq!(local.len(), 1, "{local:?}");
         assert_eq!(local[0].label, "second");
         assert!(
-            found.items.iter().all(|item| matches!(item.kind, Some(ItemKind::Crate | ItemKind::LocalCrate))),
+            found
+                .items
+                .iter()
+                .all(|item| matches!(item.kind, Some(ItemKind::Crate | ItemKind::LocalCrate))),
             "every name offered is a crate"
         );
     }
@@ -842,7 +960,11 @@ missing = { path = "does_not_exist" }
             let caret = marked.find('|').expect("a caret");
             let text = marked.replacen('|', "", 1);
             let entries = Scan::of(&text).entries;
-            assert_eq!(complete_dependency(&text, &entries, caret, Some(&dir)), None, "{marked:?}");
+            assert_eq!(
+                complete_dependency(&text, &entries, caret, Some(&dir)),
+                None,
+                "{marked:?}"
+            );
             assert_eq!(
                 crate::complete::complete(crate::schema::Schema::cargo(), &text, &entries, caret),
                 None,
@@ -855,7 +977,11 @@ missing = { path = "does_not_exist" }
     fn where_there_is_no_workspace_there_are_no_local_crates() {
         let scratch = Scratch::new("cargo-intel-alone");
         scratch.file("Cargo.toml", "[package]\nname = \"alone\"\n");
-        assert!(offered(&scratch, "", "[dependencies]\nx = { path = \"|\" }").1.is_empty());
+        assert!(
+            offered(&scratch, "", "[dependencies]\nx = { path = \"|\" }")
+                .1
+                .is_empty()
+        );
     }
 
     /// What is offered at the `|` of `marked` for a crate of the versions `newest_first`.
@@ -874,21 +1000,40 @@ missing = { path = "does_not_exist" }
         items.sort_by(|a, b| a.sort.cmp(&b.sort));
         Some((
             text[found.start..caret].to_owned(),
-            items.into_iter().map(|item| item.insert).collect(),
+            items
+                .into_iter()
+                .map(|item| item.insert)
+                .collect(),
         ))
     }
 
     #[test]
     fn versions_are_offered_the_newest_first_and_those_that_begin_as_what_is_typed() {
         // 1.0.229 down to 1.0.200, and an old one past what is offered at once.
-        let mut all: Vec<String> = (200..230).rev().map(|patch| format!("1.0.{patch}")).collect();
+        let mut all: Vec<String> = (200..230)
+            .rev()
+            .map(|patch| format!("1.0.{patch}"))
+            .collect();
         all.extend(["1.0.9".to_owned(), "0.9.15".to_owned()]);
         let (typed, found) = versions_at("serde = \"|\"", &all).expect("offered");
         assert_eq!((typed.as_str(), found.len()), ("", 25));
         assert_eq!(found[..2], ["1.0.229", "1.0.228"]);
-        assert_eq!(versions_at("serde = \"0.|\"", &all), Some(("0.".to_owned(), vec!["0.9.15".to_owned()])));
-        assert_eq!(versions_at("serde = \"^1.0.9|", &all).expect("offered").1, ["1.0.9"]);
-        assert_eq!(versions_at("serde = \">=0.9, <1.0.22|\"", &all).expect("offered").0, "1.0.22");
+        assert_eq!(
+            versions_at("serde = \"0.|\"", &all),
+            Some(("0.".to_owned(), vec!["0.9.15".to_owned()]))
+        );
+        assert_eq!(
+            versions_at("serde = \"^1.0.9|", &all)
+                .expect("offered")
+                .1,
+            ["1.0.9"]
+        );
+        assert_eq!(
+            versions_at("serde = \">=0.9, <1.0.22|\"", &all)
+                .expect("offered")
+                .0,
+            "1.0.22"
+        );
         assert_eq!(versions_at("serde = \"2|\"", &all), None);
         assert_eq!(versions_at("serde = \"|\"", &[]), None);
     }

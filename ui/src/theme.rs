@@ -1,6 +1,6 @@
 use aimer::input::button::ButtonVisualState;
-use refractor_base::settings::ThemeMode;
 use aimer::{Color, Theme};
+use refractor_base::settings::ThemeMode;
 
 /// The colors of the editor. Derives `Theme` so `AnimatedTheme` can provide it to the tree.
 ///
@@ -117,8 +117,7 @@ impl CodeTheme {
             weak_line: Color::Rgb(128, 146, 184),
             advice: Color::Rgb(255, 196, 46),
             info: Color::Rgb(43, 134, 252),
-            no_problem: Color::Rgb(0, 255, 0)
-            
+            no_problem: Color::Rgb(0, 255, 0),
         }
     }
 
@@ -153,10 +152,9 @@ impl CodeTheme {
             weak_line: Color::Rgb(104, 120, 160),
             advice: Color::Rgb(184, 134, 11),
             info: Color::Rgb(35, 108, 204),
-            no_problem: Color::Rgb(0, 168, 0)
+            no_problem: Color::Rgb(0, 168, 0),
         }
     }
-    
 }
 
 #[cfg(test)]

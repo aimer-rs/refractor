@@ -16,12 +16,13 @@ use aimer::events::element::Modifiers;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::share::{RcProjectExt, ShareRef, Shared};
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
+use aimer::text::Text;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, ChildBuilder, Color, Column, Expanded, FocusNode, Key, ProviderContext,
-    ProviderHandle, Row as Line, State, StateUpdater, StateView, StatefulWidget, Widget, list,
+    AnyWidget, BoxAlignment, BuildContext, ChildBuilder, Color, Column, Expanded, FocusNode, Key,
+    ProviderContext, ProviderHandle, Row as Line, State, StateUpdater, StateView, StatefulWidget,
+    Widget, list,
 };
-use aimer::text::Text;
 use refractor_base::tree::Row;
 use refractor_git::Change;
 use refractor_workspace::tree_ops;
@@ -292,8 +293,6 @@ impl State<FileRow> for FileRowState {
     }
 }
 
-
-
 impl FileRow {
     /// The row itself, which takes what is dropped on it into `dest_dir`: the folder of a folder's
     /// row, and the folder that holds a file's. What the row shows is asked of its own path.
@@ -548,11 +547,11 @@ mod tests {
     use super::*;
     use crate::components::pad::pad;
     use crate::screen::editor::tree_view::{GUIDE_ALPHA, guide_colors_for_depth};
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
     use aimer::time::Duration;
     use aimer::{AimerApp, Column, Container, Dimension, ScrollController, Scrollable, SizedBox};
-    use aimer::quiver::HeadlessOptions;
     use std::cell::RefCell;
 
     #[derive(Clone, StatefulWidget)]
@@ -866,7 +865,9 @@ mod tests {
         use aimer::style::AnimatedTheme;
         use refractor_base::scratch::Scratch;
 
-        fn collapse_height<W: Widget + 'static>(app: &aimer::quiver::HeadlessAimerApp<W>) -> Option<f32> {
+        fn collapse_height<W: Widget + 'static>(
+            app: &aimer::quiver::HeadlessAimerApp<W>,
+        ) -> Option<f32> {
             app.interaction_rects()
                 .into_iter()
                 .find_map(|(name, rect)| {

@@ -4,7 +4,8 @@ use super::*;
 use refractor_lsp::Weight;
 
 #[test]
-fn the_code_blocks_that_follow_each_other_are_one_block_with_their_parts_on_the_lines_that_follow_each_other() {
+fn the_code_blocks_that_follow_each_other_are_one_block_with_their_parts_on_the_lines_that_follow_each_other()
+ {
     // As rust-analyzer says what a name is: where it is, and then what it is, in two fences.
     let said = "```rust\naimer_quiver::aimer_app\n```\n\n```rust\npub struct AimerApp\n```\n\n---\n\nDocs.";
     assert_eq!(
@@ -42,10 +43,7 @@ fn blocks_that_have_words_between_them_or_are_in_other_languages_or_are_not_clos
 
 #[test]
 fn a_block_whose_language_is_not_said_joins_one_that_is_and_a_longer_or_tilde_fence_is_a_fence() {
-    assert_eq!(
-        Card::merged("```\na\n```\n\n```\nb\n```"),
-        "```\na\nb\n```"
-    );
+    assert_eq!(Card::merged("```\na\n```\n\n```\nb\n```"), "```\na\nb\n```");
     assert_eq!(
         Card::merged("~~~rust\na\n~~~\n\n~~~rust\nb\n~~~"),
         "~~~rust\na\nb\n~~~"
@@ -335,7 +333,11 @@ fn a_card_that_says_what_a_name_is_and_then_more_has_a_rule_between_them() {
         assert_eq!(Card::laid_out(&said), said, "{rule:?}");
     }
     let sections = "```rust\nstruct S\n```\n\n---\n\nsize = 16\n\n---\n\nWords.";
-    assert_eq!(Card::laid_out(sections), sections, "the sections of a server are as it made them");
+    assert_eq!(
+        Card::laid_out(sections),
+        sections,
+        "the sections of a server are as it made them"
+    );
     // A list is not a rule.
     assert_eq!(
         Card::laid_out("```rust\nfn\n```\n\n- one\n- two"),
@@ -369,7 +371,9 @@ fn the_rule_goes_under_a_block_of_any_fence_and_the_text_of_any_script() {
         "````rust\n```\n````\n\n---\n\nW."
     );
     assert_eq!(
-        Card::laid_out("```rust\nlet caf\u{e9} = \"\u{4e16}\u{754c}\";\n```\n\nCaf\u{e9} \u{4e16}\u{754c}."),
+        Card::laid_out(
+            "```rust\nlet caf\u{e9} = \"\u{4e16}\u{754c}\";\n```\n\nCaf\u{e9} \u{4e16}\u{754c}."
+        ),
         "```rust\nlet caf\u{e9} = \"\u{4e16}\u{754c}\";\n```\n\n---\n\nCaf\u{e9} \u{4e16}\u{754c}."
     );
     assert_eq!(

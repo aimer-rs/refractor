@@ -36,13 +36,18 @@ impl Lsp {
         let mut child_ids = Vec::with_capacity(ready.len());
         for idx in ready {
             let shared = Rc::clone(&state);
-            if let Some(id) =
-                self.ask_in_slot(idx, protocol::WORKSPACE_SYMBOL, params.clone(), move |reply| {
+            if let Some(id) = self.ask_in_slot(
+                idx,
+                protocol::WORKSPACE_SYMBOL,
+                params.clone(),
+                move |reply| {
                     let finish = {
                         let mut fanout = shared.borrow_mut();
                         if let Some(answer) = reply {
                             fanout.any_ok = true;
-                            fanout.symbols.extend(protocol::parse_symbols(&answer));
+                            fanout
+                                .symbols
+                                .extend(protocol::parse_symbols(&answer));
                         }
                         fanout.remaining = fanout.remaining.saturating_sub(1);
                         if fanout.remaining == 0 {
@@ -57,8 +62,8 @@ impl Lsp {
                     if let Some((cb, result)) = finish {
                         cb(result);
                     }
-                })
-            {
+                },
+            ) {
                 child_ids.push(id);
             }
         }

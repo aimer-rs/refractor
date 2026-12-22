@@ -34,7 +34,11 @@ impl Source for Fake {
 impl Fake {
     /// Says that there is more to say than the request made last was answered with.
     fn has_more(&self) {
-        let more = self.more.borrow_mut().take().expect("someone is waiting for more");
+        let more = self
+            .more
+            .borrow_mut()
+            .take()
+            .expect("someone is waiting for more");
         more();
     }
 
@@ -670,23 +674,37 @@ fn a_macro_is_completed_with_the_caret_in_its_brackets() {
 fn a_derive_is_completed_without_brackets() {
     // As rust-analyzer says it: a derive is of the kind of a function, and what it is stands where a signature would.
     for detail in ["macro Debug", "proc_macro Debug"] {
-        let (text, caret, _) = completed("#[derive(Deb", |at| function_at("Debug", at, Some(detail)));
+        let (text, caret, _) =
+            completed("#[derive(Deb", |at| function_at("Debug", at, Some(detail)));
         assert_eq!(text, "#[derive(Debug", "{detail}");
         assert_eq!(caret, 14..14, "{detail}");
     }
-    let (text, _, _) = completed("    Clo", |at| function_at("Clone", at, Some("macro Clone")));
-    assert_eq!(text, "    Clone", "on a line of its own in a derive of several lines");
+    let (text, _, _) = completed("    Clo", |at| {
+        function_at("Clone", at, Some("macro Clone"))
+    });
+    assert_eq!(
+        text, "    Clone",
+        "on a line of its own in a derive of several lines"
+    );
 }
 
 #[test]
 fn a_built_in_attribute_is_completed_without_brackets() {
     // It has no detail at all.
-    for before in ["#[must_u", "#![must_u", "    #[must_u", "struct A { #[must_u"] {
+    for before in [
+        "#[must_u",
+        "#![must_u",
+        "    #[must_u",
+        "struct A { #[must_u",
+    ] {
         let (text, _, _) = completed(before, |at| function_at("must_use", at, None));
         assert_eq!(text, format!("{before}se"), "{before}");
     }
     let (text, _, _) = completed("#[test] fn f() { ru", |at| function_at("run", at, None));
-    assert_eq!(text, "#[test] fn f() { run()", "an attribute that is closed is behind");
+    assert_eq!(
+        text, "#[test] fn f() { run()",
+        "an attribute that is closed is behind"
+    );
 }
 
 #[test]
@@ -915,7 +933,11 @@ fn return_after_a_word_that_is_typed_whole_takes_the_item_and_is_not_a_new_line(
         completer.handle_key(&NamedKey::Enter),
         "the key is the menu's, so that the text does not make a new line too"
     );
-    assert_eq!(controller.value().text(), "as", "the item is the word, and the text is as it was");
+    assert_eq!(
+        controller.value().text(),
+        "as",
+        "the item is the word, and the text is as it was"
+    );
     assert!(!completer.menu().is_open());
 
     // The longer item is one key away, and then Return is for it.
@@ -1256,16 +1278,31 @@ fn holding_shift_resolves_and_caches_completion_documentation() {
 fn an_item_with_a_place_for_the_caret_leaves_it_there_and_is_asked_again_inside_the_quotes() {
     let fake = Rc::new(Fake::default());
     let text = "first = { }";
-    let (completer, controller, _listener) =
-        typing_in(Language::Toml, text, Some(Rc::clone(&fake) as Rc<dyn Source>));
+    let (completer, controller, _listener) = typing_in(
+        Language::Toml,
+        text,
+        Some(Rc::clone(&fake) as Rc<dyn Source>),
+    );
     controller.select_bytes(10, 10);
     controller.replace_range(10..10, "pa");
     let mut snippet = item("path", 10);
-    snippet.edit = Edit { range: None, text: "path = \"\"".to_owned(), extra: vec![], caret: Some(8) };
-    fake.answer(Some(Answer { items: vec![snippet], incomplete: false }));
+    snippet.edit = Edit {
+        range: None,
+        text: "path = \"\"".to_owned(),
+        extra: vec![],
+        caret: Some(8),
+    };
+    fake.answer(Some(Answer {
+        items: vec![snippet],
+        incomplete: false,
+    }));
     assert!(completer.handle_key(&NamedKey::Enter));
     assert_eq!(controller.value().text(), "first = { path = \"\"}");
-    assert_eq!(controller.value().selection().range(), 18..18, "between the quotes");
+    assert_eq!(
+        controller.value().selection().range(),
+        18..18,
+        "between the quotes"
+    );
     assert_eq!(fake.asked.get(), 2, "what can go between them is asked for");
     fake.answer(items_at(18, &["../first"]));
     assert_eq!(all(&completer), ["../first"]);
@@ -1301,7 +1338,11 @@ fn a_source_with_more_to_say_is_asked_again_and_the_item_moved_to_stays_chosen()
     fake.has_more();
     assert_eq!(fake.asked.get(), 2);
     fake.answer(items_at(0, &["sea", "send", "set"]));
-    assert_eq!(chosen(&completer).as_deref(), Some("set"), "not the one that came before it");
+    assert_eq!(
+        chosen(&completer).as_deref(),
+        Some("set"),
+        "not the one that came before it"
+    );
     assert_eq!(all(&completer).len(), 3);
     // With nothing moved to, the best is chosen.
     controller.replace_range(2..2, " me");
@@ -1348,22 +1389,41 @@ fn a_version_that_is_chosen_takes_the_place_of_all_that_is_typed_of_it() {
         ("serde = \"", "1.", "1.0.206", "serde = \"1.0.206\""),
         ("serde = \"", "1", "1.0.206", "serde = \"1.0.206\""),
         ("serde = \"", "1.0.2", "1.0.206", "serde = \"1.0.206\""),
-        ("a = { version = \"^", "0.9.", "0.9.1", "a = { version = \"^0.9.1\""),
-        ("é = \">=1.2, <", "2.", "2.0.0-rc.1", "é = \">=1.2, <2.0.0-rc.1\""),
+        (
+            "a = { version = \"^",
+            "0.9.",
+            "0.9.1",
+            "a = { version = \"^0.9.1\"",
+        ),
+        (
+            "é = \">=1.2, <",
+            "2.",
+            "2.0.0-rc.1",
+            "é = \">=1.2, <2.0.0-rc.1\"",
+        ),
     ] {
         let fake = Rc::new(Fake::default());
-        let (completer, controller, _listener) =
-            typing_in(Language::Toml, &format!("{before}\""), Some(Rc::clone(&fake) as Rc<dyn Source>));
+        let (completer, controller, _listener) = typing_in(
+            Language::Toml,
+            &format!("{before}\""),
+            Some(Rc::clone(&fake) as Rc<dyn Source>),
+        );
         let at = before.len();
         controller.select_bytes(at, at);
         // A character at a time, as it is typed.
         for (index, letter) in typed.char_indices() {
             controller.replace_range(at + index..at + index, &letter.to_string());
         }
-        assert!(fake.asked.get() > 0, "{typed:?}: a number in a string is asked about");
+        assert!(
+            fake.asked.get() > 0,
+            "{typed:?}: a number in a string is asked about"
+        );
         let mut offered = item(version, at);
         offered.edit.range = None;
-        fake.answer(Some(Answer { items: vec![offered], incomplete: false }));
+        fake.answer(Some(Answer {
+            items: vec![offered],
+            incomplete: false,
+        }));
         assert!(completer.handle_key(&NamedKey::Enter), "{typed:?}");
         assert_eq!(controller.value().text(), want);
     }
@@ -1397,8 +1457,11 @@ fn the_name_of_a_file_in_an_include_macro_is_one_word_asked_about_from_its_quote
         ("include_str! [ \"", "."),
     ] {
         let fake = Rc::new(Fake::default());
-        let (completer, controller, _listener) =
-            typing_in(Language::Rust, before, Some(Rc::clone(&fake) as Rc<dyn Source>));
+        let (completer, controller, _listener) = typing_in(
+            Language::Rust,
+            before,
+            Some(Rc::clone(&fake) as Rc<dyn Source>),
+        );
         let end = before.len();
         controller.select_bytes(end, end);
         for (index, letter) in typed.char_indices() {
@@ -1411,10 +1474,26 @@ fn the_name_of_a_file_in_an_include_macro_is_one_word_asked_about_from_its_quote
         let name = format!("{word}rest");
         let mut offered = item(&name, start);
         offered.edit.range = None;
-        fake.answer(Some(Answer { items: vec![offered], incomplete: false }));
-        assert!(completer.handle_key(&NamedKey::Enter), "{before:?} {typed:?}");
-        assert!(controller.value().text().ends_with(&format!("{}{name}", &before[end.min(before.len())..])), "{before:?}");
-        assert_eq!(controller.value().text().len(), start + name.len(), "{before:?} {typed:?}");
+        fake.answer(Some(Answer {
+            items: vec![offered],
+            incomplete: false,
+        }));
+        assert!(
+            completer.handle_key(&NamedKey::Enter),
+            "{before:?} {typed:?}"
+        );
+        assert!(
+            controller
+                .value()
+                .text()
+                .ends_with(&format!("{}{name}", &before[end.min(before.len())..])),
+            "{before:?}"
+        );
+        assert_eq!(
+            controller.value().text().len(),
+            start + name.len(),
+            "{before:?} {typed:?}"
+        );
     }
 }
 
@@ -1429,8 +1508,11 @@ fn a_quote_that_is_not_of_an_include_macro_asks_nothing() {
         "let a = ",
     ] {
         let fake = Rc::new(Fake::default());
-        let (_completer, controller, _listener) =
-            typing_in(Language::Rust, before, Some(Rc::clone(&fake) as Rc<dyn Source>));
+        let (_completer, controller, _listener) = typing_in(
+            Language::Rust,
+            before,
+            Some(Rc::clone(&fake) as Rc<dyn Source>),
+        );
         controller.replace_range(before.len()..before.len(), "\"");
         assert_eq!(fake.asked.get(), 0, "{before:?}");
     }
@@ -1440,12 +1522,23 @@ fn a_quote_that_is_not_of_an_include_macro_asks_nothing() {
 fn an_item_that_leaves_the_caret_at_its_end_is_asked_about_again() {
     let fake = Rc::new(Fake::default());
     let text = "include_str!(\"as";
-    let (completer, controller, _listener) =
-        typing_in(Language::Rust, "include_str!(\"a", Some(Rc::clone(&fake) as Rc<dyn Source>));
+    let (completer, controller, _listener) = typing_in(
+        Language::Rust,
+        "include_str!(\"a",
+        Some(Rc::clone(&fake) as Rc<dyn Source>),
+    );
     controller.replace_range(text.len() - 1..text.len() - 1, "s");
     let mut folder = item("assets/", 14);
-    folder.edit = Edit { range: None, text: "assets/".to_owned(), extra: vec![], caret: Some(7) };
-    fake.answer(Some(Answer { items: vec![folder], incomplete: false }));
+    folder.edit = Edit {
+        range: None,
+        text: "assets/".to_owned(),
+        extra: vec![],
+        caret: Some(7),
+    };
+    fake.answer(Some(Answer {
+        items: vec![folder],
+        incomplete: false,
+    }));
     assert!(completer.handle_key(&NamedKey::Enter));
     assert_eq!(controller.value().text(), "include_str!(\"assets/");
     assert_eq!(fake.asked.get(), 2, "what is in the folder");
@@ -1482,7 +1575,11 @@ fn an_item_that_is_imported_from_an_unstable_module_is_not_offered_and_the_other
     controller.replace_range(at..at, "Pat");
     fake.answer(answer_of(vec![
         imported_from("Pattern", "std::str::pattern::Pattern", at),
-        imported_from("StringPattern", "std::str::pattern::Utf8Pattern::StringPattern", at),
+        imported_from(
+            "StringPattern",
+            "std::str::pattern::Utf8Pattern::StringPattern",
+            at,
+        ),
         imported_from("PathBuf", "std::path::PathBuf", at),
         imported_from("Pattern", "my_crate::str::pattern::Pattern", at),
         item("Pat", at),
@@ -1529,7 +1626,11 @@ fn what_is_typed_after_the_path_of_an_unstable_module_is_not_offered_either() {
     controller.replace_range(at..at, "p");
     // As rust-analyzer says what is in a module: a name, and nothing to import.
     fake.answer(answer_of(vec![item("pattern", at), item("pub_in_std", at)]));
-    assert_eq!(all(&completer), ["pub_in_std"], "the module is the unstable item");
+    assert_eq!(
+        all(&completer),
+        ["pub_in_std"],
+        "the module is the unstable item"
+    );
 
     let (completer, controller, _listener, fake) = served("use std::str::pattern::");
     let at = controller.value().text().len();
@@ -1555,11 +1656,15 @@ fn completed_type(
     label: &str,
     detail: &str,
 ) -> (String, Range<usize>, TextEditingController) {
-    let at = typed.rfind(|c: char| !c.is_alphanumeric()).map_or(0, |end| end + 1);
+    let at = typed
+        .rfind(|c: char| !c.is_alphanumeric())
+        .map_or(0, |end| end + 1);
     let (before, last) = typed.split_at(typed.len() - 1);
     let text = format!("{before}{rest}");
     let (completer, controller, _listener, fake) = served(&text);
-    completer.set_syntax(crate::syntax::SyntaxHighlighter::rust(crate::syntax::SyntaxPalette::dark()));
+    completer.set_syntax(crate::syntax::SyntaxHighlighter::rust(
+        crate::syntax::SyntaxPalette::dark(),
+    ));
     controller.select(before.len(), before.len());
     controller.replace_range(before.len()..before.len(), last);
     let described = Item {
@@ -1572,7 +1677,11 @@ fn completed_type(
     }));
     completer.accept();
     let value = controller.value();
-    (value.text().to_string(), value.selection().range(), controller)
+    (
+        value.text().to_string(),
+        value.selection().range(),
+        controller,
+    )
 }
 
 #[test]
@@ -1580,13 +1689,19 @@ fn a_generic_type_is_completed_with_its_angle_brackets_and_the_caret_between_the
     let (text, caret, controller) = completed_type("    let v: Ve", "", "Vec", "Vec<T, A>");
     assert_eq!(text, "    let v: Vec<>");
     assert_eq!(caret, 15..15, "between the brackets");
-    assert!(controller.undo(), "one undo takes back the word and its brackets");
+    assert!(
+        controller.undo(),
+        "one undo takes back the word and its brackets"
+    );
     assert_eq!(controller.value().text(), "    let v: Ve");
 
     let (text, _, _) = completed_type("fn f(v: Ve", ") {}", "Vec", "Vec<T, A>");
     assert_eq!(text, "fn f(v: Vec<>) {}");
     let (text, caret, _) = completed_type("fn f(v: Vec", ") {}", "Vec", "Vec<T, A>");
-    assert_eq!(text, "fn f(v: Vec<>) {}", "a word that is typed whole has them to add");
+    assert_eq!(
+        text, "fn f(v: Vec<>) {}",
+        "a word that is typed whole has them to add"
+    );
     assert_eq!(caret, 12..12);
 }
 

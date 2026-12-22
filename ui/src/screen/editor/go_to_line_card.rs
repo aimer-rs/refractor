@@ -10,18 +10,18 @@ use aimer::events::element::NamedKey;
 use aimer::input::input::TextField;
 use aimer::modal::{Modal, ModalHandle, ModalScope};
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
-use aimer::{
-    Alignment, BoxAlignment, BuildContext, Column, Container, Expanded, ProviderHandle, Row, SizedBox, State,
-    StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    Alignment, BoxAlignment, BuildContext, Column, Container, Expanded, ProviderHandle, Row,
+    SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
+};
 
 use crate::components::popup::Popup;
 use crate::fonts;
+use crate::theme::CodeTheme;
 use refractor_text::go_to_line::{
     GoToLineAsking, GoToLinePrompt, LineColVerdict, parse_line_column, resolve_byte_offset,
 };
-use crate::theme::CodeTheme;
 use refractor_workspace::workspace::Workspace;
 
 const WIDTH: f32 = 380.0;

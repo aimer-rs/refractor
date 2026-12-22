@@ -17,9 +17,11 @@ use crate::workspace::{Workspace, notifier};
 pub fn project_root_of(file: &Path) -> PathBuf {
     let folder = file.parent().unwrap_or(file);
     let nearest = |markers: &[&str]| {
-        folder
-            .ancestors()
-            .find(|ancestor| markers.iter().any(|marker| ancestor.join(marker).exists()))
+        folder.ancestors().find(|ancestor| {
+            markers
+                .iter()
+                .any(|marker| ancestor.join(marker).exists())
+        })
     };
     nearest(&[".git"])
         .or_else(|| nearest(&["package.json", "Cargo.toml"]))
@@ -52,7 +54,10 @@ impl OpenWorkspaces {
                 .ok_or_else(|| format!("Cannot open the folder of {}", path.display()))?,
         };
         let notify = notifier(&handle);
-        let place = Place { path: path.clone(), ..place.clone() };
+        let place = Place {
+            path: path.clone(),
+            ..place.clone()
+        };
         let mut result = Ok(());
         handle.update(|space: &mut Workspace| {
             result = space

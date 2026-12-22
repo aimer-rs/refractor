@@ -273,15 +273,26 @@ fn a_pane_made_again_draws_what_the_server_said_before_before_it_asks_again() {
     let told = fake.requests();
     fake.answer(told[0].2.unwrap(), json!([type_hint(1, 9, ": Vec<u32>")]));
     settle(&venus);
-    let lsp = first.context.borrow().as_ref().expect("attached").lsp.clone();
+    let lsp = first
+        .context
+        .borrow()
+        .as_ref()
+        .expect("attached")
+        .lsp
+        .clone();
     let kept = Rc::clone(&first.loaded);
     drop(first);
 
     let again = Hints::resume(kept);
     again.attach(lsp, PathBuf::from(FILE), controller, COLORS);
 
-    let inlays = again.inlays().expect("what was said is drawn at once");
+    let inlays = again
+        .inlays()
+        .expect("what was said is drawn at once");
     assert_eq!(inlays.items().len(), 1);
-    assert_eq!((inlays.items()[0].offset(), inlays.items()[0].label()), (21, ": Vec<u32>"));
+    assert_eq!(
+        (inlays.items()[0].offset(), inlays.items()[0].label()),
+        (21, ": Vec<u32>")
+    );
     assert!(fake.requests().is_empty(), "nothing was asked for it");
 }

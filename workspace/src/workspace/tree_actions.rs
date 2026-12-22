@@ -399,7 +399,11 @@ impl Workspace {
             return false;
         };
         let is_dir = metadata.is_dir();
-        self.expand(if is_dir { path } else { path.parent().unwrap_or(path) });
+        self.expand(if is_dir {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        });
         self.side_panel_tab = SidePanelTab::Files;
         self.refresh();
         self.select_entry(path.to_path_buf(), is_dir);
@@ -977,7 +981,10 @@ mod tests {
         let mut space = Workspace::new(scratch.0.clone());
         assert!(space.reveal_in_tree(&pkg));
         assert!(
-            space.rows().iter().any(|row| row.path == pkg.join("sub")),
+            space
+                .rows()
+                .iter()
+                .any(|row| row.path == pkg.join("sub")),
             "what is in the folder is shown"
         );
         assert!(space.is_selected(&pkg));
@@ -993,7 +1000,10 @@ mod tests {
         let mut space = Workspace::new(scratch.0.clone());
         assert!(!space.reveal_in_tree(&elsewhere));
         assert!(!space.reveal_in_tree(&scratch.0.join("missing.rs")));
-        assert!(!space.reveal_in_tree(&scratch.0), "the folder itself is the whole tree");
+        assert!(
+            !space.reveal_in_tree(&scratch.0),
+            "the folder itself is the whole tree"
+        );
         assert!(!space.is_selected(&elsewhere));
     }
 
@@ -1245,9 +1255,13 @@ mod tests {
         assert_eq!(space.active, Some(doc_b));
 
         space.new_terminal();
-        let term_1 = space.active_terminal_id().expect("first terminal");
+        let term_1 = space
+            .active_terminal_id()
+            .expect("first terminal");
         space.new_terminal();
-        let term_2 = space.active_terminal_id().expect("second terminal");
+        let term_2 = space
+            .active_terminal_id()
+            .expect("second terminal");
         assert_eq!(space.active_terminal_id(), Some(term_2));
 
         // While terminal is focused, step_tab navigates terminal tabs without touching editor tabs.
@@ -1308,7 +1322,11 @@ mod tests {
         assert_eq!(space.terminals().len(), 1);
         space.terminal_focus.set_focused(false);
         space.new_terminal_if_focused();
-        assert_eq!(space.terminals().len(), 1, "unfocused terminal ignores Cmd+T");
+        assert_eq!(
+            space.terminals().len(),
+            1,
+            "unfocused terminal ignores Cmd+T"
+        );
 
         // When terminal has focus, Cmd+T creates a new terminal tab.
         space.terminal_focus.set_focused(true);

@@ -15,8 +15,9 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{TextAlign, Theme};
 use aimer::text::Text;
 use aimer::{
-    AnyWidget, BuildContext, Center, Color, Column, Container, Dimension, FocusNode, ProviderContext, ProviderHandle, Row, SizedBox,
-    Stack, State, StateView, StatefulWidget, Widget,
+    AnyWidget, BuildContext, Center, Color, Column, Container, Dimension, FocusNode,
+    ProviderContext, ProviderHandle, Row, SizedBox, Stack, State, StateView, StatefulWidget,
+    Widget,
 };
 use refractor_workspace::sudoku::{Game, shares_a_unit};
 use refractor_workspace::workspace::Workspace;
@@ -49,7 +50,11 @@ pub struct CellLook {
 impl Shade {
     fn of(game: &Game, cell: usize) -> Self {
         let Some(selected) = game.selected() else {
-            return if game.conflicts(cell) { Self::Conflict } else { Self::Plain };
+            return if game.conflicts(cell) {
+                Self::Conflict
+            } else {
+                Self::Plain
+            };
         };
         let digit = game.digit(selected);
         if cell == selected {
@@ -86,12 +91,26 @@ impl CellLook {
     pub fn of(game: &Game, at: usize) -> Self {
         let digit = game.digit(at);
         let notes = if digit == 0 {
-            (1..=9u8).filter(|&note| game.has_note(at, note)).fold(0, |notes, note| notes | 1 << note)
+            (1..=9u8)
+                .filter(|&note| game.has_note(at, note))
+                .fold(0, |notes, note| notes | 1 << note)
         } else {
             0
         };
-        let chosen = if notes == 0 { 0 } else { game.selected().map_or(0, |selected| game.digit(selected)) };
-        Self { shade: Shade::of(game, at), digit, given: game.is_given(at), wrong: game.is_wrong(at), notes, chosen }
+        let chosen = if notes == 0 {
+            0
+        } else {
+            game.selected()
+                .map_or(0, |selected| game.digit(selected))
+        };
+        Self {
+            shade: Shade::of(game, at),
+            digit,
+            given: game.is_given(at),
+            wrong: game.is_wrong(at),
+            notes,
+            chosen,
+        }
     }
 
     fn has_note(self, digit: u8) -> bool {
@@ -111,8 +130,20 @@ pub struct SudokuCell {
 }
 
 impl SudokuCell {
-    pub fn new(at: usize, scale: Scale, store: ProviderHandle<Workspace>, focus: FocusNode, flash: AnimationController) -> Self {
-        Self { at, scale, store, focus, flash }
+    pub fn new(
+        at: usize,
+        scale: Scale,
+        store: ProviderHandle<Workspace>,
+        focus: FocusNode,
+        flash: AnimationController,
+    ) -> Self {
+        Self {
+            at,
+            scale,
+            store,
+            focus,
+            flash,
+        }
     }
 }
 
@@ -126,7 +157,13 @@ struct SudokuCellState {
 
 impl State<SudokuCell> for SudokuCellState {
     fn create(widget: SudokuCell) -> Self {
-        Self { at: widget.at, scale: widget.scale, store: widget.store, focus: widget.focus, flash: widget.flash }
+        Self {
+            at: widget.at,
+            scale: widget.scale,
+            store: widget.store,
+            focus: widget.focus,
+            flash: widget.flash,
+        }
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -137,9 +174,17 @@ impl State<SudokuCell> for SudokuCellState {
         let theme = *CodeTheme::of(ctx);
         let (at, scale) = (this.at, this.scale);
         // Only what this cell is drawn from is asked for: the cell is built again when it changes, and not when the rest of the game does.
-        let Some(look) = ctx.select::<Workspace, Option<CellLook>>(move |space| space.sudoku().map(|game| CellLook::of(game, at)))
-        else {
-            return Container::new().width(scale.cell()).height(scale.cell()).color(theme.editor).box_child(SizedBox::new()).notype();
+        let Some(look) = ctx.select::<Workspace, Option<CellLook>>(move |space| {
+            space
+                .sudoku()
+                .map(|game| CellLook::of(game, at))
+        }) else {
+            return Container::new()
+                .width(scale.cell())
+                .height(scale.cell())
+                .color(theme.editor)
+                .box_child(SizedBox::new())
+                .notype();
         };
         let (color, weight) = if look.shade == Shade::Conflict || look.wrong {
             (theme.deleted, aimer::FontWeight::Bold)
@@ -154,7 +199,12 @@ impl State<SudokuCell> for SudokuCellState {
         } else {
             Text::new(look.digit.to_string())
                 .text_align(TextAlign::MidCenter)
-                .text_style(fonts::ui().font_size(scale.px(22)).color(color).font_weight(weight))
+                .text_style(
+                    fonts::ui()
+                        .font_size(scale.px(22))
+                        .color(color)
+                        .font_weight(weight),
+                )
                 .notype()
         };
         // The wash of a box that was just completed is in the cell, over its digit: it is a part of what the cell holds, so that a press on
@@ -166,7 +216,10 @@ impl State<SudokuCell> for SudokuCellState {
                 .color(theme.marker.with_alpha(0.5))
                 .box_child(SizedBox::new());
             Stack::new()
-                .children([Center::new().box_child(glyph), FadeTransition::new(this.flash.clone(), wash).notype()])
+                .children([
+                    Center::new().box_child(glyph),
+                    FadeTransition::new(this.flash.clone(), wash).notype(),
+                ])
                 .notype()
         } else {
             Center::new().box_child(glyph)
@@ -185,7 +238,13 @@ impl State<SudokuCell> for SudokuCellState {
                     request_tree_focus(&focus);
                 }
             })
-            .child(Container::new().width(scale.cell()).height(scale.cell()).color(look.shade.color(&theme)).box_child(glyph))
+            .child(
+                Container::new()
+                    .width(scale.cell())
+                    .height(scale.cell())
+                    .color(look.shade.color(&theme))
+                    .box_child(glyph),
+            )
             .notype()
     }
 }
@@ -199,7 +258,11 @@ fn notes(look: CellLook, theme: CodeTheme, scale: Scale) -> AnyWidget {
     }
     let slot = |digit: u8| -> AnyWidget {
         let text: AnyWidget = if look.has_note(digit) {
-            let color = if digit == look.chosen { theme.marker } else { theme.text.with_alpha(0.45) };
+            let color = if digit == look.chosen {
+                theme.marker
+            } else {
+                theme.text.with_alpha(0.45)
+            };
             centered_text(digit.to_string(), scale.px(NOTE_FONT), color)
         } else {
             SizedBox::new().notype()
@@ -210,15 +273,24 @@ fn notes(look: CellLook, theme: CodeTheme, scale: Scale) -> AnyWidget {
             .box_child(Center::new().box_child(text))
     };
     let rows = (0..3u8).map(|row| {
-        Row::new().children((1..=3u8).map(|column| slot(row * 3 + column)).collect::<Vec<_>>()).boxed()
+        Row::new()
+            .children(
+                (1..=3u8)
+                    .map(|column| slot(row * 3 + column))
+                    .collect::<Vec<_>>(),
+            )
+            .boxed()
     });
-    Column::new().children(rows.collect::<Vec<_>>()).notype()
+    Column::new()
+        .children(rows.collect::<Vec<_>>())
+        .notype()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const PUZZLE: &str = "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79";
+    const PUZZLE: &str =
+        "53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79";
 
     fn game() -> Game {
         Game::from_digits(PUZZLE).expect("a puzzle with a solution")
@@ -229,7 +301,8 @@ mod tests {
     }
 
     #[test]
-    fn the_cell_that_is_selected_the_ones_that_share_a_unit_with_it_and_the_ones_with_its_digit_are_told_apart() {
+    fn the_cell_that_is_selected_the_ones_that_share_a_unit_with_it_and_the_ones_with_its_digit_are_told_apart()
+     {
         let mut game = game();
         game.select(2); // row 0, column 2: empty
         assert_eq!(look(&game, 2).shade, Shade::Selected);
@@ -240,7 +313,11 @@ mod tests {
         // A cell with a digit that is selected lights the cells with the same digit, wherever they are.
         game.select(0); // 5
         assert_eq!(look(&game, 0).shade, Shade::Selected);
-        assert_eq!(look(&game, 14).shade, Shade::SameDigit, "a 5 in another row, column and box");
+        assert_eq!(
+            look(&game, 14).shade,
+            Shade::SameDigit,
+            "a 5 in another row, column and box"
+        );
     }
 
     #[test]
@@ -250,7 +327,8 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_that_has_a_digit_shows_no_notes_and_one_that_has_none_shows_the_ones_that_are_noted() {
+    fn a_cell_that_has_a_digit_shows_no_notes_and_one_that_has_none_shows_the_ones_that_are_noted()
+    {
         let mut game = game();
         game.select(2);
         game.toggle_notes();
@@ -272,8 +350,16 @@ mod tests {
         game.toggle_notes();
         assert!(game.enter(4));
         game.select(0); // a 5
-        assert_eq!(look(&game, 2).chosen, 5, "a cell with a note shows which of them is the one that is selected");
-        assert_eq!(look(&game, 80).chosen, 0, "a cell with no notes is the same wherever the selection is");
+        assert_eq!(
+            look(&game, 2).chosen,
+            5,
+            "a cell with a note shows which of them is the one that is selected"
+        );
+        assert_eq!(
+            look(&game, 80).chosen,
+            0,
+            "a cell with no notes is the same wherever the selection is"
+        );
         assert_eq!(look(&game, 1).chosen, 0, "so is one with a digit");
     }
 
@@ -284,7 +370,9 @@ mod tests {
         game.select(0);
         let before: Vec<_> = (0..81).map(|at| look(&game, at)).collect();
         game.step(0, 1); // to cell 1, the same row and box
-        let changed = (0..81).filter(|&at| look(&game, at) != before[at]).count();
+        let changed = (0..81)
+            .filter(|&at| look(&game, at) != before[at])
+            .count();
         // The column of the cell that was left, the column of the cell that is selected now, the 5s that were lit and the cells of the two.
         assert!(changed < 30, "{changed} of 81 cells changed");
         assert_eq!(look(&game, 80), before[80]);

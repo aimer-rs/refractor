@@ -98,7 +98,10 @@ fn windows_path(host: &str, path: &str) -> String {
             _ => path,
         }
     };
-    text.extend(path.chars().map(|c| if c == '/' { '\\' } else { c }));
+    text.extend(
+        path.chars()
+            .map(|c| if c == '/' { '\\' } else { c }),
+    );
     text
 }
 
@@ -224,11 +227,15 @@ mod tests {
         }
         // What a server may write instead: a drive in small letters, a colon in percent.
         assert_eq!(
-            path_of("file:///c%3A/Users/a.rs").expect("a file address").as_os_str(),
+            path_of("file:///c%3A/Users/a.rs")
+                .expect("a file address")
+                .as_os_str(),
             r"C:\Users\a.rs"
         );
         assert_eq!(
-            path_of("file:///c:/Users/a.rs").expect("a file address").as_os_str(),
+            path_of("file:///c:/Users/a.rs")
+                .expect("a file address")
+                .as_os_str(),
             r"C:\Users\a.rs"
         );
     }

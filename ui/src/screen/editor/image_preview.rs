@@ -3,13 +3,14 @@ use crate::components::pad::pad;
 use crate::components::rule;
 use crate::fonts;
 use crate::theme::CodeTheme;
-use aimer::style::{BoxFit, LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key, PanController, PanListener, PanRegion, Row,
-    SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
-};
 use aimer::image::Image;
+use aimer::style::{BoxFit, LayoutSpacing, Theme};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key, PanController,
+    PanListener, PanRegion, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget,
+    ZeroSizedBox,
+};
 use refractor_base::image_file;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -84,9 +85,13 @@ impl State<ImagePreview> for ImagePreviewState {
     }
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
-        self.listener = Some(zoom_controls::follow(&self.controller, &self.buttons, move || {
-            updater.try_set_state(|state| state.changes += 1);
-        }));
+        self.listener = Some(zoom_controls::follow(
+            &self.controller,
+            &self.buttons,
+            move || {
+                updater.try_set_state(|state| state.changes += 1);
+            },
+        ));
     }
 
     fn adopt_config_from(&mut self, _new: Self) {
@@ -125,9 +130,15 @@ impl State<ImagePreview> for ImagePreviewState {
                             Row::new()
                                 .vertical_alignment(BoxAlignment::Center)
                                 .children([
-                                    Text::new(this.info.clone()).text_style(small).boxed(),
+                                    Text::new(this.info.clone())
+                                        .text_style(small)
+                                        .boxed(),
                                     Expanded::new().child(ZeroSizedBox).boxed(),
-                                    ZoomControls::new(this.controller.clone(), this.buttons.clone()).boxed(),
+                                    ZoomControls::new(
+                                        this.controller.clone(),
+                                        this.buttons.clone(),
+                                    )
+                                    .boxed(),
                                 ]),
                         ),
                 )

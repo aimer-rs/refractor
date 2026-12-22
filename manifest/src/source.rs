@@ -14,8 +14,8 @@ use super::intel;
 use super::registry::{self, Search};
 use super::scan::Scan;
 use super::schema::{ManifestKind, Schema};
-use refractor_text::completion::Source;
 use refractor_lsp::{Answer, Edit, Item, ItemKind};
+use refractor_text::completion::Source;
 
 /// The items for the caret of one manifest or Rust config file.
 pub struct ManifestSource {
@@ -106,8 +106,12 @@ impl ManifestSource {
 
 fn item(candidate: Candidate, kind: ItemKind) -> Item {
     Item {
-        sort: candidate.sort.unwrap_or_else(|| candidate.label.clone()),
-        filter: candidate.filter.unwrap_or_else(|| candidate.label.clone()),
+        sort: candidate
+            .sort
+            .unwrap_or_else(|| candidate.label.clone()),
+        filter: candidate
+            .filter
+            .unwrap_or_else(|| candidate.label.clone()),
         label: candidate.label,
         kind: candidate.kind.unwrap_or(kind),
         detail: Some(candidate.detail).filter(|detail| !detail.is_empty()),
@@ -145,7 +149,10 @@ impl Source for ManifestSource {
                 return;
             }
             let word = query.clone();
-            if let Some(output) = runner.spawn_blocking(move || search(&word)).await {
+            if let Some(output) = runner
+                .spawn_blocking(move || search(&word))
+                .await
+            {
                 registry::remember(&query, &output);
                 more();
             }
@@ -182,7 +189,10 @@ mod tests {
             .find(|item| item.label == "edition")
             .expect("edition");
         assert_eq!(edition.kind, ItemKind::Property);
-        assert_eq!((edition.edit.text.as_str(), edition.edit.caret), ("edition = \"\"", Some(11)));
+        assert_eq!(
+            (edition.edit.text.as_str(), edition.edit.caret),
+            ("edition = \"\"", Some(11))
+        );
         assert!(
             answer
                 .items
@@ -231,14 +241,20 @@ mod tests {
         venus.install();
         let (controller, mut source) = source("[dependencies]\nzz-nowh");
         source.search = |query| {
-            SEARCHES.lock().expect("not poisoned").push(query.to_owned());
+            SEARCHES
+                .lock()
+                .expect("not poisoned")
+                .push(query.to_owned());
             Some("zz-nowhere = \"2.1.0\"    # Not a crate\n".to_owned())
         };
         controller.select_bytes(controller.value().len(), controller.value().len());
         let has = |source: &ManifestSource| {
-            source
-                .answer()
-                .is_some_and(|answer| answer.items.iter().any(|item| item.edit.text == "zz-nowhere = \"2.1.0\""))
+            source.answer().is_some_and(|answer| {
+                answer
+                    .items
+                    .iter()
+                    .any(|item| item.edit.text == "zz-nowhere = \"2.1.0\"")
+            })
         };
         assert!(!has(&source), "not before it is searched for");
         // Two words, one after the other, before the first was waited for: the last is the one searched for.
@@ -252,7 +268,10 @@ mod tests {
         assert_eq!(heard.get(), 1);
         assert_eq!(*SEARCHES.lock().expect("not poisoned"), ["zz-nowh"]);
         assert!(has(&source));
-        assert!(source.answer().expect("offered").incomplete, "more of the name finds others");
+        assert!(
+            source.answer().expect("offered").incomplete,
+            "more of the name finds others"
+        );
         // What was searched for is not searched for again.
         source.request(Box::new(|_| {}));
         source.later(Box::new(|| panic!("there is no more")));

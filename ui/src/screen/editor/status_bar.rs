@@ -19,18 +19,18 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::share::ShareRef;
 use aimer::style::{BorderRadius, LayoutSpacing, TextOverflow, Theme};
+use aimer::text::Text;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key, ProviderContext,
-    ProviderHandle, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, StatelessWidget, Venus, Widget,
-    ZeroSizedBox, list,
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
+    Key, ProviderContext, ProviderHandle, Row, SizedBox, State, StateUpdater, StateView,
+    StatefulWidget, StatelessWidget, Venus, Widget, ZeroSizedBox, list,
 };
-use aimer::text::Text;
 use refractor_base::image_file;
 use refractor_base::language::Language;
 use refractor_lsp::{Status, Summary};
-use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_text::document::Document;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::workspace::Workspace;
 use std::rc::Rc;
 
@@ -210,9 +210,8 @@ impl StatelessWidget for StatusBar {
         let mut taken = Taken::new(ctx);
         taken.left((2 * WorkspaceLabel::PADDING) as f32 + taken.text(&workspace, 12));
         if has_git {
-            let label = ctx.select::<Workspace, String>(|space| {
-                space.branch.clone().unwrap_or_default()
-            });
+            let label =
+                ctx.select::<Workspace, String>(|space| space.branch.clone().unwrap_or_default());
             taken.left(Taken::BUTTON + 13.0 + 4.0 + taken.text(&format!("{label}*"), 12));
         }
         // match &indicator {
@@ -254,7 +253,9 @@ impl StatelessWidget for StatusBar {
         }
         // A file that is not to be edited says so, and is unlocked from here.
         let locked = ctx.select::<Workspace, bool>(|space| {
-            space.active_document().is_some_and(|document| document.is_read_only())
+            space
+                .active_document()
+                .is_some_and(|document| document.is_read_only())
         });
         if let Some(document) = document
             .as_ref()
@@ -275,7 +276,11 @@ impl StatelessWidget for StatusBar {
                 right_items.push(TargetButton::new(target).boxed());
             }
         }
-        let count = if unread > 0 { 4.0 + taken.text(&unread.to_string(), 12) } else { 0.0 };
+        let count = if unread > 0 {
+            4.0 + taken.text(&unread.to_string(), 12)
+        } else {
+            0.0
+        };
         taken.right(Taken::BUTTON + 13.0 + count);
         right_items.push(BellButton::new(center_open, unread).boxed());
         let right = Row::new()
@@ -437,7 +442,7 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
         let exit = this.clone();
         let name = &this.branch;
         let dirty = this.git_dirty;
-        
+
         // info!("Dirty: {dirty}");
 
         //     left.push(icon(Icons::GIT_BRANCH, 13, theme.muted).boxed());
@@ -467,9 +472,13 @@ impl State<GitLogStatusButton> for GitLogStatusButtonState {
                                     .gaps(LayoutSpacing::all(4))
                                     .children([
                                         icon(Icons::GIT_MERGE, 13, fg).boxed(),
-                                        Text::new(if dirty { format!("{name}*") } else { name.to_string() })
-                                            .text_style(fonts::ui().font_size(12).color(fg))
-                                            .boxed(),
+                                        Text::new(if dirty {
+                                            format!("{name}*")
+                                        } else {
+                                            name.to_string()
+                                        })
+                                        .text_style(fonts::ui().font_size(12).color(fg))
+                                        .boxed(),
                                     ]),
                             ),
                     ),
@@ -621,7 +630,11 @@ impl CaretStatus {
             document.line_ending().to_owned(),
             document.language.label().to_owned(),
         ];
-        parts.iter().map(|part| taken.text(part, 12)).sum::<f32>() + 8.0 * (parts.len() - 1) as f32
+        parts
+            .iter()
+            .map(|part| taken.text(part, 12))
+            .sum::<f32>()
+            + 8.0 * (parts.len() - 1) as f32
     }
 }
 

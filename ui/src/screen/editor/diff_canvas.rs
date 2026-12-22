@@ -6,25 +6,22 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use aimer::canvas::{
-    Canvas, FontFamily, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode,
-};
+use aimer::canvas::{Canvas, FontFamily, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode};
 use aimer::{CanvasPainter, Color, ResolvedSize};
 
-use refractor_text::diff::{
-    FileDiff, HunkKind, PaneRow, SideBySideLayout, UnifiedLayout, UnifiedRow,
-};
-use refractor_workspace::workspace::diff::DiffViewMode;
-use refractor_base::settings::ThemeMode;
 use crate::fonts;
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_paint::{
     CodeMetrics, SelectionRow, append_colored_path, draw_svg_paths, paint_code_line,
-    paint_inline_highlights, paint_selection_row,
-    pt, span_y, sz, tpt,
+    paint_inline_highlights, paint_selection_row, pt, span_y, sz, tpt,
 };
 use crate::screen::editor::diff_selection::{DiffSelection, DiffSide};
 use crate::theme::CodeTheme;
+use refractor_base::settings::ThemeMode;
+use refractor_text::diff::{
+    FileDiff, HunkKind, PaneRow, SideBySideLayout, UnifiedLayout, UnifiedRow,
+};
+use refractor_workspace::workspace::diff::DiffViewMode;
 
 /// Width of the center gutter in side-by-side mode: left line numbers + bezier bridge + right line numbers.
 pub const SIDE_GUTTER_WIDTH: f32 = 104.0;
@@ -181,7 +178,9 @@ impl CanvasPainter for DiffPulsePainter {
         let line_h = self.line_height;
         match self.mode {
             DiffViewMode::SideBySide => {
-                let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5).floor().max(1.0);
+                let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5)
+                    .floor()
+                    .max(1.0);
                 let gutter_x = pane_w;
                 let layout = &self.data.side_by_side;
                 let master_row = (self.scroll_y / line_h).max(0.0);
@@ -191,7 +190,11 @@ impl CanvasPainter for DiffPulsePainter {
                 let x1 = gutter_x + SIDE_LEFT_NUM_WIDTH;
                 let x2 = gutter_x + SIDE_RIGHT_NUM_X;
                 let mx = (x1 + x2) * 0.5;
-                if let Some(disp) = layout.hunks.iter().find(|h| h.hunk_idx == self.hunk_idx) {
+                if let Some(disp) = layout
+                    .hunks
+                    .iter()
+                    .find(|h| h.hunk_idx == self.hunk_idx)
+                {
                     let (ly0, ly1) = span_y(&disp.left, left_top, line_h);
                     let (ry0, ry1) = span_y(&disp.right, right_top, line_h);
                     if !(ly1 < -4.0 && ry1 < -4.0) && !(ly0 > vh + 4.0 && ry0 > vh + 4.0) {
@@ -281,7 +284,9 @@ impl DiffCanvasPainter {
         ui_family: FontFamily,
         char_w: f32,
     ) {
-        let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5).floor().max(1.0);
+        let pane_w = ((size.width - SIDE_GUTTER_WIDTH) * 0.5)
+            .floor()
+            .max(1.0);
         let gutter_x = pane_w;
         let right_x = pane_w + SIDE_GUTTER_WIDTH;
         let right_w = (size.width - right_x).max(1.0);
@@ -297,11 +302,7 @@ impl DiffCanvasPainter {
             sz(SIDE_GUTTER_WIDTH, size.height),
             self.colors.gutter_bg,
         );
-        canvas.fill_color_rect(
-            pt(gutter_x, 0.0),
-            sz(1.0, size.height),
-            self.theme.divider,
-        );
+        canvas.fill_color_rect(pt(gutter_x, 0.0), sz(1.0, size.height), self.theme.divider);
         canvas.fill_color_rect(
             pt(right_x - 1.0, 0.0),
             sz(1.0, size.height),
@@ -508,14 +509,7 @@ impl DiffCanvasPainter {
                     );
                 }
                 PaneRow::Collapsed { hidden_count, .. } => {
-                    self.paint_collapsed_row(
-                        canvas,
-                        pane_x,
-                        y,
-                        pane_w,
-                        hidden_count,
-                        ui_family,
-                    );
+                    self.paint_collapsed_row(canvas, pane_x, y, pane_w, hidden_count, ui_family);
                 }
             }
         }
@@ -639,7 +633,11 @@ impl DiffCanvasPainter {
             }
             let y0 = (start as f32 - top_row) * line_h;
             let y1 = (r as f32 - top_row) * line_h;
-            canvas.fill_color_rect(pt(0.0, y0), sz(size.width, y1 - y0), self.colors.line_bg(kind));
+            canvas.fill_color_rect(
+                pt(0.0, y0),
+                sz(size.width, y1 - y0),
+                self.colors.line_bg(kind),
+            );
         }
 
         // Pass 1b: gutter numbers, signs, and collapsed banners.
@@ -650,26 +648,77 @@ impl DiffCanvasPainter {
                     left_line,
                     right_line,
                 } => {
-                    draw_unified_num(canvas, 4.0, 34.0, y + num_y_pad, line_h, num_size, left_line + 1, self.theme.line_number, code_family);
-                    draw_unified_num(canvas, 40.0, 34.0, y + num_y_pad, line_h, num_size, right_line + 1, self.theme.line_number, code_family);
+                    draw_unified_num(
+                        canvas,
+                        4.0,
+                        34.0,
+                        y + num_y_pad,
+                        line_h,
+                        num_size,
+                        left_line + 1,
+                        self.theme.line_number,
+                        code_family,
+                    );
+                    draw_unified_num(
+                        canvas,
+                        40.0,
+                        34.0,
+                        y + num_y_pad,
+                        line_h,
+                        num_size,
+                        right_line + 1,
+                        self.theme.line_number,
+                        code_family,
+                    );
                 }
                 UnifiedRow::Deleted { left_line, .. } => {
-                    draw_unified_num(canvas, 4.0, 34.0, y + num_y_pad, line_h, num_size, left_line + 1, self.theme.line_number_active, code_family);
-                    draw_unified_sign(canvas, 78.0, y + num_y_pad, line_h, num_size, "-", self.theme.deleted, code_family);
+                    draw_unified_num(
+                        canvas,
+                        4.0,
+                        34.0,
+                        y + num_y_pad,
+                        line_h,
+                        num_size,
+                        left_line + 1,
+                        self.theme.line_number_active,
+                        code_family,
+                    );
+                    draw_unified_sign(
+                        canvas,
+                        78.0,
+                        y + num_y_pad,
+                        line_h,
+                        num_size,
+                        "-",
+                        self.theme.deleted,
+                        code_family,
+                    );
                 }
                 UnifiedRow::Added { right_line, .. } => {
-                    draw_unified_num(canvas, 40.0, 34.0, y + num_y_pad, line_h, num_size, right_line + 1, self.theme.line_number_active, code_family);
-                    draw_unified_sign(canvas, 78.0, y + num_y_pad, line_h, num_size, "+", self.theme.success, code_family);
+                    draw_unified_num(
+                        canvas,
+                        40.0,
+                        34.0,
+                        y + num_y_pad,
+                        line_h,
+                        num_size,
+                        right_line + 1,
+                        self.theme.line_number_active,
+                        code_family,
+                    );
+                    draw_unified_sign(
+                        canvas,
+                        78.0,
+                        y + num_y_pad,
+                        line_h,
+                        num_size,
+                        "+",
+                        self.theme.success,
+                        code_family,
+                    );
                 }
                 UnifiedRow::Collapsed { hidden_count, .. } => {
-                    self.paint_collapsed_row(
-                        canvas,
-                        0.0,
-                        y,
-                        size.width,
-                        hidden_count,
-                        ui_family,
-                    );
+                    self.paint_collapsed_row(canvas, 0.0, y, size.width, hidden_count, ui_family);
                 }
             }
         }
@@ -798,7 +847,9 @@ impl DiffCanvasPainter {
             SelectionRow {
                 row: row_idx,
                 line,
-                prev: row_idx.checked_sub(1).and_then(|prev| row_text(&self.data, side, prev)),
+                prev: row_idx
+                    .checked_sub(1)
+                    .and_then(|prev| row_text(&self.data, side, prev)),
                 next: row_text(&self.data, side, row_idx + 1),
                 base_x,
                 y,
@@ -817,7 +868,16 @@ impl DiffCanvasPainter {
         color: Color,
         char_w: f32,
     ) {
-        paint_inline_highlights(canvas, line, ranges, base_x, y, self.line_height, color, char_w);
+        paint_inline_highlights(
+            canvas,
+            line,
+            ranges,
+            base_x,
+            y,
+            self.line_height,
+            color,
+            char_w,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -943,9 +1003,7 @@ mod tests {
 
     #[test]
     fn compute_max_cols_counts_tabs_and_wide_cjk_chars() {
-        let lines = vec![
-            "\tlet s = \"世界你好\";".to_string(),
-        ];
+        let lines = vec!["\tlet s = \"世界你好\";".to_string()];
         // Tab = 4, `let s = "` = 9, 4 CJK chars = 8, `";` = 2 => 23 columns.
         assert_eq!(DiffRenderData::compute_max_cols(&lines), 23);
     }

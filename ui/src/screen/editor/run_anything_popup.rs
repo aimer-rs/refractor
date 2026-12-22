@@ -915,11 +915,12 @@ impl RunAnythingPopupState {
                         let run_close = Rc::clone(&on_close);
                         let chosen = action.clone();
                         // A folder to go to is a thing to act on, not an action, and is drawn as one.
-                        let folder_in = || {
-                            shortened_start(&action.detail, RunAnythingPopup::MAX_DETAIL_CHARS)
-                        };
+                        let folder_in =
+                            || shortened_start(&action.detail, RunAnythingPopup::MAX_DETAIL_CHARS);
                         let (glyph, detail) = match (action.id, &action.target) {
-                            (ActionId::OpenWorkspace, Some(_)) => (CommandIcon::Folder, folder_in()),
+                            (ActionId::OpenWorkspace, Some(_)) => {
+                                (CommandIcon::Folder, folder_in())
+                            }
                             (ActionId::SwitchWorkspace, Some(_)) => {
                                 (CommandIcon::Folder, format!("open \u{b7} {}", folder_in()))
                             }
@@ -1112,7 +1113,10 @@ fn shortened(text: &str, max: usize) -> String {
 fn shortened_start(text: &str, max: usize) -> String {
     match text.char_indices().rev().nth(max) {
         Some(_) => {
-            let kept = text.char_indices().rev().nth(max.saturating_sub(1));
+            let kept = text
+                .char_indices()
+                .rev()
+                .nth(max.saturating_sub(1));
             format!("\u{2026}{}", &text[kept.map_or(text.len(), |(at, _)| at)..])
         }
         None => text.to_owned(),
@@ -1427,7 +1431,12 @@ mod tests {
         state.complete_selected();
         assert_eq!(state.query, ":Switch Workspace ~/aimer");
         assert_eq!(titles(&state), ["aimer"]);
-        assert_eq!(state.chosen().and_then(|action| action.target.as_deref()), Some(std::path::Path::new("/home/me/aimer")));
+        assert_eq!(
+            state
+                .chosen()
+                .and_then(|action| action.target.as_deref()),
+            Some(std::path::Path::new("/home/me/aimer"))
+        );
     }
 
     #[test]
@@ -1438,12 +1447,22 @@ mod tests {
             recent: Vec::new(),
         };
         state.refresh_entries(":switch".to_owned());
-        assert!(state.list_chosen(), "it is a list to choose from, and not a thing to do");
+        assert!(
+            state.list_chosen(),
+            "it is a list to choose from, and not a thing to do"
+        );
         assert_eq!(state.query, Action::SWITCHER);
         assert_eq!(state.controller.value().text(), Action::SWITCHER);
         assert_eq!(titles(&state), ["ureq", "Open Workspace"]);
-        assert_eq!(state.selected, Some(0), "Return goes back to the one shown last");
-        assert!(!state.list_chosen(), "a folder of the list is a thing to do");
+        assert_eq!(
+            state.selected,
+            Some(0),
+            "Return goes back to the one shown last"
+        );
+        assert!(
+            !state.list_chosen(),
+            "a folder of the list is a thing to do"
+        );
         assert_eq!(state.query, Action::SWITCHER);
     }
 

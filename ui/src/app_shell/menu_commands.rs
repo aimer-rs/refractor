@@ -1,10 +1,4 @@
 use crate::screen::editor::run_anything_layer::RunAnythingLayer;
-use refractor_workspace::actions::Action;
-use refractor_base::settings::Settings;
-use refractor_workspace::open_workspaces::OpenWorkspaces;
-use refractor_workspace::tab_menu::Action as TabAction;
-use refractor_workspace::tree_menu::Action as TreeAction;
-use refractor_workspace::workspace::Workspace;
 use aimer::events::file_open;
 use aimer::file_picker::FilePicker;
 use aimer::shortcut::menu::{AppMenu, Menu, set_app_menu};
@@ -12,6 +6,12 @@ use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, State, StateView, StatefulWidget, Venus,
     Widget,
 };
+use refractor_base::settings::Settings;
+use refractor_workspace::actions::Action;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
+use refractor_workspace::tab_menu::Action as TabAction;
+use refractor_workspace::tree_menu::Action as TreeAction;
+use refractor_workspace::workspace::Workspace;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -84,7 +84,8 @@ impl AimerKeyChord {
     const REFORMAT_CODE_CHORD: &str = "Cmd+Option+Control+R";
 
     /// The chord of `Code > Toggle Rendered Doc Comment`.
-    const TOGGLE_DOC_RENDER_CHORD: &str = refractor_docs::doc_comments::DocRenderer::TOGGLE_SHORTCUT;
+    const TOGGLE_DOC_RENDER_CHORD: &str =
+        refractor_docs::doc_comments::DocRenderer::TOGGLE_SHORTCUT;
 
     /// The chord of `Code > Toggle All Rendered Doc Comments`.
     const TOGGLE_ALL_DOC_RENDER_CHORD: &str =
@@ -231,9 +232,11 @@ pub fn install() {
                     .item("Focus File Tree", AimerKeyChord::FOCUS_TREE_CHORD, || {
                         dispatch_nav_action(NavAction::FocusFileTree)
                     })
-                    .item("Toggle Terminal", AimerKeyChord::TOGGLE_TERMINAL_CHORD, || {
-                        dispatch_nav_action(NavAction::ToggleTerminal)
-                    })
+                    .item(
+                        "Toggle Terminal",
+                        AimerKeyChord::TOGGLE_TERMINAL_CHORD,
+                        || dispatch_nav_action(NavAction::ToggleTerminal),
+                    )
                     .separator()
                     .item("Previous Tab", AimerKeyChord::PREV_TAB_CHORD, || {
                         dispatch_nav_action(NavAction::PreviousTab)
@@ -269,11 +272,9 @@ pub fn install() {
             )
             .menu(
                 Menu::new("Code")
-                    .item(
-                        "Reformat Code",
-                        AimerKeyChord::REFORMAT_CODE_CHORD,
-                        || dispatch_code_action(CodeAction::ReformatCode),
-                    )
+                    .item("Reformat Code", AimerKeyChord::REFORMAT_CODE_CHORD, || {
+                        dispatch_code_action(CodeAction::ReformatCode)
+                    })
                     .separator()
                     .item(
                         "Toggle Rendered Doc Comment",
@@ -607,8 +608,12 @@ impl State<MenuCommands> for MenuCommandsState {
             *slot.borrow_mut() = Some((
                 reg_num,
                 Rc::new(move |action| match action {
-                    GitAction::TogglePanel => refractor_workspace::workspace::toggle_git_panel(&git_store),
-                    GitAction::Commit => refractor_workspace::workspace::open_git_commit(&git_store),
+                    GitAction::TogglePanel => {
+                        refractor_workspace::workspace::toggle_git_panel(&git_store)
+                    }
+                    GitAction::Commit => {
+                        refractor_workspace::workspace::open_git_commit(&git_store)
+                    }
                     GitAction::Push => refractor_workspace::workspace::open_git_push(&git_store),
                 }),
             ));
@@ -712,8 +717,14 @@ mod tests {
         );
         for (chord_str, expected) in [
             (AimerKeyChord::REFORMAT_CODE_CHORD, CodeAction::ReformatCode),
-            (AimerKeyChord::TOGGLE_DOC_RENDER_CHORD, CodeAction::ToggleDocRender),
-            (AimerKeyChord::TOGGLE_ALL_DOC_RENDER_CHORD, CodeAction::ToggleAllDocRender),
+            (
+                AimerKeyChord::TOGGLE_DOC_RENDER_CHORD,
+                CodeAction::ToggleDocRender,
+            ),
+            (
+                AimerKeyChord::TOGGLE_ALL_DOC_RENDER_CHORD,
+                CodeAction::ToggleAllDocRender,
+            ),
         ] {
             let chord = KeyChord::parse(chord_str).expect("the chord is valid");
             assert_eq!(activate_chord(&chord, false), Activation::Ran);
@@ -941,7 +952,10 @@ mod tests {
         for (chord_str, expected) in [
             (AimerKeyChord::FOCUS_EDITOR_CHORD, NavAction::FocusEditor),
             (AimerKeyChord::FOCUS_TREE_CHORD, NavAction::FocusFileTree),
-            (AimerKeyChord::TOGGLE_TERMINAL_CHORD, NavAction::ToggleTerminal),
+            (
+                AimerKeyChord::TOGGLE_TERMINAL_CHORD,
+                NavAction::ToggleTerminal,
+            ),
             (AimerKeyChord::PREV_TAB_CHORD, NavAction::PreviousTab),
             (AimerKeyChord::NEXT_TAB_CHORD, NavAction::NextTab),
             (AimerKeyChord::CLOSE_TAB_CHORD, NavAction::CloseTab),

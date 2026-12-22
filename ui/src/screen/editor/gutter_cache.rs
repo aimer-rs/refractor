@@ -43,7 +43,10 @@ impl LineMark {
         let names = cfg_features_at(text, line);
         let target = is_target_cfg_at(text, line);
         if !names.is_empty() {
-            return Some(Self::FeatureCfg { names: names.into(), target });
+            return Some(Self::FeatureCfg {
+                names: names.into(),
+                target,
+            });
         }
         if target {
             return Some(Self::TargetCfg);
@@ -110,7 +113,11 @@ impl GutterCache {
     ) -> Option<LineMark> {
         let mut kept = self.kept.borrow_mut();
         // The text held here keeps its tree alive, so no other text can be taken for it.
-        if !kept.text.as_ref().is_some_and(|held| held.ptr_eq(text)) {
+        if !kept
+            .text
+            .as_ref()
+            .is_some_and(|held| held.ptr_eq(text))
+        {
             kept.text = Some(text.clone());
             kept.lines.clear();
         } else if let Some(mark) = kept.lines.get(&line) {
@@ -194,7 +201,15 @@ mod tests {
         let doc = Some(LineMark::DocComment);
         assert_eq!(
             found,
-            [doc.clone(), None, Some(LineMark::TargetCfg), None, None, doc, None]
+            [
+                doc.clone(),
+                None,
+                Some(LineMark::TargetCfg),
+                None,
+                None,
+                doc,
+                None
+            ]
         );
         let empty = TextSnapshot::from_text("");
         assert_eq!(LineMark::find(&syntax, true, &empty, 0), None);
@@ -206,15 +221,31 @@ mod tests {
         let text = TextSnapshot::from_text(
             "#[cfg(feature = \"a\")]\r\n#[cfg(all(unix, feature = \"é\"))]\n#[cfg(any(\n    feature = \"a\",\n    feature = \"b\",\n))]",
         );
-        let found: Vec<_> = (0..3).map(|line| LineMark::find(&syntax, true, &text, line)).collect();
+        let found: Vec<_> = (0..3)
+            .map(|line| LineMark::find(&syntax, true, &text, line))
+            .collect();
         let feature = |names: &[&str], target| {
             Some(LineMark::FeatureCfg {
-                names: names.iter().map(|name| (*name).to_owned()).collect(),
+                names: names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
                 target,
             })
         };
-        assert_eq!(found, [feature(&["a"], false), feature(&["é"], true), feature(&["a", "b"], false)]);
-        assert_eq!(LineMark::find(&syntax, false, &text, 0), None, "not a Rust file");
+        assert_eq!(
+            found,
+            [
+                feature(&["a"], false),
+                feature(&["é"], true),
+                feature(&["a", "b"], false)
+            ]
+        );
+        assert_eq!(
+            LineMark::find(&syntax, false, &text, 0),
+            None,
+            "not a Rust file"
+        );
     }
 
     #[test]
@@ -223,7 +254,9 @@ mod tests {
         let text = TextSnapshot::from_text(
             "#[derive(A)]\r\n    #[é::twice]\n#[cfg_attr(unix, x)]\n#![allow(a)]\nlet a = \"#[\";",
         );
-        let found: Vec<_> = (0..5).map(|line| LineMark::find(&syntax, true, &text, line)).collect();
+        let found: Vec<_> = (0..5)
+            .map(|line| LineMark::find(&syntax, true, &text, line))
+            .collect();
         let derive = Some(LineMark::Attribute { start: 0, end: 12 });
         let twice = Some(LineMark::Attribute { start: 18, end: 30 });
         assert_eq!(found, [derive, twice, None, None, None]);
@@ -239,13 +272,23 @@ mod tests {
             .map(|line| LineMark::find(&syntax, true, &text, line))
             .collect();
         let early = Some(LineMark::EarlyReturn);
-        assert_eq!(found, [None, None, early.clone(), None, None, None, None], "the last line of the function is where it ends");
+        assert_eq!(
+            found,
+            [None, None, early.clone(), None, None, None, None],
+            "the last line of the function is where it ends"
+        );
         // The doc comment and the attribute that come first are their own marks.
-        let text = TextSnapshot::from_text("/// Doc.\n#[inline]\nfn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n");
-        assert_eq!(LineMark::find(&syntax, true, &text, 0), Some(LineMark::DocComment));
+        let text = TextSnapshot::from_text(
+            "/// Doc.\n#[inline]\nfn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n",
+        );
+        assert_eq!(
+            LineMark::find(&syntax, true, &text, 0),
+            Some(LineMark::DocComment)
+        );
         assert_eq!(LineMark::find(&syntax, true, &text, 3), early.clone());
         // A `?` leaves as a `return` does.
-        let text = TextSnapshot::from_text("fn a() -> Option<i32> {\n    let x = f()?;\n    Some(x)\n}\n");
+        let text =
+            TextSnapshot::from_text("fn a() -> Option<i32> {\n    let x = f()?;\n    Some(x)\n}\n");
         assert_eq!(LineMark::find(&syntax, true, &text, 1), early);
         assert_eq!(LineMark::find(&syntax, true, &text, 2), None);
     }
@@ -257,10 +300,21 @@ mod tests {
         let text = TextSnapshot::from_text(
             "#[cfg(test)]\r\nmod tests {\r\n    #[test] fn é() -> Option<()> { f()?; None }\r\n}",
         );
-        let found: Vec<_> = (0..4).map(|line| LineMark::find(&syntax, true, &text, line)).collect();
-        let test = |module, name: &str| Some(LineMark::Test { module, name: name.into() });
+        let found: Vec<_> = (0..4)
+            .map(|line| LineMark::find(&syntax, true, &text, line))
+            .collect();
+        let test = |module, name: &str| {
+            Some(LineMark::Test {
+                module,
+                name: name.into(),
+            })
+        };
         assert_eq!(found, [None, test(true, "tests"), test(false, "é"), None]);
-        assert_eq!(LineMark::find(&syntax, false, &text, 2), None, "not a Rust file");
+        assert_eq!(
+            LineMark::find(&syntax, false, &text, 2),
+            None,
+            "not a Rust file"
+        );
     }
 
     #[test]
@@ -269,7 +323,9 @@ mod tests {
         let text = TextSnapshot::from_text("#[cfg(unix)]\n/// not a doc comment\n");
         assert_eq!(LineMark::find(&syntax, false, &text, 0), None);
         assert_eq!(LineMark::find(&syntax, false, &text, 1), None);
-        let text = TextSnapshot::from_text("fn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n");
+        let text = TextSnapshot::from_text(
+            "fn a(x: i32) -> i32 {\n    if x < 0 { return 0; }\n    x\n}\n",
+        );
         assert_eq!(LineMark::find(&syntax, false, &text, 1), None);
     }
 }

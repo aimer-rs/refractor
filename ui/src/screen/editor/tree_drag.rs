@@ -1,10 +1,10 @@
 //! Drag-and-drop support for the file tree: dragging files and folders between directories, with a floating feedback pill and
 //! spring-loaded auto-expansion when hovering over a collapsed folder.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::animation::{AnimInstant, curves};
 use aimer::dnd::{DragAxis, DragOverlay, DragPayload, DragReturnAnimation, DragSession};
@@ -13,13 +13,13 @@ use aimer::events::pointer::{PointerButton, PointerSource};
 use aimer::input::gesture::{LONG_PRESS_DURATION, MOUSE_TAP_TOLERANCE, TAP_SLOP};
 use aimer::modal::ModalScope;
 use aimer::style::{LayoutSpacing, TextOverflow};
-use aimer::{
-    AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement, EventResult,
-    EventTreeRole, FollowUp, InteractionBounds, InteractionDisagreement, InteractionSource, LayoutElement, PointerKey,
-    ProviderHandle, Rebuildable, ResolvedSize, Row as Line, Size, Vec2d, Venus, VisitorElement, Widget, claim_pointer,
-    list,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement,
+    EventResult, EventTreeRole, FollowUp, InteractionBounds, InteractionDisagreement,
+    InteractionSource, LayoutElement, PointerKey, ProviderHandle, Rebuildable, ResolvedSize,
+    Row as Line, Size, Vec2d, Venus, VisitorElement, Widget, claim_pointer, list,
+};
 
 use crate::components::icon::material;
 use crate::components::popup::Popup;
@@ -115,7 +115,12 @@ pub fn accept_drop(dragged: DraggedEntries, dest_dir: &PathBuf, store: &Provider
 /// user what was copied and what could not be.
 pub fn accept_files(paths: Vec<PathBuf>, dest_dir: &PathBuf, store: &ProviderHandle<Workspace>) {
     let mut copied = false;
-    store.update(|space| copied = !space.import_dropped(&paths, dest_dir).copied.is_empty());
+    store.update(|space| {
+        copied = !space
+            .import_dropped(&paths, dest_dir)
+            .copied
+            .is_empty()
+    });
     if copied {
         refresh_status(store);
     }
@@ -590,8 +595,8 @@ mod tests {
     fn dragging_a_tree_row_onto_another_row_delivers_drag_drop_inside_scrollable() {
         use aimer::dnd::DragTarget;
         use aimer::input::mouse_region::MouseRegion;
-        use aimer::{AimerApp, Column, Container, Scrollable, SizedBox};
         use aimer::quiver::HeadlessOptions;
+        use aimer::{AimerApp, Column, Container, Scrollable, SizedBox};
 
         DragSession::cancel_any();
         DragOverlay::hide();
@@ -725,10 +730,10 @@ mod tests {
 
     #[test]
     fn dropping_tree_row_without_a_valid_target_flies_back_via_drag_overlay() {
+        use aimer::quiver::HeadlessOptions;
         use aimer::quiver::winit::dpi::PhysicalPosition;
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::{AimerApp, SizedBox};
-        use aimer::quiver::HeadlessOptions;
 
         DragSession::cancel_any();
         DragOverlay::hide();
@@ -800,10 +805,10 @@ mod tests {
 
     #[test]
     fn right_click_on_tree_row_fires_on_press_down_and_not_again_on_release() {
+        use aimer::quiver::HeadlessOptions;
         use aimer::quiver::winit::dpi::PhysicalPosition;
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::{AimerApp, SizedBox};
-        use aimer::quiver::HeadlessOptions;
 
         DragSession::cancel_any();
         DragOverlay::hide();

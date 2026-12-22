@@ -7,11 +7,11 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
     Theme,
 };
-use aimer::{
-    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons, ProviderContext,
-    ProviderHandle, Row, SizedBox, StatelessWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons,
+    ProviderContext, ProviderHandle, Row, SizedBox, StatelessWidget, Widget,
+};
 
 use refractor_base::settings::Settings;
 use refractor_workspace::workspace::{Workspace, notifier, run_cargo_check};
@@ -41,9 +41,8 @@ impl StatelessWidget for CargoOutputPanel {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let font_size = ctx.select::<Settings, u32>(|settings| settings.font_size());
-        let title = ctx.select::<Workspace, String>(|space| {
-            space.cargo_output().title().to_owned()
-        });
+        let title =
+            ctx.select::<Workspace, String>(|space| space.cargo_output().title().to_owned());
         let store = ProviderHandle::<Workspace>::of(ctx);
         let settings = ProviderHandle::<Settings>::of(ctx);
 
@@ -106,14 +105,14 @@ impl StatelessWidget for CargoOutputPanel {
                 },
             ));
 
-        Container::new().color(theme.editor).child(
-            Column::new().children([
+        Container::new()
+            .color(theme.editor)
+            .child(Column::new().children([
                 rule::horizontal(theme.divider).boxed(),
                 tab_bar.boxed(),
                 rule::horizontal(theme.divider).boxed(),
                 Expanded::new().child(viewport).boxed(),
-            ]),
-        )
+            ]))
     }
 }
 
@@ -132,22 +131,24 @@ fn cargo_tab(title: String, theme: CodeTheme, store: ProviderHandle<Workspace>) 
             ),
         );
 
-    let label = Container::new().padding(pad(0, 2, 0, 10)).child(
-        Row::new()
-            .vertical_alignment(BoxAlignment::Center)
-            .gaps(LayoutSpacing::all(5))
-            .children([
-                icon(Icons::PACKAGE, 12, theme.text).boxed(),
-                Text::new(title)
-                    .text_style(
-                        fonts::ui()
-                            .font_size(12)
-                            .color(theme.text)
-                            .text_overflow(TextOverflow::Ellipsis),
-                    )
-                    .boxed(),
-            ]),
-    );
+    let label = Container::new()
+        .padding(pad(0, 2, 0, 10))
+        .child(
+            Row::new()
+                .vertical_alignment(BoxAlignment::Center)
+                .gaps(LayoutSpacing::all(5))
+                .children([
+                    icon(Icons::PACKAGE, 12, theme.text).boxed(),
+                    Text::new(title)
+                        .text_style(
+                            fonts::ui()
+                                .font_size(12)
+                                .color(theme.text)
+                                .text_overflow(TextOverflow::Ellipsis),
+                        )
+                        .boxed(),
+                ]),
+        );
 
     let close_button = Button::new()
         .no_decor()
@@ -196,7 +197,9 @@ fn rerun_button(
     Button::new()
         .no_decor()
         .on_press(move || {
-            let auto_navigate = settings.read().cargo_auto_navigate_first_error();
+            let auto_navigate = settings
+                .read()
+                .cargo_auto_navigate_first_error();
             run_cargo_check(&store, auto_navigate);
         })
         .build(move |state| {

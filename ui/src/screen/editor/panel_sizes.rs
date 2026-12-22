@@ -22,7 +22,9 @@ impl Panel {
 
     /// The size the panel is built with: the one it was dragged to, or `initial`.
     pub(crate) fn size(self, initial: f32) -> f32 {
-        SIZES.with(|sizes| sizes[self as usize].get()).unwrap_or(initial)
+        SIZES
+            .with(|sizes| sizes[self as usize].get())
+            .unwrap_or(initial)
     }
 
     /// What the panel's `on_resize` is given, to remember the side that is dragged: the width of the panel at

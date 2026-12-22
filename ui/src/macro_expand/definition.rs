@@ -41,7 +41,12 @@ impl Wanted {
 
     /// The byte of `file` where the name is written within `within`, with the same path before it. A name in a string
     /// or a comment is not written there.
-    pub fn written_in(&self, file: &TextSnapshot, syntax: &SyntaxHighlighter, within: Range<usize>) -> Option<usize> {
+    pub fn written_in(
+        &self,
+        file: &TextSnapshot,
+        syntax: &SyntaxHighlighter,
+        within: Range<usize>,
+    ) -> Option<usize> {
         let written = file.slice(within.clone());
         written
             .match_indices(self.name.as_str())
@@ -57,14 +62,25 @@ impl Wanted {
     /// that the path fits: what has it, or else where its file is.
     pub fn pick<'a>(&self, symbols: &'a [Symbol]) -> Pick<'a> {
         let mut found: Vec<&Symbol> = Vec::new();
-        for symbol in symbols.iter().filter(|symbol| symbol.name == self.name) {
+        for symbol in symbols
+            .iter()
+            .filter(|symbol| symbol.name == self.name)
+        {
             // Two servers of one project say the same.
-            if !found.iter().any(|other| other.place == symbol.place) {
+            if !found
+                .iter()
+                .any(|other| other.place == symbol.place)
+            {
                 found.push(symbol);
             }
         }
         if let Some(qualifier) = &self.qualifier {
-            let has = |symbol: &&Symbol| symbol.container.as_deref().is_some_and(|container| last_of(container) == qualifier);
+            let has = |symbol: &&Symbol| {
+                symbol
+                    .container
+                    .as_deref()
+                    .is_some_and(|container| last_of(container) == qualifier)
+            };
             if found.iter().any(has) {
                 found.retain(has);
             } else {
@@ -83,21 +99,31 @@ impl Wanted {
         let standard = Self::STANDARD.contains(&qualifier);
         // A crate that was downloaded is in a folder with its version, and may be spelled with a dash.
         let dashed = qualifier.replace('_', "-");
-        path.components().filter_map(|part| part.as_os_str().to_str()).any(|part| {
-            let part = part.strip_suffix(".rs").unwrap_or(part);
-            let versioned = |name: &str| {
-                part.strip_prefix(name)
-                    .and_then(|rest| rest.strip_prefix('-'))
-                    .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
-            };
-            part == qualifier || versioned(qualifier) || versioned(&dashed) || (standard && Self::STANDARD.contains(&part))
-        })
+        path.components()
+            .filter_map(|part| part.as_os_str().to_str())
+            .any(|part| {
+                let part = part.strip_suffix(".rs").unwrap_or(part);
+                let versioned = |name: &str| {
+                    part.strip_prefix(name)
+                        .and_then(|rest| rest.strip_prefix('-'))
+                        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+                };
+                part == qualifier
+                    || versioned(qualifier)
+                    || versioned(&dashed)
+                    || (standard && Self::STANDARD.contains(&part))
+            })
     }
 }
 
 /// What a card says of a definition that was found by name: what it is, what has it, and its file.
 pub(super) fn describe(symbol: &Symbol) -> String {
-    let path: Vec<_> = symbol.place.path.iter().map(|part| part.to_string_lossy()).collect();
+    let path: Vec<_> = symbol
+        .place
+        .path
+        .iter()
+        .map(|part| part.to_string_lossy())
+        .collect();
     // The end of the path says which crate and module it is; the start says where the machine keeps them.
     let path = path[path.len().saturating_sub(4)..].join("/");
     let name = match &symbol.container {
@@ -146,8 +172,13 @@ fn opening_angle(text: &str) -> Option<usize> {
 
 /// The last part of what a symbol is in, without its generics: `Box` of `alloc::boxed::Box<T>`.
 fn last_of(container: &str) -> &str {
-    let container = container.split_once('<').map_or(container, |(name, _)| name);
-    container.rsplit("::").next().unwrap_or(container)
+    let container = container
+        .split_once('<')
+        .map_or(container, |(name, _)| name);
+    container
+        .rsplit("::")
+        .next()
+        .unwrap_or(container)
 }
 
 #[cfg(test)]

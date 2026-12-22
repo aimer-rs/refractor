@@ -4,11 +4,11 @@
 //! `variable` that is `mutable`. The rule of a token is the one of its kind whose modifiers it all has, and of those the one that
 //! asks for the most. What no rule is for is left as the grammar colored it.
 
-use refractor_base::settings::ThemeMode;
 use aimer::Color;
 use aimer::FontWeight;
 use aimer::input::input::SpanStyle;
 use aimer::style::TextDecoration;
+use refractor_base::settings::ThemeMode;
 
 /// How a token that a rule is for is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -235,7 +235,9 @@ impl Scheme {
     /// The style of a token of the kind `kind` that has the modifiers `modifiers`, or none where the grammar's color is left.
     /// Meaningful tokens carrying the `unsafe` modifier receive a high-contrast golden pill with rounded corners.
     pub fn style_for(&self, kind: &str, modifiers: &[&str]) -> Option<SpanStyle> {
-        let base = self.rule_of(kind, modifiers).map(|rule| rule.look.style());
+        let base = self
+            .rule_of(kind, modifiers)
+            .map(|rule| rule.look.style());
         if modifiers.contains(&"unsafe") && Self::is_unsafe_highlight_kind(kind) {
             let mut style = base
                 .unwrap_or_else(SpanStyle::new)

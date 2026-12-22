@@ -7,19 +7,20 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
     Theme,
 };
-use aimer::{
-    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons, ProviderContext,
-    ProviderHandle, Row, ScrollAxis, ScrollBehavior, Scrollable, SizedBox, StatelessWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons,
+    ProviderContext, ProviderHandle, Row, ScrollAxis, ScrollBehavior, Scrollable, SizedBox,
+    StatelessWidget, Widget,
+};
 
 use super::terminal_pane::TerminalPane;
-use refractor_workspace::workspace::Workspace;
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::rule;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_workspace::workspace::Workspace;
 
 /// Standalone bottom panel hosting multiple terminal sessions in a compact editor-style tab bar.
 #[derive(Clone, StatelessWidget)]
@@ -51,9 +52,7 @@ impl StatelessWidget for TerminalPanel {
 
         let mut tab_widgets: Vec<aimer::AnyWidget> = tabs
             .into_iter()
-            .map(|(id, title)| {
-                terminal_tab(id, title, active_id == Some(id), theme, store).boxed()
-            })
+            .map(|(id, title)| terminal_tab(id, title, active_id == Some(id), theme, store).boxed())
             .collect();
         tab_widgets.push(new_terminal_button(store, theme).boxed());
 
@@ -82,14 +81,14 @@ impl StatelessWidget for TerminalPanel {
                 ),
             );
 
-        Container::new().color(theme.editor).child(
-            Column::new().children([
+        Container::new()
+            .color(theme.editor)
+            .child(Column::new().children([
                 rule::horizontal(theme.divider).boxed(),
                 tab_bar.boxed(),
                 rule::horizontal(theme.divider).boxed(),
                 Expanded::new().child(TerminalPane).boxed(),
-            ]),
-        )
+            ]))
     }
 }
 
@@ -165,33 +164,33 @@ fn terminal_tab(
             } else {
                 Color::Transparent
             };
+            Container::new().padding(pad(0, 8, 0, 4)).child(
+                Row::new()
+                    .vertical_alignment(BoxAlignment::Center)
+                    .children([SizedBox::new()
+                        .width(12)
+                        .height(12)
+                        .box_child(icon(Icons::X, 11, fg))
+                        .boxed()]),
+            )
+        });
+
+    let tab_box = SizedBox::new()
+        .height(TerminalPanel::TAB_HEIGHT)
+        .box_child(
             Container::new()
-                .padding(pad(0, 8, 0, 4))
+                .padding(LayoutSpacing::new().bottom(if active { 0 } else { 2 }))
+                .box_decoration(look)
                 .child(
                     Row::new()
                         .vertical_alignment(BoxAlignment::Center)
-                        .children([SizedBox::new()
-                            .width(12)
-                            .height(12)
-                            .box_child(icon(Icons::X, 11, fg))
-                            .boxed()]),
-                )
-        });
+                        .children([select_button.boxed(), close_button.boxed()]),
+                ),
+        );
 
-    let tab_box = SizedBox::new().height(TerminalPanel::TAB_HEIGHT).box_child(
-        Container::new()
-            .padding(LayoutSpacing::new().bottom(if active { 0 } else { 2 }))
-            .box_decoration(look)
-            .child(
-                Row::new()
-                    .vertical_alignment(BoxAlignment::Center)
-                    .children([select_button.boxed(), close_button.boxed()]),
-            ),
-    );
-
-    SizedBox::new().height(TerminalPanel::TAB_HEIGHT).box_child(
-        Row::new().children([tab_box.boxed(), rule::vertical(theme.divider).boxed()]),
-    )
+    SizedBox::new()
+        .height(TerminalPanel::TAB_HEIGHT)
+        .box_child(Row::new().children([tab_box.boxed(), rule::vertical(theme.divider).boxed()]))
 }
 
 /// The `+` button beside the terminal tabs that spawns a new terminal session.
@@ -200,31 +199,33 @@ fn new_terminal_button(store: ProviderHandle<Workspace>, theme: CodeTheme) -> im
         .no_decor()
         .on_press(move || store.update(|space| space.new_terminal()))
         .build(move |state| {
-            SizedBox::new().height(TerminalPanel::TAB_HEIGHT).box_child(
-                Center::new().child(
-                    Container::new()
-                        .margin(pad(0, 4, 0, 4))
-                        .padding(pad(3, 5, 3, 5))
-                        .decoration([
-                            BorderRadius::all(4).notype(),
-                            if state.is_hovered {
-                                theme.hover
-                            } else {
-                                Color::Transparent
-                            }
-                            .notype(),
-                        ])
-                        .child(Center::new().child(icon(
-                            Icons::PLUS,
-                            13,
-                            if state.is_hovered {
-                                theme.marker
-                            } else {
-                                theme.muted
-                            },
-                        ))),
-                ),
-            )
+            SizedBox::new()
+                .height(TerminalPanel::TAB_HEIGHT)
+                .box_child(
+                    Center::new().child(
+                        Container::new()
+                            .margin(pad(0, 4, 0, 4))
+                            .padding(pad(3, 5, 3, 5))
+                            .decoration([
+                                BorderRadius::all(4).notype(),
+                                if state.is_hovered {
+                                    theme.hover
+                                } else {
+                                    Color::Transparent
+                                }
+                                .notype(),
+                            ])
+                            .child(Center::new().child(icon(
+                                Icons::PLUS,
+                                13,
+                                if state.is_hovered {
+                                    theme.marker
+                                } else {
+                                    theme.muted
+                                },
+                            ))),
+                    ),
+                )
         })
 }
 

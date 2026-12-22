@@ -1,12 +1,7 @@
 use super::param_hint_bubble::param_hint_layer;
-use refractor_docs::markdown;
-use refractor_text::completion::{Call, CompletionDoc, Label, Menu, MenuCell};
 use crate::components::badge::{Badge, Glyph, Hue};
 use crate::components::popup::{Anchor, Popup};
 use crate::fonts;
-use refractor_lsp::{Item, ItemKind};
-use refractor_text::param_hint::ParamHintCell;
-use refractor_base::settings::ThemeMode;
 use crate::theme::CodeTheme;
 use aimer::decoration::Decoration;
 use aimer::input::input::{CaretContext, DefaultCaret};
@@ -15,11 +10,17 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, FontWeight, LayoutSpacing,
     TextOverflow, TextStyle, Theme,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Positioned, Row as Line,
-    SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded,
+    Positioned, Row as Line, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget,
+    Widget,
+};
+use refractor_base::settings::ThemeMode;
+use refractor_docs::markdown;
+use refractor_lsp::{Item, ItemKind};
+use refractor_text::completion::{Call, CompletionDoc, Label, Menu, MenuCell};
+use refractor_text::param_hint::ParamHintCell;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -118,7 +119,9 @@ impl State<CompletionCaret> for CompletionCaretState {
             let _ = blinking.try_set_state(|state| state.changes += 1);
         }));
         self.menu
-            .on_change(Popup::redraw_watcher(updater.clone(), |state| state.changes += 1));
+            .on_change(Popup::redraw_watcher(updater.clone(), |state| {
+                state.changes += 1
+            }));
         self.param_hint
             .on_change(Popup::redraw_watcher(updater, |state| state.changes += 1));
     }
@@ -234,7 +237,9 @@ impl State<CompletionCaret> for CompletionCaretState {
                 y: geometry.y,
                 height: geometry.height.max(0.0),
             };
-            stack = stack.add_child(param_hint_layer(&help, anchor, extent, theme, this.mode, ctx));
+            stack = stack.add_child(param_hint_layer(
+                &help, anchor, extent, theme, this.mode, ctx,
+            ));
         }
         stack
     }
@@ -495,12 +500,12 @@ fn footer(position: usize, total: usize, theme: CodeTheme) -> impl Widget {
                 } else {
                     "Hold Alt for docs \u{00b7} Enter or Tab to insert"
                 })
-                    .text_style(
-                        fonts::ui()
-                            .font_size(FONT_SIZE - 2)
-                            .color(theme.muted),
-                    )
-                    .boxed(),
+                .text_style(
+                    fonts::ui()
+                        .font_size(FONT_SIZE - 2)
+                        .color(theme.muted),
+                )
+                .boxed(),
                 Expanded::new().child(SizedBox::new()).boxed(),
                 Text::new(format!("{position} of {total}"))
                     .text_style(
@@ -577,7 +582,9 @@ fn place_doc_card(
         _ => right_x,
     };
     let y = match extent {
-        Some((_, vh)) => menu_y.min((vh - doc_h - MARGIN).max(MARGIN)).max(MARGIN),
+        Some((_, vh)) => menu_y
+            .min((vh - doc_h - MARGIN).max(MARGIN))
+            .max(MARGIN),
         None => menu_y,
     };
     (x, y)
@@ -824,17 +831,28 @@ mod tests {
     fn doc_card_places_right_when_it_fits_and_flips_left_when_right_overflows() {
         // Fits to the right of the menu.
         assert_eq!(
-            place_doc_card((100.0, 50.0, 560.0, 260.0), (380.0, 200.0), Some((1200.0, 800.0))),
+            place_doc_card(
+                (100.0, 50.0, 560.0, 260.0),
+                (380.0, 200.0),
+                Some((1200.0, 800.0))
+            ),
             (100.0 + 560.0 + DOC_GAP, 50.0)
         );
         // Right overflows viewport -> flips to the left of the menu.
         assert_eq!(
-            place_doc_card((500.0, 50.0, 560.0, 260.0), (380.0, 200.0), Some((1200.0, 800.0))),
+            place_doc_card(
+                (500.0, 50.0, 560.0, 260.0),
+                (380.0, 200.0),
+                Some((1200.0, 800.0))
+            ),
             (500.0 - DOC_GAP - 380.0, 50.0)
         );
         // Clamps vertically inside viewport.
-        let (_, y) =
-            place_doc_card((100.0, 700.0, 560.0, 260.0), (380.0, 200.0), Some((1200.0, 800.0)));
+        let (_, y) = place_doc_card(
+            (100.0, 700.0, 560.0, 260.0),
+            (380.0, 200.0),
+            Some((1200.0, 800.0)),
+        );
         assert_eq!(y, 800.0 - 200.0 - 8.0);
     }
 

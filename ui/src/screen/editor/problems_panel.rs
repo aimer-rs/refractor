@@ -16,11 +16,12 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, FontWeight, LayoutSpacing,
     TextOverflow, Theme,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, Icons,
-    ProviderContext, ProviderHandle, Row, Scrollable, SizedBox, StatelessWidget, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
+    Icons, ProviderContext, ProviderHandle, Row, Scrollable, SizedBox, StatelessWidget, Widget,
+    ZeroSizedBox,
+};
 use refractor_lsp::{FileProblems, Problem, ProjectProblem, Status, Summary, Weight};
 use refractor_workspace::workspace::{ProblemsTab, Workspace, notifier};
 

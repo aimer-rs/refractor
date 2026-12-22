@@ -63,7 +63,10 @@ impl StatelessWidget for WorkspaceLabel {
                         }
                         .notype(),
                     ])
-                    .child(Text::new(text.clone()).text_style(fonts::ui().font_size(12).color(theme.text)))
+                    .child(
+                        Text::new(text.clone())
+                            .text_style(fonts::ui().font_size(12).color(theme.text)),
+                    )
             })
     }
 }

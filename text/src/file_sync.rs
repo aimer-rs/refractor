@@ -4,9 +4,9 @@
 //! The files are looked at now and then, by when they were changed and how long they are, which costs a look at each open file and not
 //! a read of it. A file whose look is not the one the document last saw is read again.
 
+use aimer::time::Duration;
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
-use aimer::time::Duration;
 
 use aimer::Venus;
 

@@ -33,7 +33,10 @@ fn the_folder_of_the_file_that_is_shown_narrows_the_search() {
     space
         .open(&file.canonicalize().expect("there"), notify())
         .expect("opens");
-    assert_eq!(space.active_directory(), Some(root.join("src/body").as_path()));
+    assert_eq!(
+        space.active_directory(),
+        Some(root.join("src/body").as_path())
+    );
     assert_eq!(space.search_query_for_active_directory(), "in:src/body ");
 }
 
@@ -62,13 +65,24 @@ fn a_file_outside_the_project_does_not_narrow_the_search() {
 #[test]
 fn the_folder_follows_the_tab_that_is_shown() {
     let (scratch, root) = project("scope-tabs");
-    let a = scratch.file("project/src/a.rs", "").canonicalize().expect("there");
-    let b = scratch.file("project/tests/b.rs", "").canonicalize().expect("there");
+    let a = scratch
+        .file("project/src/a.rs", "")
+        .canonicalize()
+        .expect("there");
+    let b = scratch
+        .file("project/tests/b.rs", "")
+        .canonicalize()
+        .expect("there");
     let mut space = Workspace::new(root);
     space.open(&a, notify()).expect("opens");
     space.open(&b, notify()).expect("opens");
     assert_eq!(space.search_query_for_active_directory(), "in:tests ");
-    let first = space.documents.iter().find(|doc| doc.path == a).expect("open").id;
+    let first = space
+        .documents
+        .iter()
+        .find(|doc| doc.path == a)
+        .expect("open")
+        .id;
     space.activate(first);
     assert_eq!(space.search_query_for_active_directory(), "in:src ");
 }

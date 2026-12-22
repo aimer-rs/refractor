@@ -4,8 +4,8 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use aimer::input::input::{GutterMarker, TextSnapshot};
 use aimer::Icons;
+use aimer::input::input::{GutterMarker, TextSnapshot};
 use aimer::svg::SvgDocument;
 use refractor_text::document::Document;
 use refractor_text::syntax::SyntaxHighlighter;
@@ -55,8 +55,7 @@ impl MacroMarkers {
     /// button never opens on nothing: there is none until the server has said what the names are.
     pub fn unexpanded(&self, text: &TextSnapshot, head: Range<usize>) -> Option<GutterMarker> {
         let start = head.start;
-        (self.semantic.macro_in(text, head) == Some(true))
-            .then(|| self.button(&self.closed, start))
+        (self.semantic.macro_in(text, head) == Some(true)).then(|| self.button(&self.closed, start))
     }
 
     fn button(&self, icon: &SvgDocument, start: usize) -> GutterMarker {

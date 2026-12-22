@@ -1,7 +1,7 @@
 //! Tables, padded so that their pipes line up.
 
-use super::{prose, syntax};
 use super::syntax::SPACE;
+use super::{prose, syntax};
 
 #[derive(Clone, Copy)]
 enum Align {
@@ -41,7 +41,10 @@ impl Align {
             Align::Center => (":", ":"),
             Align::Right => ("", ":"),
         };
-        format!("{left}{}{right}", "-".repeat(width - left.len() - right.len()))
+        format!(
+            "{left}{}{right}",
+            "-".repeat(width - left.len() - right.len())
+        )
     }
 
     /// Writes `cell` into `out`, padded to `width` columns on the sides that put it where the column is aligned.
@@ -85,10 +88,17 @@ fn cells(line: &str) -> Vec<&str> {
 fn alignments(lines: &[&str]) -> Option<Vec<Align>> {
     let (header, rule) = (lines.first()?, lines.get(1)?);
     // `- | -` is an item of a list.
-    if syntax::indent(rule).0 >= 4 || syntax::marker(rule).is_some() || !(rule.contains('|') || header.contains('|')) || !rule.contains(['|', ':']) {
+    if syntax::indent(rule).0 >= 4
+        || syntax::marker(rule).is_some()
+        || !(rule.contains('|') || header.contains('|'))
+        || !rule.contains(['|', ':'])
+    {
         return None;
     }
-    let alignments: Vec<Align> = cells(rule).into_iter().map(Align::of).collect::<Option<_>>()?;
+    let alignments: Vec<Align> = cells(rule)
+        .into_iter()
+        .map(Align::of)
+        .collect::<Option<_>>()?;
     (alignments.len() == cells(header).len()).then_some(alignments)
 }
 
@@ -106,7 +116,10 @@ pub(super) fn format(lines: &[&str], out: &mut Vec<String>) -> Option<usize> {
         .skip(2)
         .find(|(_, line)| syntax::is_blank(line) || syntax::interrupts(line))
         .map_or(lines.len(), |(at, _)| at);
-    let rows: Vec<Vec<&str>> = std::iter::once(&lines[0]).chain(&lines[2..used]).map(|line| cells(line)).collect();
+    let rows: Vec<Vec<&str>> = std::iter::once(&lines[0])
+        .chain(&lines[2..used])
+        .map(|line| cells(line))
+        .collect();
 
     // A row may have fewer cells than the header, or more: each keeps the ones it has.
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -116,7 +129,12 @@ pub(super) fn format(lines: &[&str], out: &mut Vec<String>) -> Option<usize> {
             *width = (*width).max(prose::width(cell));
         }
     }
-    let align = |column: usize| alignments.get(column).copied().unwrap_or(Align::None);
+    let align = |column: usize| {
+        alignments
+            .get(column)
+            .copied()
+            .unwrap_or(Align::None)
+    };
     let write = |row: &[&str]| {
         let mut line = String::from("|");
         for (column, cell) in row.iter().enumerate() {
@@ -127,8 +145,15 @@ pub(super) fn format(lines: &[&str], out: &mut Vec<String>) -> Option<usize> {
         line
     };
     out.push(write(&rows[0]));
-    let rules: Vec<String> = (0..alignments.len()).map(|column| align(column).rule(widths[column])).collect();
-    out.push(write(&rules.iter().map(String::as_str).collect::<Vec<_>>()));
+    let rules: Vec<String> = (0..alignments.len())
+        .map(|column| align(column).rule(widths[column]))
+        .collect();
+    out.push(write(
+        &rules
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    ));
     out.extend(rows[1..].iter().map(|row| write(row)));
     Some(used)
 }

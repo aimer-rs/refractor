@@ -510,7 +510,11 @@ fn a_macro_that_can_be_expanded_is_one_the_server_names_that_is_not_of_the_stand
     assert_eq!(semantic.macro_in(&text, 0..23), None, "nothing is said yet");
     *semantic.loaded.borrow_mut() = Some(attributes());
     assert_eq!(semantic.macro_in(&text, 0..23), Some(true), "Hello");
-    assert_eq!(semantic.macro_in(&text, 0..15), Some(false), "derive and Debug are the library's");
+    assert_eq!(
+        semantic.macro_in(&text, 0..15),
+        Some(false),
+        "derive and Debug are the library's"
+    );
     assert_eq!(semantic.macro_in(&text, 24..32), Some(true));
     // What is typed before them moves them, and what is typed in one takes it away.
     let moved = text.with_replaced(0..0, "// é\n");

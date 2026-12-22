@@ -10,12 +10,17 @@ pub(super) fn same_content(before: &str, after: &str) -> Result<(), String> {
     if before == after {
         return Ok(());
     }
-    let mut was = MarkdownDocument::parse(before).map_err(|error| format!("it cannot be checked: {error}"))?;
+    let mut was = MarkdownDocument::parse(before)
+        .map_err(|error| format!("it cannot be checked: {error}"))?;
     let changed = || "formatting would change what the document says".to_owned();
     let mut is = MarkdownDocument::parse(after).map_err(|_| changed())?;
     was.blocks.iter_mut().for_each(normalize);
     is.blocks.iter_mut().for_each(normalize);
-    let letters = |text: &'_ str| text.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+    let letters = |text: &'_ str| {
+        text.chars()
+            .filter(|c| c.is_alphabetic())
+            .collect::<String>()
+    };
     if was == is && letters(before) == letters(after) {
         Ok(())
     } else {
@@ -30,7 +35,9 @@ fn normalize(block: &mut MarkdownBlock) {
         MarkdownBlock::Blockquote(blocks)
         | MarkdownBlock::FootnoteDefinition { blocks, .. }
         | MarkdownBlock::Aligned { blocks, .. } => blocks.iter_mut().for_each(normalize),
-        MarkdownBlock::Details { summary, blocks, .. } => {
+        MarkdownBlock::Details {
+            summary, blocks, ..
+        } => {
             normalize_inlines(summary);
             blocks.iter_mut().for_each(normalize);
         }
@@ -80,7 +87,9 @@ fn normalize_inlines(inlines: &mut Vec<MarkdownInline>) {
             MarkdownInline::Emphasis(children)
             | MarkdownInline::Strong(children)
             | MarkdownInline::Delete(children)
-            | MarkdownInline::Link { content: children, .. } => normalize_inlines(children),
+            | MarkdownInline::Link {
+                content: children, ..
+            } => normalize_inlines(children),
             MarkdownInline::Code(code) if code.contains('\n') => *code = one_line(code).into(),
             MarkdownInline::Image { alt, .. } if alt.contains('\n') => *alt = one_line(alt).into(),
             _ => {}
@@ -95,5 +104,8 @@ fn normalize_inlines(inlines: &mut Vec<MarkdownInline>) {
 
 /// `text` with each line break, and the space around it, as one space: what a code span or the text of an image says.
 fn one_line(text: &str) -> String {
-    text.split('\n').map(|line| line.trim_matches(SPACE)).collect::<Vec<_>>().join(" ")
+    text.split('\n')
+        .map(|line| line.trim_matches(SPACE))
+        .collect::<Vec<_>>()
+        .join(" ")
 }

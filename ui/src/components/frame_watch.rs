@@ -109,7 +109,8 @@ impl RawFrameWatch {
     fn record(&self, ctx: &BuildContext) {
         let (x, y) = ctx.canvas.get_transform_translation();
         let size = self.child.computed_size(ctx);
-        self.bounds.save(ctx.scale, x, y, size.width, size.height);
+        self.bounds
+            .save(ctx.scale, x, y, size.width, size.height);
         self.frame.set(self.bounds.pos_start_end());
         if let Some(scale) = &self.scale {
             scale.set(ctx.scale);
@@ -148,9 +149,9 @@ impl Rebuildable for RawFrameWatch {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::{AimerApp, Row, SizedBox, list};
-    use aimer::quiver::HeadlessOptions;
 
     /// Where a 40 by 20 box after a 100 pixel wide one is found, at `scale`.
     fn frame_after_100(scale: f64) -> Option<(Vec2d, Vec2d)> {

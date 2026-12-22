@@ -99,7 +99,10 @@ pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> 
         from += 1;
     }
     let before = text.slice(from..caret);
-    let version = rules.strings.then(|| version_start(&before)).flatten();
+    let version = rules
+        .strings
+        .then(|| version_start(&before))
+        .flatten();
     let at = version.unwrap_or_else(|| word_start(&before, rules));
     let (head, word) = before.split_at(at);
     if head.contains(rules.comment) {
@@ -124,7 +127,8 @@ fn version_start(before: &str) -> Option<usize> {
     let at = before.trim_end_matches(part).len();
     let version = &before[at..];
     let after_major = version.trim_start_matches(|c: char| c.is_ascii_digit());
-    let is_version = after_major.len() < version.len() && (after_major.is_empty() || after_major.starts_with('.'));
+    let is_version = after_major.len() < version.len()
+        && (after_major.is_empty() || after_major.starts_with('.'));
     // A quote is found by going back over what a requirement of several versions has, and nothing else.
     let in_string = before[..at]
         .trim_end_matches(|c: char| c.is_ascii_digit() || " .,^~=<>*-+".contains(c))

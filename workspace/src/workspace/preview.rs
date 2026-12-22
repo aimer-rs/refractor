@@ -11,10 +11,9 @@ impl Workspace {
     /// Shows the picture of the SVG document tab `id` beside the text, or takes it away.
     /// Does nothing for a tab that is not an SVG file.
     pub fn toggle_svg_preview(&mut self, id: u64) {
-        let is_svg = self
-            .documents
-            .iter()
-            .any(|document| document.id == id && refractor_base::image_file::is_svg(&document.path));
+        let is_svg = self.documents.iter().any(|document| {
+            document.id == id && refractor_base::image_file::is_svg(&document.path)
+        });
         if !is_svg {
             return;
         }
@@ -48,7 +47,9 @@ mod tests {
         space.open(&text, notify()).unwrap();
         space.open(&picture, notify()).unwrap();
         assert_eq!(space.documents.len(), 2, "each file is one tab");
-        let active = space.active_document().expect("the picture is shown");
+        let active = space
+            .active_document()
+            .expect("the picture is shown");
         assert!(active.is_image());
         assert_eq!(active.path, picture);
         assert!(!space.documents[0].is_image());
@@ -69,7 +70,10 @@ mod tests {
         space.documents[0].save().unwrap();
         assert!(!space.documents[0].is_dirty());
         space.request_close(id);
-        assert!(space.documents.is_empty(), "nothing to lose, so it closes at once");
+        assert!(
+            space.documents.is_empty(),
+            "nothing to lose, so it closes at once"
+        );
         assert_eq!(std::fs::read(&picture).unwrap(), PNG);
     }
 
@@ -77,7 +81,11 @@ mod tests {
     fn a_picture_that_is_not_there_is_not_opened_and_says_so() {
         let scratch = Scratch::new("ws-picture-missing");
         let mut space = Workspace::new(scratch.0.clone());
-        assert!(space.open(&scratch.0.join("gone.png"), notify()).is_err());
+        assert!(
+            space
+                .open(&scratch.0.join("gone.png"), notify())
+                .is_err()
+        );
         assert!(space.documents.is_empty());
     }
 
@@ -88,7 +96,9 @@ mod tests {
         std::fs::write(&picture, PNG).unwrap();
         let mut space = Workspace::new(scratch.0.clone());
         space.open(&picture, notify()).unwrap();
-        let renamed = space.rename_path(&picture, "mark.png", notify()).unwrap();
+        let renamed = space
+            .rename_path(&picture, "mark.png", notify())
+            .unwrap();
         let active = space.active_document().expect("still shown");
         assert!(active.is_image());
         assert_eq!(active.path, renamed);
@@ -104,7 +114,10 @@ mod tests {
         space.open(&svg, notify()).unwrap();
         space.open(&text, notify()).unwrap();
         let (svg_id, text_id) = (space.documents[0].id, space.documents[1].id);
-        assert!(!space.documents[0].is_image(), "an SVG is text, and is edited");
+        assert!(
+            !space.documents[0].is_image(),
+            "an SVG is text, and is edited"
+        );
         assert!(space.svg_preview_open(svg_id));
         assert!(!space.svg_preview_open(text_id));
         space.toggle_svg_preview(svg_id);
@@ -112,7 +125,10 @@ mod tests {
         space.toggle_svg_preview(svg_id);
         assert!(space.svg_preview_open(svg_id));
         space.toggle_svg_preview(text_id);
-        assert!(!space.svg_preview_open(text_id), "only an SVG has a picture");
+        assert!(
+            !space.svg_preview_open(text_id),
+            "only an SVG has a picture"
+        );
         // The choice goes with the tab.
         space.toggle_svg_preview(svg_id);
         space.close(svg_id);
@@ -127,12 +143,16 @@ mod tests {
         space.open(&svg, notify()).unwrap();
         let first = space.documents[0].id;
         space.toggle_svg_preview(first);
-        let renamed = space.rename_path(&svg, "mark.svg", notify()).unwrap();
+        let renamed = space
+            .rename_path(&svg, "mark.svg", notify())
+            .unwrap();
         let id = space.active_document().expect("shown").id;
         assert_eq!(space.active_document().unwrap().path, renamed);
         assert!(!space.svg_preview_open(id), "taken away, and still");
         space.toggle_svg_preview(id);
-        let again = space.rename_path(&renamed, "logo.svg", notify()).unwrap();
+        let again = space
+            .rename_path(&renamed, "logo.svg", notify())
+            .unwrap();
         let id = space.active_document().expect("shown").id;
         assert_eq!(space.active_document().unwrap().path, again);
         assert!(space.svg_preview_open(id), "shown, and still");

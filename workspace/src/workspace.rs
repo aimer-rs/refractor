@@ -1,26 +1,15 @@
 //! What is open: the folder, the files in it that are open, and which one is shown.
 
+use aimer::console::info;
+use aimer::time::Duration;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use aimer::console::info;
-use aimer::time::Duration;
 
 use aimer::{FocusNode, ProviderHandle, Venus};
 
-use refractor_text::auto_save::AutoSave;
-use refractor_cargo::features::FeatureIndex;
-use refractor_cargo::source::ManifestSource;
-use refractor_base::language::Language;
-use refractor_text::completion::{IncludeSource, LspSource};
-use refractor_text::document::Document;
-use refractor_text::find::FindState;
-use refractor_text::file_sync::FileSync;
-use refractor_git::{self as git, Change};
-use refractor_text::go_to_line::GoToLinePrompt;
-use refractor_lsp::{FileProblems, FlycheckEvent, Lsp, Place, Problem, Summary, Weight};
 use crate::cargo_output::{CargoOutput, format_diagnostic_ansi, format_summary_ansi};
 use crate::lsp_notice::LspNotice;
 use crate::notifications::{Level, NotificationId, Notifications};
@@ -28,10 +17,21 @@ use crate::recent_workspaces::RecentWorkspaces;
 use crate::run_anything::{self, MAX_RECENT_COMMANDS};
 use crate::search_launch::SearchLauncher;
 use crate::terminal::{TerminalStore, TerminalTab};
-use refractor_base::tree;
 use crate::tree_ops::FileClipboard;
-use crate::workspace_watch::WorkspaceWatch;
 use crate::tree_prompt::TreePrompt;
+use crate::workspace_watch::WorkspaceWatch;
+use refractor_base::language::Language;
+use refractor_base::tree;
+use refractor_cargo::features::FeatureIndex;
+use refractor_cargo::source::ManifestSource;
+use refractor_git::{self as git, Change};
+use refractor_lsp::{FileProblems, FlycheckEvent, Lsp, Place, Problem, Summary, Weight};
+use refractor_text::auto_save::AutoSave;
+use refractor_text::completion::{IncludeSource, LspSource};
+use refractor_text::document::Document;
+use refractor_text::file_sync::FileSync;
+use refractor_text::find::FindState;
+use refractor_text::go_to_line::GoToLinePrompt;
 
 /// How long the save or file-sync animation stays visible in the top-right LSP badge (at least 1 second).
 pub const FILE_ACTIVITY_DURATION: Duration = Duration::from_millis(1000);
@@ -455,7 +455,10 @@ impl Workspace {
 
     /// Opens the Go to Line / Column modal when a document with text is active.
     pub fn open_go_to_line(&self) {
-        if self.active_document().is_some_and(|document| !document.is_image()) {
+        if self
+            .active_document()
+            .is_some_and(|document| !document.is_image())
+        {
             self.go_to_line.open();
         }
     }
@@ -478,7 +481,10 @@ impl Workspace {
 
     /// Opens the in-editor Find bar for the active document, if it has text.
     pub fn open_find(&self) {
-        if let Some(document) = self.active_document().filter(|document| !document.is_image()) {
+        if let Some(document) = self
+            .active_document()
+            .filter(|document| !document.is_image())
+        {
             self.find.open_for(document);
         }
     }
@@ -690,12 +696,20 @@ impl Workspace {
             .supports(&path)
             .then(|| LspSource::new(self.lsp.clone(), path.clone()));
         if Language::of_path(&path) == Language::Rust {
-            document.set_completions(IncludeSource::new(path, document.controller.clone(), server));
+            document.set_completions(IncludeSource::new(
+                path,
+                document.controller.clone(),
+                server,
+            ));
         } else if let Some(server) = server {
             document.set_completions(server);
         } else if let Some(kind) = refractor_cargo::schema::ManifestKind::of_document(document) {
             // A Cargo/Aimer/Rust config manifest has no server: the schema says what could be written, and is read as it is asked.
-            document.set_completions(ManifestSource::for_file(kind, path, document.controller.clone()));
+            document.set_completions(ManifestSource::for_file(
+                kind,
+                path,
+                document.controller.clone(),
+            ));
         }
     }
 
@@ -732,8 +746,11 @@ impl Workspace {
             .expect("a file that was opened is open");
         let snapshot = document.controller.snapshot();
         document.show(
-            self.lsp.byte_of_for(&place.path, &snapshot, place.at)
-                ..self.lsp.byte_of_for(&place.path, &snapshot, place.end),
+            self.lsp
+                .byte_of_for(&place.path, &snapshot, place.at)
+                ..self
+                    .lsp
+                    .byte_of_for(&place.path, &snapshot, place.end),
         );
         Ok(())
     }
@@ -938,7 +955,12 @@ impl Workspace {
             return false;
         };
         let text = document.controller.snapshot();
-        let caret_byte = document.controller.value().selection().range().end;
+        let caret_byte = document
+            .controller
+            .value()
+            .selection()
+            .range()
+            .end;
         let line = text.byte_to_line(caret_byte.min(text.len()));
         if syntax.toggle_doc_block_at(&text, line) {
             self.doc_render_epoch = self.doc_render_epoch.wrapping_add(1);
@@ -976,8 +998,7 @@ impl Workspace {
     /// Whether the language server is ready and idle for the active Rust document.
     pub fn lsp_idle(&self) -> bool {
         self.lsp_summary().is_some_and(|summary| {
-            summary.status == Some(refractor_lsp::Status::Ready)
-                && summary.progress.is_none()
+            summary.status == Some(refractor_lsp::Status::Ready) && summary.progress.is_none()
         })
     }
 
@@ -1152,7 +1173,11 @@ impl Workspace {
 
     /// Records `command` (trimmed) first among the recent Run Anything commands of this workspace.
     pub fn remember_command(&mut self, command: &str) {
-        run_anything::record_recent(&mut self.recent_commands, command.trim(), MAX_RECENT_COMMANDS);
+        run_anything::record_recent(
+            &mut self.recent_commands,
+            command.trim(),
+            MAX_RECENT_COMMANDS,
+        );
     }
 
     /// Records `command` in the workspace's recent history, opens a new terminal tab rooted at the
@@ -1167,7 +1192,12 @@ impl Workspace {
         match self.terminals.spawn(&self.root) {
             Ok(id) => {
                 self.terminals.set_title(id, trimmed.to_owned());
-                if let Some(tab) = self.terminals.tabs().iter().find(|t| t.id == id) {
+                if let Some(tab) = self
+                    .terminals
+                    .tabs()
+                    .iter()
+                    .find(|t| t.id == id)
+                {
                     let mut line = String::with_capacity(trimmed.len() + 1);
                     line.push_str(trimmed);
                     line.push('\n');
@@ -1235,7 +1265,9 @@ impl Workspace {
                         format!("\x1b[32m  Checking\x1b[0m {msg} \x1b[90m({pct}%)\x1b[0m")
                     }
                     (Some(msg), None) => format!("\x1b[32m  Checking\x1b[0m {msg}"),
-                    (None, Some(pct)) => format!("\x1b[32m  Checking\x1b[0m \x1b[90m({pct}%)\x1b[0m"),
+                    (None, Some(pct)) => {
+                        format!("\x1b[32m  Checking\x1b[0m \x1b[90m({pct}%)\x1b[0m")
+                    }
                     (None, None) => return,
                 };
                 self.cargo_output.write_progress(&line);
@@ -1376,8 +1408,11 @@ impl Workspace {
         self.changes += 1;
         // The language server tells what it is doing by touching the workspace (see `Lsp::open`).
         let summary = self.lsp_summary();
-        self.lsp_notice
-            .step(&mut self.notifications, aimer::time::Instant::now(), summary.as_ref());
+        self.lsp_notice.step(
+            &mut self.notifications,
+            aimer::time::Instant::now(),
+            summary.as_ref(),
+        );
     }
 
     /// Tells the user `message`: as a toast, and in the notification center.
@@ -1417,7 +1452,8 @@ impl Workspace {
     /// Whether a job of the language server that says how far it is has begun and is not shown as a fill yet, which it is once it has
     /// gone on for [`refractor_lsp::FILL_AFTER`]: the workspace is to be touched then, whether or not the server says anything meanwhile.
     pub fn lsp_fill_pending(&self) -> bool {
-        self.lsp_summary().is_some_and(|summary| summary.fill_pending)
+        self.lsp_summary()
+            .is_some_and(|summary| summary.fill_pending)
     }
 
     /// Opens the notification center, or closes it. What it holds was looked at when it opened, and is when it closes: it is
@@ -1459,7 +1495,10 @@ impl Workspace {
 
     /// Clears the badge notification if it still matches `seq` (leaving any newer save or sync intact).
     pub fn clear_file_activity(&mut self, seq: u64) {
-        if self.file_activity.is_some_and(|activity| activity.seq == seq) {
+        if self
+            .file_activity
+            .is_some_and(|activity| activity.seq == seq)
+        {
             self.file_activity = None;
         }
     }
@@ -1518,7 +1557,11 @@ impl Workspace {
     /// Records what was found of the file of `document` when it was looked at, because something else may have changed it:
     /// a clean reload triggers the badge sync animation, while conflicts/deletions/errors are reported in the status bar.
     /// The tree is read again, since what changed a file may have changed the folder as well.
-    pub fn report_external(&mut self, document: &Document, found: &refractor_text::file_sync::Synced) {
+    pub fn report_external(
+        &mut self,
+        document: &Document,
+        found: &refractor_text::file_sync::Synced,
+    ) {
         use refractor_text::file_sync::Synced;
         let name = &document.name;
         let (level, message) = match found {
@@ -1534,7 +1577,9 @@ impl Workspace {
             }
             Synced::Conflict => (
                 Level::Warning,
-                format!("{name} changed on disk, and so did you: save to overwrite it, or close the tab to discard your changes"),
+                format!(
+                    "{name} changed on disk, and so did you: save to overwrite it, or close the tab to discard your changes"
+                ),
             ),
             Synced::Deleted => (
                 Level::Warning,
@@ -1593,7 +1638,11 @@ pub fn notifier(handle: &ProviderHandle<Workspace>) -> Rc<dyn Fn()> {
                 &handle,
                 LspNotice::SETTLE + Duration::from_millis(100),
                 Rc::clone(&looking_again),
-                |space| space.lsp_notice_settles_in().map(|wait| wait + Duration::from_millis(100)),
+                |space| {
+                    space
+                        .lsp_notice_settles_in()
+                        .map(|wait| wait + Duration::from_millis(100))
+                },
             );
         }
         if fill_pending && !waiting_for_fill.replace(true) {
@@ -1650,7 +1699,10 @@ fn look_again_later(
 
 /// Tells the user that something is going on, as a toast with a spinner, until [`finish_loading`] tells how it ended. Done outside
 /// an update of the workspace, for what is done in the background.
-pub fn begin_loading(store: &ProviderHandle<Workspace>, message: impl Into<String>) -> NotificationId {
+pub fn begin_loading(
+    store: &ProviderHandle<Workspace>,
+    message: impl Into<String>,
+) -> NotificationId {
     let message = message.into();
     let mut id = None;
     store.update(|space| id = Some(space.begin_loading(message.clone())));
@@ -1658,7 +1710,11 @@ pub fn begin_loading(store: &ProviderHandle<Workspace>, message: impl Into<Strin
 }
 
 /// Says more of what [`begin_loading`] told of.
-pub fn update_loading(store: &ProviderHandle<Workspace>, id: NotificationId, message: impl Into<String>) {
+pub fn update_loading(
+    store: &ProviderHandle<Workspace>,
+    id: NotificationId,
+    message: impl Into<String>,
+) {
     let message = message.into();
     store.update(|space| space.notifications.update(id, message.clone()));
 }
@@ -1710,7 +1766,9 @@ pub fn save_document(store: &ProviderHandle<Workspace>, document: &Rc<Document>)
             if document.is_cargo_manifest() {
                 space.mark_manifest_dirty();
             }
-            seq = space.file_activity().map(|activity| activity.seq);
+            seq = space
+                .file_activity()
+                .map(|activity| activity.seq);
         }
     });
     if let Some(seq) = seq {
@@ -1799,7 +1857,12 @@ pub fn refresh_git_panel(handle: &ProviderHandle<Workspace>) {
         match git::changed_files(&root) {
             Ok(files) => {
                 let unpushed = git::unpushed_info(&root).ok();
-                prompt.set_snapshot(files, unpushed, git::merge_in_progress(&root), git::stashes(&root).unwrap_or_default());
+                prompt.set_snapshot(
+                    files,
+                    unpushed,
+                    git::merge_in_progress(&root),
+                    git::stashes(&root).unwrap_or_default(),
+                );
                 prompt.set_error(None);
             }
             Err(err) => prompt.set_error(Some(err)),
@@ -2246,7 +2309,9 @@ mod tests {
         assert!(space.terminal_open);
         assert!(!space.problems_open);
         assert_eq!(space.terminals().len(), 1);
-        let first_id = space.active_terminal_id().expect("first terminal active");
+        let first_id = space
+            .active_terminal_id()
+            .expect("first terminal active");
 
         // Second toggle hides the terminal panel while keeping the session alive.
         space.toggle_terminal();
@@ -2262,7 +2327,9 @@ mod tests {
         // Creating a second terminal session activates it.
         space.new_terminal();
         assert_eq!(space.terminals().len(), 2);
-        let second_id = space.active_terminal_id().expect("second terminal active");
+        let second_id = space
+            .active_terminal_id()
+            .expect("second terminal active");
         assert_ne!(first_id, second_id);
 
         // Problems panel toggles independently without closing the terminal panel.
@@ -2285,13 +2352,15 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn closing_terminal_with_running_foreground_process_stages_confirmation_until_confirmed_or_cancelled()
-    {
+     {
         use aimer::time::{Duration, Instant};
 
         let scratch = Scratch::new("terminal-confirm-close");
         let mut space = workspace(&scratch);
         space.toggle_terminal();
-        let id = space.active_terminal_id().expect("terminal active");
+        let id = space
+            .active_terminal_id()
+            .expect("terminal active");
         let session = space.terminals()[0].session.clone();
 
         // Start a foreground child process (`sleep 30`) so the shell's foreground pgrp differs.
@@ -2362,7 +2431,11 @@ mod tests {
         let mut space = workspace(&scratch);
         for line in ["git commit -m fix", "git push", "git merge --continue"] {
             space.run_command_in_terminal(line);
-            assert_eq!(space.terminals().last().expect("spawned").title, line, "a terminal runs the line");
+            assert_eq!(
+                space.terminals().last().expect("spawned").title,
+                line,
+                "a terminal runs the line"
+            );
             assert_eq!(space.recent_commands()[0], line);
         }
         assert_eq!(space.terminals().len(), 3, "one terminal for each");
@@ -2427,10 +2500,18 @@ mod tests {
         assert_eq!(space.notifications.unread_count(), 0, "it was looked at");
 
         space.notify_success("three");
-        assert_eq!(space.notifications.unread_count(), 1, "something new that came meanwhile");
+        assert_eq!(
+            space.notifications.unread_count(),
+            1,
+            "something new that came meanwhile"
+        );
         space.toggle_notifications();
         assert!(!space.notifications_open);
-        assert_eq!(space.notifications.unread_count(), 0, "it was in front of the user until it was closed");
+        assert_eq!(
+            space.notifications.unread_count(),
+            0,
+            "it was in front of the user until it was closed"
+        );
 
         space.toggle_notifications();
         space.close_notifications();
@@ -2446,7 +2527,11 @@ mod tests {
         space.toggle_notifications();
         space.close_workspace();
         assert!(!space.notifications_open);
-        assert_eq!(space.notifications.items().len(), 1, "what was told is not lost with the folder");
+        assert_eq!(
+            space.notifications.items().len(),
+            1,
+            "what was told is not lost with the folder"
+        );
     }
 
     #[test]
@@ -2462,11 +2547,18 @@ mod tests {
         );
         assert_eq!(space.documents.len(), 1);
         assert_eq!(space.active_document().unwrap().name, "a.rs");
-        let said = space.notifications.latest().expect("the failure is told");
+        let said = space
+            .notifications
+            .latest()
+            .expect("the failure is told");
         assert!(said.message.contains("missing.rs"), "{said:?}");
         assert_eq!(said.level, Level::Error);
         space.open(&open, notify()).unwrap();
-        assert_eq!(space.notifications.items().len(), 1, "opening a file that opens says nothing more");
+        assert_eq!(
+            space.notifications.items().len(),
+            1,
+            "opening a file that opens says nothing more"
+        );
     }
 
     #[test]
@@ -2584,7 +2676,10 @@ mod tests {
             .set_text("changed");
         space.request_close(first);
         assert_eq!(space.documents.len(), 1, "changed: not closed");
-        let said = space.notifications.latest().expect("the unsaved changes are told");
+        let said = space
+            .notifications
+            .latest()
+            .expect("the unsaved changes are told");
         assert!(said.message.contains("unsaved"), "{said:?}");
         assert_eq!(said.level, Level::Warning);
         space.request_close(first);
@@ -2593,7 +2688,11 @@ mod tests {
             "asked again: closed, and the changes are gone"
         );
         assert!(space.closing.is_none());
-        assert_eq!(space.notifications.items().len(), 1, "closing says nothing more");
+        assert_eq!(
+            space.notifications.items().len(),
+            1,
+            "closing says nothing more"
+        );
     }
 
     #[test]
@@ -2606,7 +2705,10 @@ mod tests {
         space.open(&path, notify()).unwrap();
         let document = Rc::clone(&space.documents[0]);
         space.report_external(&document, &Synced::Same);
-        assert!(space.notifications.is_empty(), "nothing found, nothing said");
+        assert!(
+            space.notifications.is_empty(),
+            "nothing found, nothing said"
+        );
         space.report_external(&document, &Synced::Reloaded);
         assert!(
             space.notifications.is_empty(),
@@ -2632,14 +2734,23 @@ mod tests {
             "what can be done is said: {said}"
         );
         space.report_external(&document, &Synced::Deleted);
-        let said = space.notifications.latest().expect("a deletion is said");
-        assert_eq!(said.message, "a.rs was deleted from disk: save to write it again");
+        let said = space
+            .notifications
+            .latest()
+            .expect("a deletion is said");
+        assert_eq!(
+            said.message,
+            "a.rs was deleted from disk: save to write it again"
+        );
         assert_eq!(said.level, Level::Warning);
         space.report_external(
             &document,
             &Synced::Failed("stream did not contain valid UTF-8".to_owned()),
         );
-        let said = space.notifications.latest().expect("a failure is said");
+        let said = space
+            .notifications
+            .latest()
+            .expect("a failure is said");
         assert_eq!(
             said.message,
             "a.rs changed on disk but could not be read: stream did not contain valid UTF-8"
@@ -2660,7 +2771,10 @@ mod tests {
         let (name, result) = (space.documents[0].name.clone(), space.documents[0].save());
         space.report_save(&name, result);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved text");
-        assert!(space.notifications.is_empty(), "a save that went well says nothing");
+        assert!(
+            space.notifications.is_empty(),
+            "a save that went well says nothing"
+        );
         let first_seq = space
             .file_activity()
             .expect("a successful save records a save badge activity");
@@ -2670,7 +2784,10 @@ mod tests {
         std::fs::remove_dir_all(&scratch.0).unwrap();
         let result = space.documents[0].save();
         space.report_save(&name, result);
-        let said = space.notifications.latest().expect("the failure is told");
+        let said = space
+            .notifications
+            .latest()
+            .expect("the failure is told");
         assert!(said.message.starts_with("Could not save a.rs"), "{said:?}");
         assert_eq!(said.level, Level::Error);
         assert_eq!(
@@ -2684,7 +2801,9 @@ mod tests {
             1,
             "a save that went well says nothing more, and what the last one said is kept"
         );
-        let second = space.file_activity().expect("second save activity");
+        let second = space
+            .file_activity()
+            .expect("second save activity");
         assert_eq!(second.kind, FileActivityKind::Save);
         assert!(second.seq > first_seq.seq);
 
@@ -2881,15 +3000,34 @@ mod tests {
     #[test]
     fn a_ticked_feature_that_a_manifest_no_longer_declares_is_not_asked_for_again() {
         let scratch = Scratch::new("features-dropped");
-        scratch.file("Cargo.toml", "[package]\nname = \"a\"\n[features]\nx = []\ny = []\n");
+        scratch.file(
+            "Cargo.toml",
+            "[package]\nname = \"a\"\n[features]\nx = []\ny = []\n",
+        );
         let lib = scratch.file("src/lib.rs", "");
         let mut space = workspace(&scratch);
         let index = space.feature_index();
-        assert!(index.of_file(&space.root, &lib).expect("a package").declares("y"));
-        space.lsp().set_features(["a/x".to_owned(), "a/y".to_owned()].into());
-        scratch.file("Cargo.toml", "[package]\nname = \"a\"\n[features]\nx = []\n");
+        assert!(
+            index
+                .of_file(&space.root, &lib)
+                .expect("a package")
+                .declares("y")
+        );
+        space
+            .lsp()
+            .set_features(["a/x".to_owned(), "a/y".to_owned()].into());
+        scratch.file(
+            "Cargo.toml",
+            "[package]\nname = \"a\"\n[features]\nx = []\n",
+        );
         space.mark_manifest_dirty();
-        assert!(!index.of_file(&space.root, &lib).expect("a package").declares("y"), "read again");
+        assert!(
+            !index
+                .of_file(&space.root, &lib)
+                .expect("a package")
+                .declares("y"),
+            "read again"
+        );
         space.retain_declared_features();
         assert_eq!(space.lsp().features(), ["a/x".to_owned()].into());
         // Another folder has none of this one's.

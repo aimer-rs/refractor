@@ -46,8 +46,7 @@ pub(super) struct CargoOutputView {
 }
 
 impl CargoOutputView {
-    const MEASURE_SAMPLE_100: &'static str =
-        "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+    const MEASURE_SAMPLE_100: &'static str = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -630,8 +629,8 @@ impl Drawable for RawCargoOutputView {
                 // 1. Cell backgrounds and selection highlights.
                 for (col_idx, cell) in cells.iter().enumerate().take(limit) {
                     let x = self.padding + (col_idx as f32) * cell_w;
-                    let selected = selection
-                        .is_some_and(|(s, e)| cell_in_selection(abs_row, col_idx, s, e));
+                    let selected =
+                        selection.is_some_and(|(s, e)| cell_in_selection(abs_row, col_idx, s, e));
                     if selected {
                         canvas.fill_rect(Rect::new(x, y, cell_w, cell_h), self.theme.selection);
                     } else {
@@ -741,7 +740,10 @@ impl Drawable for RawCargoOutputView {
                 }
 
                 // 3. Underlines for clickable file links on this row.
-                for item in links.iter().filter(|item| item.vis_row == vis_row) {
+                for item in links
+                    .iter()
+                    .filter(|item| item.vis_row == vis_row)
+                {
                     if item.link.col_end <= item.link.col_start {
                         continue;
                     }

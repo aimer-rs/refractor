@@ -8,21 +8,17 @@ use std::rc::Rc;
 
 use aimer::animation::{AnimatedPaint, AnimationController, PaintPresentation, curves};
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
+use aimer::text::Text;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape, CustomPaint, Dimension,
-    Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row, ScrollAxis, ScrollBehavior, ScrollController,
-    Scrollable, Shortcuts, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d, Widget, ZeroSizedBox,
-    list,
+    AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
+    CustomPaint, Dimension, Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row,
+    ScrollAxis, ScrollBehavior, ScrollController, Scrollable, Shortcuts, SizedBox, Stack, State,
+    StateUpdater, StateView, StatefulWidget, Vec2d, Widget, ZeroSizedBox, list,
 };
-use aimer::text::Text;
 
 use super::context_menu;
 
-use refractor_text::syntax::SyntaxPalette;
-use refractor_workspace::workspace::diff::{DiffViewMode, LoadedDiff};
-use refractor_workspace::workspace::{Workspace, notifier};
-use refractor_base::settings::{Settings, ThemeMode};
 use crate::fonts;
 use crate::screen::editor::conflict_view::ConflictView;
 use crate::screen::editor::diff_canvas::{
@@ -38,6 +34,10 @@ use crate::screen::editor::diff_toolbar::{
     DiffToolbarActions, ToolbarButtonId, diff_subheader, diff_toolbar, diff_toolbar_tooltip,
 };
 use crate::theme::CodeTheme;
+use refractor_base::settings::{Settings, ThemeMode};
+use refractor_text::syntax::SyntaxPalette;
+use refractor_workspace::workspace::diff::{DiffViewMode, LoadedDiff};
+use refractor_workspace::workspace::{Workspace, notifier};
 
 /// Line height multiplier relative to the editor font size.
 const LINE_HEIGHT_RATIO: f32 = 1.55;
@@ -182,38 +182,40 @@ impl State<DiffView> for DiffViewState {
         let up_lx = updater.clone();
         let sync_l = Rc::clone(&self.syncing_x);
         let peer_r = self.scroll_right_x.clone();
-        self.scroll_left_x.on_scroll(move |offset: Vec2d| {
-            if sync_l.get() {
-                return;
-            }
-            let x = offset.x.max(0.0);
-            sync_l.set(true);
-            peer_r.jump_to(Vec2d { x, y: 0.0 });
-            sync_l.set(false);
-            up_lx.set_state(move |state| {
-                if (state.scroll_x - x).abs() >= 0.25 {
-                    state.scroll_x = x;
+        self.scroll_left_x
+            .on_scroll(move |offset: Vec2d| {
+                if sync_l.get() {
+                    return;
                 }
+                let x = offset.x.max(0.0);
+                sync_l.set(true);
+                peer_r.jump_to(Vec2d { x, y: 0.0 });
+                sync_l.set(false);
+                up_lx.set_state(move |state| {
+                    if (state.scroll_x - x).abs() >= 0.25 {
+                        state.scroll_x = x;
+                    }
+                });
             });
-        });
 
         let up_rx = updater;
         let sync_r = Rc::clone(&self.syncing_x);
         let peer_l = self.scroll_left_x.clone();
-        self.scroll_right_x.on_scroll(move |offset: Vec2d| {
-            if sync_r.get() {
-                return;
-            }
-            let x = offset.x.max(0.0);
-            sync_r.set(true);
-            peer_l.jump_to(Vec2d { x, y: 0.0 });
-            sync_r.set(false);
-            up_rx.set_state(move |state| {
-                if (state.scroll_x - x).abs() >= 0.25 {
-                    state.scroll_x = x;
+        self.scroll_right_x
+            .on_scroll(move |offset: Vec2d| {
+                if sync_r.get() {
+                    return;
                 }
+                let x = offset.x.max(0.0);
+                sync_r.set(true);
+                peer_l.jump_to(Vec2d { x, y: 0.0 });
+                sync_r.set(false);
+                up_rx.set_state(move |state| {
+                    if (state.scroll_x - x).abs() >= 0.25 {
+                        state.scroll_x = x;
+                    }
+                });
             });
-        });
     }
 
     fn adopt_config_from(&mut self, _new: Self) {}
@@ -224,10 +226,12 @@ impl State<DiffView> for DiffViewState {
         let settings =
             ctx.select::<Settings, (ThemeMode, f32)>(|s| (s.theme(), s.font_size() as f32));
         let (theme_mode, font_size) = settings;
-        let line_height = (font_size * LINE_HEIGHT_RATIO).round().max(18.0);
+        let line_height = (font_size * LINE_HEIGHT_RATIO)
+            .round()
+            .max(18.0);
 
-        let session_meta = ctx.select::<Workspace, Option<(u64, usize, usize, DiffViewMode, bool)>>(
-            |space| {
+        let session_meta = ctx
+            .select::<Workspace, Option<(u64, usize, usize, DiffViewMode, bool)>>(|space| {
                 space.diff_session.as_ref().map(|s| {
                     (
                         s.revision,
@@ -237,8 +241,7 @@ impl State<DiffView> for DiffViewState {
                         s.collapse_unchanged,
                     )
                 })
-            },
-        );
+            });
 
         let Some((revision, file_index, file_count, mode, collapse_unchanged)) = session_meta
         else {
@@ -462,15 +465,22 @@ impl State<DiffView> for DiffViewState {
                     None => count - 1,
                 };
                 let target_row = match mode {
-                    DiffViewMode::SideBySide => {
-                        render.side_by_side.hunk_master_row(next).unwrap_or(0.0)
-                    }
-                    DiffViewMode::Unified => {
-                        render.unified.hunk_starts.get(next).copied().unwrap_or(0) as f32
-                    }
+                    DiffViewMode::SideBySide => render
+                        .side_by_side
+                        .hunk_master_row(next)
+                        .unwrap_or(0.0),
+                    DiffViewMode::Unified => render
+                        .unified
+                        .hunk_starts
+                        .get(next)
+                        .copied()
+                        .unwrap_or(0) as f32,
                 };
                 let target_y = ((target_row - 3.0).max(0.0)) * line_height;
-                scroll.jump_to(Vec2d { x: 0.0, y: target_y });
+                scroll.jump_to(Vec2d {
+                    x: 0.0,
+                    y: target_y,
+                });
 
                 pulse_controller.reset();
                 pulse_controller.forward_from_first_tick();
@@ -494,7 +504,10 @@ impl State<DiffView> for DiffViewState {
                 }
                 let target_line = render.as_ref().and_then(|r| {
                     let idx = current_hunk.unwrap_or(0);
-                    r.diff.hunks.get(idx).map(|h| h.right_range.start + 1)
+                    r.diff
+                        .hunks
+                        .get(idx)
+                        .map(|h| h.right_range.start + 1)
                 });
                 let notify = notifier(&store);
                 store.update(|space| {
@@ -685,63 +698,75 @@ impl State<DiffView> for DiffViewState {
                 hit_ctx as Rc<dyn PointerHit>,
                 Rc::clone(&this.pointer_state),
                 move |action| match action {
-                DiffPointerAction::Press {
-                    side,
-                    pos,
-                    click_count,
-                    shift,
-                } => {
-                    focus_node.request_focus();
-                    let line = row_text(&action_render, side, pos.row).unwrap_or("");
-                    let next_sel =
-                        DiffSelection::pressed(side, pos, click_count, shift, selection, line);
-                    this.set_state(move |state| {
-                        state.selection = Some(next_sel);
-                    });
-                }
-                DiffPointerAction::Drag { side, pos } => {
-                    this.set_state(move |state| {
-                        if let Some(dragged) = state.selection.and_then(|cur| cur.dragged(side, pos)) {
-                            state.selection = Some(dragged);
-                        }
-                    });
-                }
-                DiffPointerAction::ExpandBlock(block_idx) => {
-                    this.set_state(move |state| {
-                        state.expanded_blocks.insert(block_idx);
-                        state.expand_gen = state.expand_gen.wrapping_add(1);
-                    });
-                }
-                DiffPointerAction::Clear => {
-                    this.set_state(|state| {
-                        state.selection = None;
-                    });
-                }
-                DiffPointerAction::ContextMenu(pos) => {
-                    focus_node.request_focus();
-                    let copy_cb = Rc::clone(&menu_copy);
-                    let all_cb = Rc::clone(&menu_select_all);
-                    let jump_cb = Rc::clone(&menu_jump);
-                    let items = vec![
-                        ContextMenuItem::new("Copy")
-                            .enabled(has_selection)
-                            .hint(if cfg!(target_os = "macos") { "⌘C" } else { "Ctrl+C" })
-                            .on_select(move || copy_cb()),
-                        ContextMenuItem::new("Select All")
-                            .hint(if cfg!(target_os = "macos") { "⌘A" } else { "Ctrl+A" })
-                            .on_select(move || all_cb()),
-                        ContextMenuItem::new("Jump to Source")
-                            .separated()
-                            .on_select(move || jump_cb()),
-                    ];
-                    let _ = ContextMenu::new()
-                        .shape(ContextMenuShape::List)
-                        .style(context_menu::style(theme))
-                        .at(pos)
-                        .items(items)
-                        .show();
-                }
-            });
+                    DiffPointerAction::Press {
+                        side,
+                        pos,
+                        click_count,
+                        shift,
+                    } => {
+                        focus_node.request_focus();
+                        let line = row_text(&action_render, side, pos.row).unwrap_or("");
+                        let next_sel =
+                            DiffSelection::pressed(side, pos, click_count, shift, selection, line);
+                        this.set_state(move |state| {
+                            state.selection = Some(next_sel);
+                        });
+                    }
+                    DiffPointerAction::Drag { side, pos } => {
+                        this.set_state(move |state| {
+                            if let Some(dragged) = state
+                                .selection
+                                .and_then(|cur| cur.dragged(side, pos))
+                            {
+                                state.selection = Some(dragged);
+                            }
+                        });
+                    }
+                    DiffPointerAction::ExpandBlock(block_idx) => {
+                        this.set_state(move |state| {
+                            state.expanded_blocks.insert(block_idx);
+                            state.expand_gen = state.expand_gen.wrapping_add(1);
+                        });
+                    }
+                    DiffPointerAction::Clear => {
+                        this.set_state(|state| {
+                            state.selection = None;
+                        });
+                    }
+                    DiffPointerAction::ContextMenu(pos) => {
+                        focus_node.request_focus();
+                        let copy_cb = Rc::clone(&menu_copy);
+                        let all_cb = Rc::clone(&menu_select_all);
+                        let jump_cb = Rc::clone(&menu_jump);
+                        let items = vec![
+                            ContextMenuItem::new("Copy")
+                                .enabled(has_selection)
+                                .hint(if cfg!(target_os = "macos") {
+                                    "⌘C"
+                                } else {
+                                    "Ctrl+C"
+                                })
+                                .on_select(move || copy_cb()),
+                            ContextMenuItem::new("Select All")
+                                .hint(if cfg!(target_os = "macos") {
+                                    "⌘A"
+                                } else {
+                                    "Ctrl+A"
+                                })
+                                .on_select(move || all_cb()),
+                            ContextMenuItem::new("Jump to Source")
+                                .separated()
+                                .on_select(move || jump_cb()),
+                        ];
+                        let _ = ContextMenu::new()
+                            .shape(ContextMenuShape::List)
+                            .style(context_menu::style(theme))
+                            .at(pos)
+                            .items(items)
+                            .show();
+                    }
+                },
+            );
 
             let canvas_layer = CustomPaint::new()
                 .width(Dimension::Percent(100.0))
@@ -779,7 +804,13 @@ impl State<DiffView> for DiffViewState {
             )
             .boxed()
         } else {
-            empty_notice(notice_opt.as_deref().unwrap_or("No diff available"), theme).boxed()
+            empty_notice(
+                notice_opt
+                    .as_deref()
+                    .unwrap_or("No diff available"),
+                theme,
+            )
+            .boxed()
         };
 
         rows.push(Expanded::new().child(body).boxed());
@@ -801,7 +832,8 @@ impl State<DiffView> for DiffViewState {
                     .child(Column::new().children(rows)),
             );
         if let Some(button) = this.hovered_tool {
-            root_stack = root_stack.add_child(diff_toolbar_tooltip(button, collapse_unchanged, theme));
+            root_stack =
+                root_stack.add_child(diff_toolbar_tooltip(button, collapse_unchanged, theme));
         }
 
         let copy_cmd = Rc::clone(&copy_selection);
@@ -844,9 +876,12 @@ impl State<DiffView> for DiffViewState {
             .bind_str(ToolbarButtonId::NextFile.shortcut_chord(), move || {
                 next_file_store.update(|space| space.diff_step_file(1));
             })
-            .bind_str(ToolbarButtonId::ToggleCollapse.shortcut_chord(), move || {
-                collapse_store.update(|space| space.diff_toggle_collapse());
-            })
+            .bind_str(
+                ToolbarButtonId::ToggleCollapse.shortcut_chord(),
+                move || {
+                    collapse_store.update(|space| space.diff_toggle_collapse());
+                },
+            )
             .bind_str(ToolbarButtonId::SideBySide.shortcut_chord(), move || {
                 side_store.update(|space| space.diff_set_mode(DiffViewMode::SideBySide));
             })
@@ -909,12 +944,12 @@ mod tests {
 
     #[test]
     fn scrollbar_drag_scrolls_viewport_while_code_drag_selects_text() {
-        use std::cell::Cell;
-        use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
-        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::AimerApp;
         use aimer::quiver::HeadlessOptions;
+        use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
+        use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use refractor_text::diff::FileDiff;
+        use std::cell::Cell;
 
         let text = (0..120)
             .map(|i| format!("let value_{i} = \"a fairly long line of rust code for testing\";"))
@@ -970,7 +1005,11 @@ mod tests {
             .controller(scroll_v)
             .axis(ScrollAxis::Vertical)
             .scroll_behavior(ScrollBehavior::no_bounce())
-            .child(SizedBox::new().width(Dimension::Percent(100.0)).height(2520.0));
+            .child(
+                SizedBox::new()
+                    .width(Dimension::Percent(100.0))
+                    .height(2520.0),
+            );
 
         let h_scroll_layer = SizedBox::new()
             .width(Dimension::Percent(100.0))

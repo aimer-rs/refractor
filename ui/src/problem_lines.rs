@@ -15,17 +15,17 @@ use aimer::Color;
 use aimer::input::input::{SpanStyle, StyledRange, TextSnapshot, Underline, Underlines};
 use aimer::input::{ControllerListener, TextEditingController};
 
+use refractor_base::redraw::Redraw;
+use refractor_base::settings::LinkedErrorVisual;
 use refractor_cargo::check::Severity;
 use refractor_cargo::model::Manifest;
 use refractor_cargo::schema::ManifestKind;
-use refractor_base::redraw::Redraw;
-use refractor_base::settings::LinkedErrorVisual;
 use refractor_lsp::{Diagnostic, Link, Lsp, Weight};
 
 mod story;
 
-use self::story::{Story, first_line_of, stories_of};
 pub use self::story::{PlaceKind, Shown, ShownPlace};
+use self::story::{Story, first_line_of, stories_of};
 
 /// The colors of the lines, by how wrong the thing is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -232,7 +232,12 @@ impl ProblemLines {
         if loaded.stories.is_empty() {
             return None;
         }
-        let controller = self.context.borrow().as_ref()?.controller.clone();
+        let controller = self
+            .context
+            .borrow()
+            .as_ref()?
+            .controller
+            .clone();
         let caret = controller.value().selection().range().end;
         let text = controller.snapshot();
         let edit = loaded.text.diff(&text);
@@ -445,12 +450,17 @@ impl ProblemLines {
                 // A problem about several places is found at each of them, and what is found is the problem.
                 let story = linked
                     .then(|| {
-                        let at = loaded.stories.binary_search_by_key(&index, |story| story.mark);
+                        let at = loaded
+                            .stories
+                            .binary_search_by_key(&index, |story| story.mark);
                         at.ok().map(|at| &loaded.stories[at])
                     })
                     .flatten();
                 let range = match story {
-                    Some(story) => story.places.iter().find_map(|place| has(&place.range))?,
+                    Some(story) => story
+                        .places
+                        .iter()
+                        .find_map(|place| has(&place.range))?,
                     None => has(&mark.range)?,
                 };
                 Some(Found {

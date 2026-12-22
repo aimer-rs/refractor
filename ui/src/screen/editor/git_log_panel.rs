@@ -7,29 +7,32 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use aimer::events::pointer::PointerButton;
+use aimer::input::TextEditingController;
 use aimer::input::button::Button;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::input::TextField;
-use aimer::input::TextEditingController;
 use aimer::input::mouse_region::MouseRegion;
-use aimer::style::{
-    BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow, Theme,
-};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, ContextMenu, ContextMenuItem,
-    ContextMenuShape, Dimension, Direction, Expanded, FocusNode, Icons, Key, ProviderContext, ProviderHandle, Resizable,
-    Row, ScrollAxis, ScrollBehavior, ScrollController, Scrollable, SizedBox, State, StateUpdater, StateView,
-    StatefulWidget, Vec2d, Venus, Widget, list,
-};
+use aimer::style::{BorderRadius, BoxDecoration, FontWeight, LayoutSpacing, TextOverflow, Theme};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, ContextMenu,
+    ContextMenuItem, ContextMenuShape, Dimension, Direction, Expanded, FocusNode, Icons, Key,
+    ProviderContext, ProviderHandle, Resizable, Row, ScrollAxis, ScrollBehavior, ScrollController,
+    Scrollable, SizedBox, State, StateUpdater, StateView, StatefulWidget, Vec2d, Venus, Widget,
+    list,
+};
 
 use super::context_menu;
 use super::git_log_branches::{BRANCHES_PANE_WIDTH, branches_pane};
 use super::git_log_details::{DETAILS_PANE_WIDTH, details_pane};
 use super::git_log_graph::{COMMIT_ROW_HEIGHT, CommitListItem, commit_list_row};
+use crate::components::icon::icon;
+use crate::components::pad::pad;
+use crate::components::rule;
 use crate::components::spinner::Spinner;
-use refractor_workspace::workspace::Workspace;
+use crate::fonts;
+use crate::theme::CodeTheme;
 use refractor_git::diff::commit_changed_files;
 use refractor_git::log::{
     BranchFilter, DEFAULT_LOG_LIMIT, DateFilter, GitLogData, filter_commits, format_commit_date,
@@ -37,11 +40,7 @@ use refractor_git::log::{
 };
 use refractor_git::log_graph::compute_graph_layout;
 use refractor_git::operations::ChangedFile;
-use crate::components::icon::icon;
-use crate::components::pad::pad;
-use crate::components::rule;
-use crate::fonts;
-use crate::theme::CodeTheme;
+use refractor_workspace::workspace::Workspace;
 
 /// Default height and resize bounds for the independent Git Log bottom panel.
 pub const PANEL_HEIGHT: f32 = 280.0;
@@ -108,9 +107,9 @@ fn store_cached_log(root: PathBuf, branch_filter: BranchFilter, data: Rc<GitLogD
 
 fn cached_files_for(root: &Path, commit_id: &str) -> Option<Vec<ChangedFile>> {
     PERSISTENT_FILES_CACHE.with(|cell| {
-        cell.borrow().as_ref().and_then(|c| {
-            (c.root == root && c.commit_id == commit_id).then(|| c.files.clone())
-        })
+        cell.borrow()
+            .as_ref()
+            .and_then(|c| (c.root == root && c.commit_id == commit_id).then(|| c.files.clone()))
     })
 }
 
@@ -172,8 +171,7 @@ impl GitLogPanelState {
         let bg_root = root.clone();
         let bg_filter = branch_filter.clone();
         std::thread::spawn(move || {
-            let loaded =
-                load_git_log(&bg_root, &bg_filter, DEFAULT_LOG_LIMIT).unwrap_or_default();
+            let loaded = load_git_log(&bg_root, &bg_filter, DEFAULT_LOG_LIMIT).unwrap_or_default();
             let _ = tx.send(loaded);
         });
         let sleeper = venus.clone();
@@ -348,7 +346,9 @@ impl State<GitLogPanel> for GitLogPanelState {
         };
         let (items, now_secs): (Rc<Vec<CommitListItem>>, i64) = {
             let mut fcache = this.filtered_cache.borrow_mut();
-            let stale = fcache.as_ref().is_none_or(|c| c.key != filter_key);
+            let stale = fcache
+                .as_ref()
+                .is_none_or(|c| c.key != filter_key);
             if stale {
                 let now_secs = now_epoch_seconds();
                 let filtered = filter_commits(
@@ -361,7 +361,11 @@ impl State<GitLogPanel> for GitLogPanelState {
                     now_secs,
                 );
                 let graph_rows = compute_graph_layout(&filtered);
-                let max_lanes = graph_rows.iter().map(|r| r.lane_count).max().unwrap_or(1);
+                let max_lanes = graph_rows
+                    .iter()
+                    .map(|r| r.lane_count)
+                    .max()
+                    .unwrap_or(1);
                 let graph_width = CommitListItem::graph_width_for(max_lanes);
                 let list_items: Vec<CommitListItem> = filtered
                     .into_iter()
@@ -382,7 +386,9 @@ impl State<GitLogPanel> for GitLogPanelState {
                     items: Rc::new(list_items),
                 });
             }
-            let cached = fcache.as_ref().expect("filtered cache populated");
+            let cached = fcache
+                .as_ref()
+                .expect("filtered cache populated");
             (Rc::clone(&cached.items), cached.now_secs)
         };
 
@@ -390,7 +396,11 @@ impl State<GitLogPanel> for GitLogPanelState {
         let selected_idx = this
             .selected_commit_id
             .as_deref()
-            .and_then(|id| items.iter().position(|item| item.commit.id == id))
+            .and_then(|id| {
+                items
+                    .iter()
+                    .position(|item| item.commit.id == id)
+            })
             .or_else(|| (!items.is_empty()).then_some(0));
         let selected_commit = selected_idx.and_then(|i| items.get(i).map(|it| &it.commit));
         let selected_id = selected_commit.map(|c| c.id.clone());
@@ -524,7 +534,11 @@ impl State<GitLogPanel> for GitLogPanelState {
 
         let user_dropdown = {
             let authors = log_data.authors.clone();
-            let label = this.user_filter.as_deref().unwrap_or("User").to_owned();
+            let label = this
+                .user_filter
+                .as_deref()
+                .unwrap_or("User")
+                .to_owned();
             let active = this.user_filter.is_some();
             filter_dropdown_btn(&label, active, theme, move |pos| {
                 let mut menu_items = vec![ContextMenuItem::new("All Users").on_select(move || {
@@ -617,7 +631,9 @@ impl State<GitLogPanel> for GitLogPanelState {
                                             .controller(this.commit_search_ctrl.clone())
                                             .focus_node(this.commit_search_focus.clone())
                                             .hint("Text or hash")
-                                            .hint_style(fonts::ui().font_size(12).color(theme.muted))
+                                            .hint_style(
+                                                fonts::ui().font_size(12).color(theme.muted)
+                                            )
                                             .text_style(fonts::ui().font_size(12).color(theme.text))
                                             .padding(LayoutSpacing::new().top(3))
                                             .decoration(Color::Transparent)
@@ -748,15 +764,13 @@ impl State<GitLogPanel> for GitLogPanelState {
 
         Column::new().children(list![
             rule::horizontal(theme.divider),
-            Expanded::new().child(
-                Row::new().children(list![
-                    resizable_left,
-                    rule::vertical(theme.divider),
-                    Expanded::new().child(center_pane),
-                    rule::vertical(theme.divider),
-                    resizable_right,
-                ]),
-            ),
+            Expanded::new().child(Row::new().children(list![
+                resizable_left,
+                rule::vertical(theme.divider),
+                Expanded::new().child(center_pane),
+                rule::vertical(theme.divider),
+                resizable_right,
+            ]),),
         ])
     }
 }
@@ -788,14 +802,16 @@ fn filter_toggle_btn(
                             .background_color(bg)
                             .border_radius(BorderRadius::all(4)),
                     )
-                    .child(Center::new().child(
-                        Text::new(label).text_style(
-                            fonts::ui()
-                                .font_size(11)
-                                .color(fg)
-                                .font_weight(FontWeight::Bold),
+                    .child(
+                        Center::new().child(
+                            Text::new(label).text_style(
+                                fonts::ui()
+                                    .font_size(11)
+                                    .color(fg)
+                                    .font_weight(FontWeight::Bold),
+                            ),
                         ),
-                    )),
+                    ),
             )
         })
         .boxed()
@@ -888,14 +904,16 @@ impl State<FilterDropdownButton> for FilterDropdownButtonState {
                                         .background_color(bg)
                                         .border_radius(BorderRadius::all(4)),
                                 )
-                                .child(Center::new().child(
-                                    Text::new(text).text_style(
-                                        fonts::ui()
-                                            .font_size(11)
-                                            .color(fg)
-                                            .text_overflow(TextOverflow::Ellipsis),
+                                .child(
+                                    Center::new().child(
+                                        Text::new(text).text_style(
+                                            fonts::ui()
+                                                .font_size(11)
+                                                .color(fg)
+                                                .text_overflow(TextOverflow::Ellipsis),
+                                        ),
                                     ),
-                                )),
+                                ),
                         ),
                     ),
             )
@@ -905,12 +923,12 @@ impl State<FilterDropdownButton> for FilterDropdownButtonState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use refractor_git::log::{LogCommit, RefBadge, RefKind};
+    use aimer::AimerApp;
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::style::AnimatedTheme;
     use aimer::time::{Duration, Instant};
-    use aimer::AimerApp;
-    use aimer::quiver::HeadlessOptions;
+    use refractor_git::log::{LogCommit, RefBadge, RefKind};
 
     fn synthetic_items(count: usize) -> Rc<Vec<CommitListItem>> {
         let commits: Vec<LogCommit> = (0..count)
@@ -957,7 +975,11 @@ mod tests {
             })
             .collect();
         let graph = compute_graph_layout(&commits);
-        let max_lanes = graph.iter().map(|r| r.lane_count).max().unwrap_or(1);
+        let max_lanes = graph
+            .iter()
+            .map(|r| r.lane_count)
+            .max()
+            .unwrap_or(1);
         let graph_width = CommitListItem::graph_width_for(max_lanes);
         Rc::new(
             commits
@@ -1042,7 +1064,8 @@ mod tests {
         });
 
         store_cached_log(root_a.clone(), BranchFilter::All, Rc::clone(&data));
-        let hit = cached_log_for(&root_a, &BranchFilter::All).expect("cache hit for same root/filter");
+        let hit =
+            cached_log_for(&root_a, &BranchFilter::All).expect("cache hit for same root/filter");
         assert!(Rc::ptr_eq(&hit, &data));
         assert!(cached_log_for(&root_a, &BranchFilter::Head).is_none());
         assert!(cached_log_for(&root_b, &BranchFilter::All).is_none());

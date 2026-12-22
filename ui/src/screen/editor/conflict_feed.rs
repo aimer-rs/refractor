@@ -199,7 +199,12 @@ impl ViewFeed {
         if view.hovered != hovered {
             // Only the pane the pointer left and the one it entered have anything to repaint.
             let mut woken = Follow(0);
-            for side in view.hovered.iter().chain(hovered.iter()).map(|hover| hover.0) {
+            for side in view
+                .hovered
+                .iter()
+                .chain(hovered.iter())
+                .map(|hover| hover.0)
+            {
                 woken = woken | Follow::hover(side);
             }
             view.hovered = hovered;
@@ -257,7 +262,12 @@ impl ViewFeed {
         let mut view = self.view.get();
         let tool = match x {
             Some(x) => Some((tool, x)),
-            None if view.tool.is_some_and(|(shown, _)| shown == tool) => None,
+            None if view
+                .tool
+                .is_some_and(|(shown, _)| shown == tool) =>
+            {
+                None
+            }
             None => return,
         };
         if view.tool != tool {
@@ -279,11 +289,15 @@ impl ViewFeed {
         let before = self.view.get();
         match changed {
             Some(lines) => {
-                let lines = lines.start.min(model.result_lines.len())..lines.end.min(model.result_lines.len());
+                let lines = lines.start.min(model.result_lines.len())
+                    ..lines.end.min(model.result_lines.len());
                 let cols = DiffRenderData::compute_max_cols(&model.result_lines[lines]);
-                self.result_cols.set(self.result_cols.get().max(cols));
+                self.result_cols
+                    .set(self.result_cols.get().max(cols));
             }
-            None => self.result_cols.set(DiffRenderData::compute_max_cols(&model.result_lines)),
+            None => self
+                .result_cols
+                .set(DiffRenderData::compute_max_cols(&model.result_lines)),
         }
         let after = self.measured(before, model);
         self.view.set(after);
@@ -304,7 +318,8 @@ impl ViewFeed {
     /// `current` the conflict stepped to. Quiet: it is for a rebuild of the whole view, which builds
     /// every follower anew.
     pub fn begin_file(&self, model: &MergeModel, current: Option<usize>) {
-        self.result_cols.set(DiffRenderData::compute_max_cols(&model.result_lines));
+        self.result_cols
+            .set(DiffRenderData::compute_max_cols(&model.result_lines));
         let mut view = self.measured(self.view.get(), model);
         view.offset = Vec2d::ZERO;
         view.hovered = None;
@@ -330,19 +345,26 @@ impl ViewFeed {
             y: ((model.result_lines.len() as f32 + BOTTOM_PAD_ROWS) * metrics.line_height)
                 .max(metrics.line_height * 8.0),
         };
-        view.counts = (model.unresolved_conflict_count(), model.total_conflict_count());
+        view.counts = (
+            model.unresolved_conflict_count(),
+            model.total_conflict_count(),
+        );
         view
     }
 
     fn follow(&self, follow: Follow, follower: StateUpdater<FollowerState>) {
-        self.followers.borrow_mut().push((follow, follower));
+        self.followers
+            .borrow_mut()
+            .push((follow, follower));
     }
 
     /// Rebuilds the followers of `parts` that are still in the tree, and forgets those that are not.
     fn notify(&self, parts: Follow) {
-        self.followers.borrow_mut().retain(|(follow, follower)| {
-            !follow.intersects(parts) || follower.try_set_state(|_| {}).is_some()
-        });
+        self.followers
+            .borrow_mut()
+            .retain(|(follow, follower)| {
+                !follow.intersects(parts) || follower.try_set_state(|_| {}).is_some()
+            });
     }
 }
 
@@ -411,7 +433,13 @@ mod tests {
     fn fed(lines: usize) -> (Rc<ViewFeed>, MergeModel) {
         let text = |middle: &str| {
             (0..lines)
-                .map(|row| if row == 1 { format!("{middle}\n") } else { format!("line {row}\n") })
+                .map(|row| {
+                    if row == 1 {
+                        format!("{middle}\n")
+                    } else {
+                        format!("line {row}\n")
+                    }
+                })
                 .collect::<String>()
         };
         let model = MergeModel::compute(Some(&text("base")), &text("ours"), &text("theirs"));
@@ -425,8 +453,14 @@ mod tests {
     fn sizes_the_content_by_the_lines_and_the_floor_of_the_width() {
         let (feed, model) = fed(30);
         let size = feed.view().size;
-        assert_eq!(size.y, (model.result_lines.len() as f32 + BOTTOM_PAD_ROWS) * 20.0);
-        assert_eq!(size.x, MIN_WIDTH, "short lines leave the width at its floor");
+        assert_eq!(
+            size.y,
+            (model.result_lines.len() as f32 + BOTTOM_PAD_ROWS) * 20.0
+        );
+        assert_eq!(
+            size.x, MIN_WIDTH,
+            "short lines leave the width at its floor"
+        );
     }
 
     #[test]
@@ -488,7 +522,13 @@ mod tests {
     #[test]
     fn the_sides_are_wider_than_a_short_result() {
         let (feed, model) = fed(30);
-        feed.set_metrics(Metrics { side_cols: 200, ..METRICS }, &model);
+        feed.set_metrics(
+            Metrics {
+                side_cols: 200,
+                ..METRICS
+            },
+            &model,
+        );
         assert_eq!(feed.view().size.x, 208.0 * 10.0 + WIDTH_MARGIN);
     }
 
@@ -497,7 +537,9 @@ mod tests {
         assert!(Follow::hover(GutterSide::Left).intersects(Follow::HOVER_LEFT));
         assert!(!Follow::hover(GutterSide::Left).intersects(Follow::HOVER_RIGHT));
         assert!(Follow::hover(GutterSide::Right).intersects(Follow::HOVER_RIGHT));
-        assert!(!(Follow::SCROLL | Follow::LAYOUT).intersects(Follow::HOVER_LEFT | Follow::HOVER_RIGHT));
+        assert!(
+            !(Follow::SCROLL | Follow::LAYOUT).intersects(Follow::HOVER_LEFT | Follow::HOVER_RIGHT)
+        );
     }
 
     #[test]
@@ -507,7 +549,11 @@ mod tests {
         feed.set_toolbar_width(ToolbarLabels::FULL_WIDTH - 100.0);
         assert_eq!(feed.view().labels, ToolbarLabels::Short);
         feed.begin_file(&model, None);
-        assert_eq!(feed.view().labels, ToolbarLabels::Short, "the pane is as narrow as it was");
+        assert_eq!(
+            feed.view().labels,
+            ToolbarLabels::Short,
+            "the pane is as narrow as it was"
+        );
         feed.set_toolbar_width(ToolbarLabels::FULL_WIDTH + 100.0);
         assert_eq!(feed.view().labels, ToolbarLabels::Full);
         assert!(!Follow::LABELS.intersects(Follow::COUNTS | Follow::SCROLL | Follow::LAYOUT));
@@ -526,7 +572,11 @@ mod tests {
         feed.hover_tool(ConflictTool::PrevFile, Some(200.0));
         feed.hover_tool(ConflictTool::NextFile, Some(260.0));
         feed.hover_tool(ConflictTool::PrevFile, None);
-        assert_eq!(feed.view().tool, Some((ConflictTool::NextFile, 260.0)), "the next one stays");
+        assert_eq!(
+            feed.view().tool,
+            Some((ConflictTool::NextFile, 260.0)),
+            "the next one stays"
+        );
         assert!(!Follow::TOOL.intersects(
             Follow::COUNTS | Follow::LABELS | Follow::SCROLL | Follow::LAYOUT | Follow::HOVER_LEFT
         ));
@@ -537,7 +587,11 @@ mod tests {
         use crate::screen::editor::diff_selection::{DiffPos, DiffSide};
         let (feed, model) = fed(30);
         let caret = DiffPos { row: 2, byte: 1 };
-        let selection = DiffSelection { side: DiffSide::Left, anchor: caret, focus: caret };
+        let selection = DiffSelection {
+            side: DiffSide::Left,
+            anchor: caret,
+            focus: caret,
+        };
         feed.set_selection(Some(selection));
         assert_eq!(feed.view().selection, Some(selection));
         feed.begin_file(&model, None);
@@ -554,7 +608,10 @@ mod tests {
         assert!(feed.set_y(10.0));
         assert!(!feed.set_y(10.2), "20.4 device pixels is drawn where 20 is");
         assert_eq!(feed.view().offset.y, 10.2, "the offset is kept as it is");
-        assert!(feed.set_y(10.3), "20.6 is drawn on the next pixel, though it moved less than a quarter");
+        assert!(
+            feed.set_y(10.3),
+            "20.6 is drawn on the next pixel, though it moved less than a quarter"
+        );
         assert!(!feed.set_y(10.3));
         assert!(feed.set_x(4.0));
         assert!(!feed.set_x(4.2));
@@ -568,6 +625,9 @@ mod tests {
     fn model_text_with(model: &MergeModel, row: usize, line: &str) -> String {
         let mut lines = model.result_lines.clone();
         lines[row] = line.to_string();
-        lines.iter().map(|line| format!("{line}\n")).collect()
+        lines
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect()
     }
 }

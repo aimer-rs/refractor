@@ -1,12 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-
 mod fonts;
 use std::any::type_name;
 use std::borrow::Cow;
 
-use aimer::console::info;
 use aimer::clipboard::macos_windowing::MacosWindowing;
+use aimer::console::info;
 use aimer::quiver::window_attr::WindowAttr;
 use aimer::*;
 use refractor_base::settings::Settings;
@@ -17,9 +16,6 @@ use refractor_workspace::workspace::Workspace;
 // this is the entry point of the app
 #[aimer::main]
 fn main() {
-    
-    
-    
     let settings = Settings::load();
     let mut workspace = Workspace::initial();
     workspace.reconfigure_lsp(&settings, std::rc::Rc::new(|| {}));

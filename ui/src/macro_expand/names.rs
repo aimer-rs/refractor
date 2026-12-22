@@ -25,29 +25,40 @@ impl MacroExpander {
     /// Goes to where the name at the bytes `name` of `shown`, the text of the block of the macro at `anchor`, is
     /// defined, or says why not. Nothing is done if the file changes before the server answers.
     pub fn go_from(self: &Rc<Self>, anchor: usize, shown: &TextSnapshot, name: Range<usize>) {
-        let Some(go) = self.links.borrow().as_ref().map(|links| Rc::clone(&links.go)) else {
+        let Some(go) = self
+            .links
+            .borrow()
+            .as_ref()
+            .map(|links| Rc::clone(&links.go))
+        else {
             return;
         };
         let this = Rc::downgrade(self);
-        self.find(anchor, Wanted::at(shown, name), move |context, found| match found {
-            Found::Written(at) => {
-                let (say, document) = (Rc::clone(&context.say), Rc::clone(&context.document));
-                context.lsp.definition(&context.document.path, at, move |places| {
-                    match places.and_then(|places| places.into_iter().next()) {
-                        Some(place) => {
-                            if let Some(this) = this.upgrade() {
-                                this.uncover(&document, anchor, &place);
+        self.find(
+            anchor,
+            Wanted::at(shown, name),
+            move |context, found| match found {
+                Found::Written(at) => {
+                    let (say, document) = (Rc::clone(&context.say), Rc::clone(&context.document));
+                    context
+                        .lsp
+                        .definition(&context.document.path, at, move |places| {
+                            match places.and_then(|places| places.into_iter().next()) {
+                                Some(place) => {
+                                    if let Some(this) = this.upgrade() {
+                                        this.uncover(&document, anchor, &place);
+                                    }
+                                    go(place);
+                                }
+                                None => say(Self::NO_DEFINITION),
                             }
-                            go(place);
-                        }
-                        None => say(Self::NO_DEFINITION),
-                    }
-                });
-            }
-            Found::Symbol(symbol) => go(symbol.place),
-            Found::Several => (context.say)(Self::SEVERAL),
-            Found::Nothing => (context.say)(Self::NO_DEFINITION),
-        });
+                        });
+                }
+                Found::Symbol(symbol) => go(symbol.place),
+                Found::Several => (context.say)(Self::SEVERAL),
+                Found::Nothing => (context.say)(Self::NO_DEFINITION),
+            },
+        );
     }
 
     /// Shows the macro at `anchor` as written if `place` is on a line that its block stands for, which would not be
@@ -57,10 +68,13 @@ impl MacroExpander {
             return;
         };
         let text = document.controller.snapshot();
-        let covered = syntax.macro_at(&text, anchor).is_some_and(|site| {
-            let lines = text.byte_to_line(site.replaces.start)..=text.byte_to_line(site.replaces.end);
-            place.path == document.path && lines.contains(&(place.at.line as usize))
-        });
+        let covered = syntax
+            .macro_at(&text, anchor)
+            .is_some_and(|site| {
+                let lines =
+                    text.byte_to_line(site.replaces.start)..=text.byte_to_line(site.replaces.end);
+                place.path == document.path && lines.contains(&(place.at.line as usize))
+            });
         if covered && document.expansions.hide(&text, anchor) {
             self.changed.fire();
         }
@@ -68,7 +82,12 @@ impl MacroExpander {
 
     /// Shows a card of the name the pointer rests on in the block of the macro at `anchor`, or lets the card go where
     /// there is no `spot`.
-    pub fn hover_from(self: &Rc<Self>, anchor: usize, shown: &TextSnapshot, spot: Option<HoverSpot>) {
+    pub fn hover_from(
+        self: &Rc<Self>,
+        anchor: usize,
+        shown: &TextSnapshot,
+        spot: Option<HoverSpot>,
+    ) {
         let Some(links) = self.links.borrow().clone() else {
             return;
         };
@@ -81,7 +100,10 @@ impl MacroExpander {
         links.card.hold();
         let wanted = Wanted::at(shown, spot.range.clone());
         let this = Rc::downgrade(self);
-        let latest = move || this.upgrade().is_some_and(|this| this.resting.get() == rest);
+        let latest = move || {
+            this.upgrade()
+                .is_some_and(|this| this.resting.get() == rest)
+        };
         let spot = (links.place)(spot);
         let card = links.card;
         self.find(anchor, wanted, move |context, found| {
@@ -89,12 +111,14 @@ impl MacroExpander {
                 return;
             }
             match found {
-                Found::Written(at) => context.lsp.hover(&context.document.path, at, move |said| {
-                    match said.filter(|_| latest()) {
-                        Some(hover) => card.show(Card::docs(spot, hover.markdown)),
-                        None => card.hide(),
-                    }
-                }),
+                Found::Written(at) => context
+                    .lsp
+                    .hover(&context.document.path, at, move |said| {
+                        match said.filter(|_| latest()) {
+                            Some(hover) => card.show(Card::docs(spot, hover.markdown)),
+                            None => card.hide(),
+                        }
+                    }),
                 Found::Symbol(symbol) => card.show(Card::docs(spot, describe(&symbol))),
                 Found::Several | Found::Nothing => card.hide(),
             }
@@ -110,7 +134,12 @@ impl MacroExpander {
     }
 
     /// Calls `found` with what `wanted`, a name of the block of the macro at `anchor`, is.
-    fn find(self: &Rc<Self>, anchor: usize, wanted: Wanted, found: impl FnOnce(&Context, Found) + 'static) {
+    fn find(
+        self: &Rc<Self>,
+        anchor: usize,
+        wanted: Wanted,
+        found: impl FnOnce(&Context, Found) + 'static,
+    ) {
         let Some(context) = self.context.borrow().clone() else {
             return;
         };
@@ -118,12 +147,17 @@ impl MacroExpander {
             return;
         };
         let text = context.document.controller.snapshot();
-        let Some(site) = syntax.macro_at(&text, anchor).filter(|site| site.head.start == anchor) else {
+        let Some(site) = syntax
+            .macro_at(&text, anchor)
+            .filter(|site| site.head.start == anchor)
+        else {
             return;
         };
         // The whole of the lines that the block stands for: what shares a line with the macro is shown in the block too.
         let first = text.line_to_byte(text.byte_to_line(site.replaces.start));
-        let last = text.line_range(text.byte_to_line(site.replaces.end)).end;
+        let last = text
+            .line_range(text.byte_to_line(site.replaces.end))
+            .end;
         if let Some(at) = wanted.written_in(&text, syntax, first..last) {
             found(&context, Found::Written(at));
             return;

@@ -11,8 +11,8 @@ use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::quiver::windows::host::{Request, WindowCommand, drain, mark_maximized, mark_open};
 use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
 use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
-use aimer::{AimerApp, AnyWidget, Dimension, Provider, SizedBox, Stack, Widget};
 use aimer::quiver::{HeadlessOptions, WindowId};
+use aimer::{AimerApp, AnyWidget, Dimension, Provider, SizedBox, Stack, Widget};
 use refractor_base::scratch::Scratch;
 use refractor_base::settings::Settings;
 use refractor_ui::app_shell::AppShell;
@@ -35,7 +35,11 @@ fn build_shell_with_fallback(space: Workspace) -> (AnyWidget, Rc<Cell<u32>>) {
     let root = Provider::new()
         .create(Settings::default)
         .create(move || space.clone())
-        .child(Stack::new().add_child(fallback).add_child(AppShell))
+        .child(
+            Stack::new()
+                .add_child(fallback)
+                .add_child(AppShell),
+        )
         .boxed();
     (root, fallback_hits)
 }

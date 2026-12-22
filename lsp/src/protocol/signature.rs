@@ -54,7 +54,9 @@ pub fn signature_help(result: &Value, encoding: Encoding) -> Option<SignatureHel
         .and_then(Value::as_u64)
         .and_then(|index| usize::try_from(index).ok())
         .unwrap_or(0);
-    let signature = signatures.get(active_sig).or_else(|| signatures.first())?;
+    let signature = signatures
+        .get(active_sig)
+        .or_else(|| signatures.first())?;
     let sig_label = signature.get("label")?.as_str()?;
     let raw_params = signature.get("parameters")?.as_array()?;
     let parameters: Vec<String> = raw_params
@@ -68,7 +70,11 @@ pub fn signature_help(result: &Value, encoding: Encoding) -> Option<SignatureHel
     let raw_active = signature
         .get("activeParameter")
         .and_then(Value::as_u64)
-        .or_else(|| result.get("activeParameter").and_then(Value::as_u64));
+        .or_else(|| {
+            result
+                .get("activeParameter")
+                .and_then(Value::as_u64)
+        });
     let active_parameter = match raw_active {
         Some(index) => usize::try_from(index)
             .ok()
@@ -101,7 +107,9 @@ fn parameter_label(label: &Value, signature_label: &str, encoding: Encoding) -> 
             if start_byte >= end_byte {
                 return None;
             }
-            signature_label[start_byte..end_byte].trim().to_owned()
+            signature_label[start_byte..end_byte]
+                .trim()
+                .to_owned()
         }
         _ => return None,
     };
@@ -274,7 +282,10 @@ mod tests {
     #[test]
     fn null_empty_and_zero_parameter_signatures_are_none() {
         assert_eq!(signature_help(&Value::Null, Encoding::Utf8), None);
-        assert_eq!(signature_help(&json!({"signatures": []}), Encoding::Utf8), None);
+        assert_eq!(
+            signature_help(&json!({"signatures": []}), Encoding::Utf8),
+            None
+        );
         assert_eq!(
             signature_help(
                 &json!({"signatures": [{"label": "fn noop()", "parameters": []}]}),
@@ -306,7 +317,9 @@ mod tests {
                 .unwrap()
                 .signature_help
         };
-        assert!(cap(json!({"signatureHelpProvider": {"triggerCharacters": ["(", ","]}})));
+        assert!(cap(
+            json!({"signatureHelpProvider": {"triggerCharacters": ["(", ","]}})
+        ));
         assert!(cap(json!({"signatureHelpProvider": {}})));
         assert!(!cap(json!({})));
     }

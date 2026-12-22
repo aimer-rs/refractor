@@ -101,7 +101,8 @@ pub fn commit_merge(dir: &Path, files: &[PathBuf], message: &str) -> Result<Stri
     let oid = repo
         .commit(Some("HEAD"), &sig, &sig, trimmed, &tree, &parents)
         .map_err(|e| e.to_string())?;
-    repo.cleanup_state().map_err(|e| e.to_string())?;
+    repo.cleanup_state()
+        .map_err(|e| e.to_string())?;
     // The git program (2.42 and later) also writes `AUTO_MERGE` when a merge stops, and its commit
     // removes it; libgit2's cleanup does not know it. The commit is made either way, so a file that
     // cannot be removed is left, as harmless.
@@ -142,7 +143,8 @@ mod tests {
     use refractor_base::scratch::Scratch;
 
     fn resolve_app(scratch: &Scratch) {
-        std::fs::write(scratch.0.join("app.rs"), "a\nours and theirs\nc\n").expect("write resolution");
+        std::fs::write(scratch.0.join("app.rs"), "a\nours and theirs\nc\n")
+            .expect("write resolution");
         stage_resolved_file(&scratch.0, Path::new("app.rs")).expect("stage resolution");
     }
 
@@ -161,7 +163,10 @@ mod tests {
         assert_eq!(merge.unresolved, 1, "app.rs is unmerged");
         assert!(!merge.message.is_empty(), "git prepared a message");
         assert!(
-            merge.message.lines().all(|line| !line.starts_with('#')),
+            merge
+                .message
+                .lines()
+                .all(|line| !line.starts_with('#')),
             "comment lines are git's notes, not the message: {:?}",
             merge.message
         );
@@ -189,7 +194,11 @@ mod tests {
 
         let repo = Repository::open(&scratch.0).expect("open");
         assert_eq!(repo.state(), RepositoryState::Merge, "still merging");
-        assert_eq!(repo.head().expect("head").target(), Some(ours), "nothing was committed");
+        assert_eq!(
+            repo.head().expect("head").target(),
+            Some(ours),
+            "nothing was committed"
+        );
     }
 
     #[test]
@@ -200,16 +209,33 @@ mod tests {
         let auto_merge = scratch.0.join(".git").join("AUTO_MERGE");
         std::fs::write(&auto_merge, format!("{theirs}\n")).expect("write AUTO_MERGE");
 
-        let id = commit_merge(&scratch.0, &[], "  Merge branch 'feature'\n").expect("commit the merge");
+        let id =
+            commit_merge(&scratch.0, &[], "  Merge branch 'feature'\n").expect("commit the merge");
 
         let repo = Repository::open(&scratch.0).expect("open");
         let oid = git2::Oid::from_str(&id).expect("commit id");
         let made = repo.find_commit(oid).expect("the commit");
-        assert_eq!(made.parent_ids().collect::<Vec<_>>(), vec![ours, theirs], "HEAD first, then the merged commit");
+        assert_eq!(
+            made.parent_ids().collect::<Vec<_>>(),
+            vec![ours, theirs],
+            "HEAD first, then the merged commit"
+        );
         assert_eq!(made.message(), Some("Merge branch 'feature'"));
-        assert_eq!(repo.head().expect("head").target(), Some(oid), "HEAD moved to it");
-        assert_eq!(file_in(&repo, oid, "app.rs").as_deref(), Some("a\nours and theirs\nc\n"), "the resolution");
-        assert_eq!(file_in(&repo, oid, "other.txt").as_deref(), Some("one\ntwo\n"), "the clean part of the merge");
+        assert_eq!(
+            repo.head().expect("head").target(),
+            Some(oid),
+            "HEAD moved to it"
+        );
+        assert_eq!(
+            file_in(&repo, oid, "app.rs").as_deref(),
+            Some("a\nours and theirs\nc\n"),
+            "the resolution"
+        );
+        assert_eq!(
+            file_in(&repo, oid, "other.txt").as_deref(),
+            Some("one\ntwo\n"),
+            "the clean part of the merge"
+        );
 
         assert_eq!(repo.state(), RepositoryState::Clean, "the merge is over");
         assert!(!repo.path().join("MERGE_HEAD").exists());
@@ -232,16 +258,25 @@ mod tests {
 
         let repo = Repository::open(&scratch.0).expect("open");
         let oid = git2::Oid::from_str(&id).expect("id");
-        assert_eq!(file_in(&repo, oid, "app.rs").as_deref(), Some("a\nedited after\nc\n"));
+        assert_eq!(
+            file_in(&repo, oid, "app.rs").as_deref(),
+            Some("a\nedited after\nc\n")
+        );
         assert_eq!(file_in(&repo, oid, "notes.txt"), None);
-        assert_eq!(file_in(&repo, oid, "other.txt").as_deref(), Some("one\ntwo\n"));
+        assert_eq!(
+            file_in(&repo, oid, "other.txt").as_deref(),
+            Some("one\ntwo\n")
+        );
     }
 
     #[test]
     fn a_blank_message_or_no_merge_is_refused() {
         let (scratch, _, _) = stopped_merge("merging-refused");
         resolve_app(&scratch);
-        assert!(commit_merge(&scratch.0, &[], " \n ").is_err(), "blank message");
+        assert!(
+            commit_merge(&scratch.0, &[], " \n ").is_err(),
+            "blank message"
+        );
 
         let quiet = Scratch::new("merging-refused-quiet");
         let repo = Repository::init(&quiet.0).expect("init");
@@ -254,7 +289,8 @@ mod tests {
     fn an_ordinary_commit_is_refused_during_a_merge() {
         let (scratch, ours, _) = stopped_merge("merging-ordinary");
         resolve_app(&scratch);
-        let err = commit(&scratch.0, &[PathBuf::from("app.rs")], "fix").expect_err("would drop the merge");
+        let err = commit(&scratch.0, &[PathBuf::from("app.rs")], "fix")
+            .expect_err("would drop the merge");
         assert!(err.contains("merge"), "says why: {err}");
         let repo = Repository::open(&scratch.0).expect("open");
         assert_eq!(repo.head().expect("head").target(), Some(ours));
@@ -267,7 +303,10 @@ mod tests {
             prepared_message("Merge branch 'main'\n\n# Conflicts:\n#\tapp.rs\n"),
             "Merge branch 'main'"
         );
-        assert_eq!(prepared_message("Merge x\r\n\r\nbody\r\n# note\r\n"), "Merge x\n\nbody");
+        assert_eq!(
+            prepared_message("Merge x\r\n\r\nbody\r\n# note\r\n"),
+            "Merge x\n\nbody"
+        );
         assert_eq!(prepared_message("\n\nMerge é\n\n\n"), "Merge é");
         assert_eq!(prepared_message(""), "");
         assert_eq!(prepared_message("# only notes\n"), "");

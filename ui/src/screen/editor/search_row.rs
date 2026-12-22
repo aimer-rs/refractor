@@ -167,7 +167,7 @@ impl StatelessWidget for SearchRow {
             .build(move |state| {
                 let fill = if state.is_hovered {
                     theme.hover
-                }else {
+                } else {
                     background
                 };
                 Container::new()

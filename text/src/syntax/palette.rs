@@ -5,11 +5,11 @@
 //! few names, and a capture takes the style of the longest prefix of its name that has one, so
 //! `function.method.call` is a `function` unless the palette says otherwise.
 
-use refractor_base::settings::ThemeMode;
 use aimer::Color;
 use aimer::FontWeight;
 use aimer::input::input::SpanStyle;
 use aimer::style::FontStyle;
+use refractor_base::settings::ThemeMode;
 
 /// The style of each kind of token.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -155,8 +155,12 @@ impl SyntaxPalette {
             "comment" => color(self.comment),
             "property" | "field" | "tag" => color(self.property),
             "operator" | "special" => color(self.operator),
-            "punctuation" | "delimiter" | "tag.delimiter" | "markup.heading.marker"
-            | "markup.list" | "markup.quote" => color(self.punctuation),
+            "punctuation"
+            | "delimiter"
+            | "tag.delimiter"
+            | "markup.heading.marker"
+            | "markup.list"
+            | "markup.quote" => color(self.punctuation),
             "attribute" | "tag.attribute" | "label" | "lifetime" => color(self.attribute),
             "variable.parameter" | "parameter" | "identifier.parameter" => color(self.parameter),
             "variable" | "head-var" | "output-var" | "array" | "assignvalue" => {
@@ -345,10 +349,19 @@ mod tests {
     #[test]
     fn comments_are_upright_in_their_color_like_the_rest() {
         for palette in [SyntaxPalette::dark(), SyntaxPalette::light()] {
-            for capture in ["comment", "comment.documentation", "comment.line", "comment.block"] {
+            for capture in [
+                "comment",
+                "comment.documentation",
+                "comment.line",
+                "comment.block",
+            ] {
                 let style = palette.style_for(capture).expect(capture);
                 assert_eq!(style.font_style, None, "{capture} is not italic");
-                assert_eq!(style.color, Some(palette.comment), "{capture} keeps its color");
+                assert_eq!(
+                    style.color,
+                    Some(palette.comment),
+                    "{capture} keeps its color"
+                );
             }
         }
         assert_eq!(

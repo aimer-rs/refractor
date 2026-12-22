@@ -19,17 +19,27 @@ pub fn replacement(
     parts: &[String],
 ) -> Option<(Range<usize>, String)> {
     let site = site_at(text, syntax, anchor).filter(|site| site.kind != MacroKind::Derive)?;
-    let parts: Vec<&str> = parts.iter().map(|part| part.trim_end()).collect();
+    let parts: Vec<&str> = parts
+        .iter()
+        .map(|part| part.trim_end())
+        .collect();
     let written = block(text, &site, &parts.join("\n"));
     let lines = lines_of(text, &site);
     let indent = text.slice(lines.start..lines.start + written.indent);
     // The break that ends the first line of the file says what a break is here.
     let crlf = text.len() > 0 && {
         let second = text.line_to_byte(1);
-        second >= 2 && text.byte_at(second - 2) == Some(b'\r') && text.byte_at(second - 1) == Some(b'\n')
+        second >= 2
+            && text.byte_at(second - 2) == Some(b'\r')
+            && text.byte_at(second - 1) == Some(b'\n')
     };
     let mut with = String::with_capacity(written.code.len());
-    for (number, (line, in_string)) in written.code.split('\n').zip(starting_in_a_string(&written.code)).enumerate() {
+    for (number, (line, in_string)) in written
+        .code
+        .split('\n')
+        .zip(starting_in_a_string(&written.code))
+        .enumerate()
+    {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if number > 0 {
             with.push_str(if crlf { "\r\n" } else { "\n" });
@@ -72,9 +82,13 @@ fn starting_in_a_string(code: &str) -> Vec<bool> {
                 // `r"..."`, `br"..."` and `cr"..."`, and not a name that ends in an `r`.
                 b'r' if at == 0
                     || !is_word(bytes[at - 1])
-                    || (matches!(bytes[at - 1], b'b' | b'c') && (at == 1 || !is_word(bytes[at - 2]))) =>
+                    || (matches!(bytes[at - 1], b'b' | b'c')
+                        && (at == 1 || !is_word(bytes[at - 2]))) =>
                 {
-                    let hashes = bytes[at + 1..].iter().take_while(|byte| **byte == b'#').count();
+                    let hashes = bytes[at + 1..]
+                        .iter()
+                        .take_while(|byte| **byte == b'#')
+                        .count();
                     if bytes.get(at + 1 + hashes) == Some(&b'"') {
                         inside = Inside::Raw(hashes);
                         taken = hashes + 2;
@@ -102,13 +116,22 @@ fn starting_in_a_string(code: &str) -> Vec<bool> {
             Inside::String if byte == b'\\' && next != Some(b'\n') => taken = 2,
             Inside::String if byte == b'"' => inside = Inside::Code,
             Inside::Raw(hashes)
-                if byte == b'"' && bytes[at + 1..].iter().take_while(|byte| **byte == b'#').count() >= hashes =>
+                if byte == b'"'
+                    && bytes[at + 1..]
+                        .iter()
+                        .take_while(|byte| **byte == b'#')
+                        .count()
+                        >= hashes =>
             {
                 inside = Inside::Code;
                 taken = hashes + 1;
             }
             Inside::BlockComment(depth) if byte == b'*' && next == Some(b'/') => {
-                inside = if depth == 1 { Inside::Code } else { Inside::BlockComment(depth - 1) };
+                inside = if depth == 1 {
+                    Inside::Code
+                } else {
+                    Inside::BlockComment(depth - 1)
+                };
                 taken = 2;
             }
             Inside::BlockComment(depth) if byte == b'/' && next == Some(b'*') => {

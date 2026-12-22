@@ -1,8 +1,8 @@
 //! Puts the toasts, and the notification center when it is open, over what the window shows.
 
 use aimer::{
-    AnyWidget, BuildContext, ChildBuilder, ProviderContext, Stack, State, StateView, StatefulWidget, Widget,
-    ZeroSizedBox,
+    AnyWidget, BuildContext, ChildBuilder, ProviderContext, Stack, State, StateView,
+    StatefulWidget, Widget, ZeroSizedBox,
 };
 use refractor_workspace::workspace::Workspace;
 
@@ -29,7 +29,9 @@ struct NotificationLayerState {
 
 impl State<NotificationLayer> for NotificationLayerState {
     fn create(widget: NotificationLayer) -> Self {
-        Self { child: widget.child }
+        Self {
+            child: widget.child,
+        }
     }
 
     fn adopt_config_from(&mut self, new: Self) {

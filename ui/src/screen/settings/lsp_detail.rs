@@ -8,11 +8,11 @@ use aimer::input::TextEditingController;
 use aimer::input::button::Button;
 use aimer::input::input::TextField;
 use aimer::style::{BorderRadius, BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing};
-use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row, Scrollable,
-    SizedBox, StateUpdater, StateView, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle,
+    Row, Scrollable, SizedBox, StateUpdater, StateView, Widget,
+};
 use refractor_base::settings::Settings;
 use refractor_lsp::{ServerConfig, locate};
 use refractor_workspace::workspace::Workspace;
@@ -29,8 +29,12 @@ use crate::fonts;
 use crate::theme::CodeTheme;
 
 pub(super) fn empty_detail_panel(theme: CodeTheme) -> impl Widget + use<> {
-    Container::new().padding(pad(28, 28, 28, 28)).child(
-        Column::new().gaps(LayoutSpacing::all(6)).children([
+    Container::new()
+        .padding(pad(28, 28, 28, 28))
+        .child(
+        Column::new()
+            .gaps(LayoutSpacing::all(6))
+            .children([
             Text::new("No language server selected")
                 .text_style(
                     fonts::ui()
@@ -39,10 +43,16 @@ pub(super) fn empty_detail_panel(theme: CodeTheme) -> impl Widget + use<> {
                         .color(theme.text),
                 )
                 .boxed(),
-            Text::new("Choose a server from the list on the left, or click + Add to configure a new one.")
-                .text_style(fonts::ui().font_size(12).color(theme.text.with_alpha(0.62)))
-                .wrapped()
-                .boxed(),
+            Text::new(
+                "Choose a server from the list on the left, or click + Add to configure a new one.",
+            )
+            .text_style(
+                fonts::ui()
+                    .font_size(12)
+                    .color(theme.text.with_alpha(0.62)),
+            )
+            .wrapped()
+            .boxed(),
         ]),
     )
 }
@@ -242,11 +252,7 @@ pub(super) fn detail_panel(
                 );
                 Container::new()
                     .padding(pad(5, 11, 5, 10))
-                    .decoration([
-                        BorderRadius::all(6).notype(),
-                        bg.notype(),
-                        border.notype(),
-                    ])
+                    .decoration([BorderRadius::all(6).notype(), bg.notype(), border.notype()])
                     .child(
                         Row::new()
                             .vertical_alignment(BoxAlignment::Center)
@@ -296,7 +302,11 @@ pub(super) fn detail_panel(
                 SizedBox::new()
                     .width(1)
                     .height(34)
-                    .box_child(Container::new().color(theme.divider).child(aimer::ZeroSizedBox))
+                    .box_child(
+                        Container::new()
+                            .color(theme.divider)
+                            .child(aimer::ZeroSizedBox),
+                    )
                     .boxed(),
             );
         }
@@ -319,9 +329,11 @@ pub(super) fn detail_panel(
             .width(Dimension::Percent(100.0))
             .height(34)
             .box_child(
-                Container::new()
-                    .color(theme.bar)
-                    .child(Row::new().vertical_alignment(BoxAlignment::Center).children(tab_items)),
+                Container::new().color(theme.bar).child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .children(tab_items),
+                ),
             )
             .boxed(),
         rule::horizontal(theme.divider).boxed(),
@@ -349,36 +361,38 @@ fn feedback_banner(
     svg: &'static aimer::svg::StaticSvg,
     color: Color,
 ) -> impl Widget + use<> {
-    Container::new().padding(pad(10, 20, 0, 20)).child(
-        Container::new()
-            .padding(pad(8, 12, 8, 12))
-            .decoration([
-                BorderRadius::all(6).notype(),
-                color.with_alpha(0.12).notype(),
-                BoxBorder::all(
-                    BorderSlice::new()
-                        .color(color.with_alpha(0.35))
-                        .style(BorderStyle::Solid)
-                        .stroke(1.0),
-                )
-                .notype(),
-            ])
-            .child(
-                Row::new()
-                    .vertical_alignment(BoxAlignment::Center)
-                    .gaps(LayoutSpacing::all(8))
-                    .children([
-                        icon(svg, 13, color).boxed(),
-                        Expanded::new()
-                            .child(
-                                Text::new(message)
-                                    .text_style(fonts::ui().font_size(11).color(color))
-                                    .wrapped(),
-                            )
-                            .boxed(),
-                    ]),
-            ),
-    )
+    Container::new()
+        .padding(pad(10, 20, 0, 20))
+        .child(
+            Container::new()
+                .padding(pad(8, 12, 8, 12))
+                .decoration([
+                    BorderRadius::all(6).notype(),
+                    color.with_alpha(0.12).notype(),
+                    BoxBorder::all(
+                        BorderSlice::new()
+                            .color(color.with_alpha(0.35))
+                            .style(BorderStyle::Solid)
+                            .stroke(1.0),
+                    )
+                    .notype(),
+                ])
+                .child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .gaps(LayoutSpacing::all(8))
+                        .children([
+                            icon(svg, 13, color).boxed(),
+                            Expanded::new()
+                                .child(
+                                    Text::new(message)
+                                        .text_style(fonts::ui().font_size(11).color(color))
+                                        .wrapped(),
+                                )
+                                .boxed(),
+                        ]),
+                ),
+        )
 }
 
 fn tab_button(
@@ -442,7 +456,10 @@ fn general_tab_body(
     };
 
     let (status_text, status_color) = match resolved {
-        Some(path) => (format!("Resolved executable: {}", path.display()), theme.success),
+        Some(path) => (
+            format!("Resolved executable: {}", path.display()),
+            theme.success,
+        ),
         None if command_text.is_empty() => (
             "Enter an executable name or full path, then click Save.".to_owned(),
             theme.text.with_alpha(0.55),
@@ -498,7 +515,12 @@ fn configuration_tab_body(
     this: &StateView<LspSettingsSectionState>,
     theme: CodeTheme,
 ) -> impl Widget + use<> {
-    let json_raw = this.config_json.value().text().trim().to_owned();
+    let json_raw = this
+        .config_json
+        .value()
+        .text()
+        .trim()
+        .to_owned();
     let (json_status, json_color) = if json_raw.is_empty() {
         (
             "Leave empty to use the server's default settings.".to_owned(),
@@ -578,19 +600,25 @@ fn labeled_field(
     theme: CodeTheme,
     monospace: bool,
 ) -> impl Widget + use<> {
-    Column::new().gaps(LayoutSpacing::all(5)).children([
-        Text::new(label)
-            .text_style(
-                fonts::ui()
-                    .font_size(12)
-                    .font_weight(FontWeight::Bold)
-                    .color(theme.text),
-            )
-            .boxed(),
-        Text::new(hint)
-            .text_style(fonts::ui().font_size(11).color(theme.text.with_alpha(0.6)))
-            .wrapped()
-            .boxed(),
-        input_box(controller, theme, monospace).boxed(),
-    ])
+    Column::new()
+        .gaps(LayoutSpacing::all(5))
+        .children([
+            Text::new(label)
+                .text_style(
+                    fonts::ui()
+                        .font_size(12)
+                        .font_weight(FontWeight::Bold)
+                        .color(theme.text),
+                )
+                .boxed(),
+            Text::new(hint)
+                .text_style(
+                    fonts::ui()
+                        .font_size(11)
+                        .color(theme.text.with_alpha(0.6)),
+                )
+                .wrapped()
+                .boxed(),
+            input_box(controller, theme, monospace).boxed(),
+        ])
 }

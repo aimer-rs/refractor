@@ -3,9 +3,9 @@
 use aimer::decoration::Decoration;
 use aimer::style::BorderRadius;
 use aimer::style::TextStyle;
-use aimer::{AnyWidget, Color, Container, Icons, SizedBox, Widget};
 use aimer::svg::StaticSvg;
 use aimer::text::Text;
+use aimer::{AnyWidget, Color, Container, Icons, SizedBox, Widget};
 use refractor_workspace::notifications::{Level, Notification};
 
 use crate::components::icon::icon;
@@ -39,7 +39,11 @@ pub fn leading(notification: &Notification, theme: &CodeTheme, size: u32) -> Any
 /// with a rounded background while the pointer is on it.
 pub fn button_face(glyph: &'static StaticSvg, hovered: bool, theme: CodeTheme) -> impl Widget {
     let color = if hovered { theme.text } else { theme.muted };
-    let background = if hovered { theme.hover } else { Color::Transparent };
+    let background = if hovered {
+        theme.hover
+    } else {
+        Color::Transparent
+    };
     SizedBox::new()
         .width(BUTTON_SIZE)
         .height(BUTTON_SIZE)
@@ -74,7 +78,10 @@ pub fn message_text(notification: &Notification, text: String, style: TextStyle)
             .wrapped()
             .boxed()
     } else {
-        Text::new(text).text_style(style).wrapped().boxed()
+        Text::new(text)
+            .text_style(style)
+            .wrapped()
+            .boxed()
     }
 }
 
@@ -84,7 +91,10 @@ pub fn progress(notification: &Notification, width: f32) -> Option<AnyWidget> {
     notification.loading.then(|| {
         ProgressBar::new(notification.progress)
             .with_width(width)
-            .with_key(format!("notification-progress-{}", notification.id.number()))
+            .with_key(format!(
+                "notification-progress-{}",
+                notification.id.number()
+            ))
             .boxed()
     })
 }
@@ -100,12 +110,18 @@ mod tests {
         let going = notifications.begin("Indexing");
         let said = notifications.push(Level::Info, "said");
         let item = |notifications: &Notifications, id| notifications.get(id).expect("kept").clone();
-        assert!(!says_percentage(&item(&notifications, going)), "not known how far: the message");
+        assert!(
+            !says_percentage(&item(&notifications, going)),
+            "not known how far: the message"
+        );
         notifications.set_progress(going, Some(0.4));
         assert!(says_percentage(&item(&notifications, going)));
         assert!(!says_percentage(&item(&notifications, said)));
         notifications.finish(going, Level::Success, "Indexed");
-        assert!(!says_percentage(&item(&notifications, going)), "over: only what it says");
+        assert!(
+            !says_percentage(&item(&notifications, going)),
+            "over: only what it says"
+        );
     }
 
     #[test]
@@ -115,8 +131,14 @@ mod tests {
         let said = notifications.push(Level::Info, "said");
         let item = |notifications: &Notifications, id| notifications.get(id).expect("kept").clone();
         assert!(progress(&item(&notifications, going), 200.0).is_some());
-        assert!(progress(&item(&notifications, said), 200.0).is_none(), "what was only said has none");
+        assert!(
+            progress(&item(&notifications, said), 200.0).is_none(),
+            "what was only said has none"
+        );
         notifications.finish(going, Level::Success, "Pushed");
-        assert!(progress(&item(&notifications, going), 200.0).is_none(), "what is over has none");
+        assert!(
+            progress(&item(&notifications, going), 200.0).is_none(),
+            "what is over has none"
+        );
     }
 }

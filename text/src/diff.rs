@@ -84,7 +84,12 @@ impl FileDiff {
 
     /// Inline changed byte ranges for 0-based `left_line`, if it belongs to a modified hunk.
     pub fn left_inline_for(&self, left_line: usize) -> &[Range<usize>] {
-        let Some(hunk_idx) = self.left_line_hunk.get(left_line).copied().flatten() else {
+        let Some(hunk_idx) = self
+            .left_line_hunk
+            .get(left_line)
+            .copied()
+            .flatten()
+        else {
             return &[];
         };
         let hunk = &self.hunks[hunk_idx];
@@ -96,7 +101,12 @@ impl FileDiff {
 
     /// Inline changed byte ranges for 0-based `right_line`, if it belongs to a modified hunk.
     pub fn right_inline_for(&self, right_line: usize) -> &[Range<usize>] {
-        let Some(hunk_idx) = self.right_line_hunk.get(right_line).copied().flatten() else {
+        let Some(hunk_idx) = self
+            .right_line_hunk
+            .get(right_line)
+            .copied()
+            .flatten()
+        else {
             return &[];
         };
         let hunk = &self.hunks[hunk_idx];
@@ -181,7 +191,11 @@ impl FileDiff {
             &mut block_idx,
         );
 
-        push_anchor(&mut anchors, left_rows.len() as f32, right_rows.len() as f32);
+        push_anchor(
+            &mut anchors,
+            left_rows.len() as f32,
+            right_rows.len() as f32,
+        );
         let master_rows = anchors.last().map(|a| a.master).unwrap_or(0.0);
 
         SideBySideLayout {
@@ -200,7 +214,11 @@ impl FileDiff {
         collapse_unchanged: bool,
         expanded_blocks: &HashSet<usize>,
     ) -> UnifiedLayout {
-        let mut rows = Vec::with_capacity(self.left_lines.len().max(self.right_lines.len()));
+        let mut rows = Vec::with_capacity(
+            self.left_lines
+                .len()
+                .max(self.right_lines.len()),
+        );
         let mut hunk_starts = Vec::with_capacity(self.hunks.len());
 
         let mut l_pos = 0;
@@ -322,7 +340,10 @@ impl SideBySideLayout {
             return (a0.left, a0.right);
         }
         let t = ((master_row - a0.master) / span).clamp(0.0, 1.0);
-        (a0.left + t * (a1.left - a0.left), a0.right + t * (a1.right - a0.right))
+        (
+            a0.left + t * (a1.left - a0.left),
+            a0.right + t * (a1.right - a0.right),
+        )
     }
 
     /// Returns the master row position of hunk `hunk_idx`'s start.
@@ -398,8 +419,16 @@ fn push_equal_side_by_side(
     if len == 0 {
         return;
     }
-    let keep_top = if is_leading { 0 } else { COLLAPSE_CONTEXT_LINES };
-    let keep_bot = if is_trailing { 0 } else { COLLAPSE_CONTEXT_LINES };
+    let keep_top = if is_leading {
+        0
+    } else {
+        COLLAPSE_CONTEXT_LINES
+    };
+    let keep_bot = if is_trailing {
+        0
+    } else {
+        COLLAPSE_CONTEXT_LINES
+    };
     let min_collapsible = keep_top + keep_bot + 2;
 
     if !collapse || len < min_collapsible {
@@ -452,8 +481,16 @@ fn push_equal_unified(
     if len == 0 {
         return;
     }
-    let keep_top = if is_leading { 0 } else { COLLAPSE_CONTEXT_LINES };
-    let keep_bot = if is_trailing { 0 } else { COLLAPSE_CONTEXT_LINES };
+    let keep_top = if is_leading {
+        0
+    } else {
+        COLLAPSE_CONTEXT_LINES
+    };
+    let keep_bot = if is_trailing {
+        0
+    } else {
+        COLLAPSE_CONTEXT_LINES
+    };
     let min_collapsible = keep_top + keep_bot + 2;
 
     if !collapse || len < min_collapsible {
@@ -511,8 +548,7 @@ pub(crate) fn line_hunks(left_lines: &[String], right_lines: &[String]) -> Vec<D
     let mut suffix = 0;
     while suffix < left_lines.len() - prefix
         && suffix < right_lines.len() - prefix
-        && left_lines[left_lines.len() - 1 - suffix]
-            == right_lines[right_lines.len() - 1 - suffix]
+        && left_lines[left_lines.len() - 1 - suffix] == right_lines[right_lines.len() - 1 - suffix]
     {
         suffix += 1;
     }
@@ -578,7 +614,10 @@ pub(crate) fn line_hunks(left_lines: &[String], right_lines: &[String]) -> Vec<D
                         (true, true) => continue,
                     };
                     let (left_inline, right_inline) = if kind == HunkKind::Modified {
-                        compute_hunk_inline(&left_lines[left_range.clone()], &right_lines[right_range.clone()])
+                        compute_hunk_inline(
+                            &left_lines[left_range.clone()],
+                            &right_lines[right_range.clone()],
+                        )
                     } else {
                         (
                             vec![Vec::new(); left_range.len()],
@@ -623,7 +662,11 @@ pub fn split_lines(text: &str) -> Vec<String> {
         return Vec::new();
     }
     text.split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+        .map(|line| {
+            line.strip_suffix('\r')
+                .unwrap_or(line)
+                .to_owned()
+        })
         .collect()
 }
 
@@ -692,10 +735,12 @@ mod tests {
         let diff = FileDiff::compute(&left.join("\n"), &right.join("\n"));
 
         let collapsed = diff.side_by_side_layout(true, &HashSet::new());
-        assert!(collapsed
-            .left_rows
-            .iter()
-            .any(|r| matches!(r, PaneRow::Collapsed { .. })));
+        assert!(
+            collapsed
+                .left_rows
+                .iter()
+                .any(|r| matches!(r, PaneRow::Collapsed { .. }))
+        );
         assert!(collapsed.left_rows.len() < 20);
 
         let mut expanded = HashSet::new();
@@ -736,7 +781,10 @@ mod tests {
         let bottom_pad = 6.0_f32;
 
         // 1. Newly added 200-line file (left empty, right 200 lines).
-        let right_200 = (0..200).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let right_200 = (0..200)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let added_diff = FileDiff::compute("", &right_200);
         let added_layout = added_diff.side_by_side_layout(false, &HashSet::new());
         let max_master = (added_layout.master_rows + bottom_pad - viewport_rows).max(0.0);
@@ -749,7 +797,10 @@ mod tests {
         );
 
         // 2. Deleted 45-line file (left 45 lines, right empty) with 30-row viewport.
-        let left_45 = (0..45).map(|i| format!("old {i}")).collect::<Vec<_>>().join("\n");
+        let left_45 = (0..45)
+            .map(|i| format!("old {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let deleted_diff = FileDiff::compute(&left_45, "");
         let deleted_layout = deleted_diff.side_by_side_layout(false, &HashSet::new());
         let max_master = (deleted_layout.master_rows + bottom_pad - viewport_rows).max(0.0);
@@ -762,8 +813,14 @@ mod tests {
         );
 
         // 3. Large addition at the tail (100 unchanged + 60 added at end).
-        let base_100 = (0..100).map(|i| format!("base {i}")).collect::<Vec<_>>().join("\n");
-        let tail_60 = (0..60).map(|i| format!("added {i}")).collect::<Vec<_>>().join("\n");
+        let base_100 = (0..100)
+            .map(|i| format!("base {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tail_60 = (0..60)
+            .map(|i| format!("added {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let tail_diff = FileDiff::compute(&base_100, &format!("{base_100}\n{tail_60}"));
         let tail_layout = tail_diff.side_by_side_layout(false, &HashSet::new());
         let max_master = (tail_layout.master_rows + bottom_pad - viewport_rows).max(0.0);

@@ -3,17 +3,18 @@
 use std::sync::Arc;
 
 use aimer::style::Theme;
-use aimer::{
-    BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox, Stack, StatelessWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    BuildContext, Container, Dimension, Key, ProviderContext, ProviderHandle, SizedBox, Stack,
+    StatelessWidget, Widget,
+};
 use saltty::widget::{ScrollMode, ScrollSettings, TerminalView};
 
-use refractor_workspace::workspace::{Workspace, notifier};
-use refractor_base::settings::Settings;
-use crate::terminal_theme::terminal_theme;
 use crate::fonts;
+use crate::terminal_theme::terminal_theme;
 use crate::theme::CodeTheme;
+use refractor_base::settings::Settings;
+use refractor_workspace::workspace::{Workspace, notifier};
 
 use super::terminal_link_overlay::TerminalLinkOverlay;
 

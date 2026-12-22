@@ -1,5 +1,5 @@
-use aimer::markdown::MarkdownTheme;
 use aimer::input::input::TextSnapshot;
+use aimer::markdown::MarkdownTheme;
 
 use super::*;
 

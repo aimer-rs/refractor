@@ -1,11 +1,14 @@
 use crate::components::pad::pad;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use aimer::haptics::Haptics;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{LayoutSpacing, Theme};
-use aimer::haptics::Haptics;
-use aimer::{BoxAlignment, BuildContext, Container, PanController, PanListener, Row, StatelessWidget, Widget, Center};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Center, Container, PanController, PanListener, Row,
+    StatelessWidget, Widget,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -27,7 +30,11 @@ pub fn detent_crossed(before: f32, after: f32) -> bool {
         return false;
     }
     let rising = after > before;
-    let (low, high) = if rising { (before, after) } else { (after, before) };
+    let (low, high) = if rising {
+        (before, after)
+    } else {
+        (after, before)
+    };
     // A level is reached going up if it is above where the zoom was and not above where it is, and going down if it is not below
     // where it is and below where it was: the level the zoom starts on is left, and the one it ends on is reached.
     let reached = |level: f32| {
@@ -72,7 +79,11 @@ impl ButtonZoom {
 /// Calls `redraw` whenever `controller` changes, and gives a tick of the trackpad as a pinch, a double click or a smart zoom brings the
 /// zoom to one of its levels. A zoom by a button gives none, but is the zoom the next gesture starts from. The tick goes on for as
 /// long as the returned listener is kept.
-pub fn follow(controller: &PanController, buttons: &ButtonZoom, redraw: impl Fn() + 'static) -> PanListener {
+pub fn follow(
+    controller: &PanController,
+    buttons: &ButtonZoom,
+    redraw: impl Fn() + 'static,
+) -> PanListener {
     follow_with(controller, buttons, || Haptics::selection(), redraw)
 }
 
@@ -105,7 +116,10 @@ pub struct ZoomControls {
 
 impl ZoomControls {
     pub fn new(controller: PanController, buttons: ButtonZoom) -> Self {
-        Self { controller, buttons }
+        Self {
+            controller,
+            buttons,
+        }
     }
 
     /// The zoom as a person reads it: `100%` for fitted.
@@ -118,13 +132,19 @@ impl StatelessWidget for ZoomControls {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let small = fonts::ui().font_size(12).color(theme.muted);
-        let button = |label: &'static str, on_tap: Box<dyn Fn()>| {
-            GestureDetector::new().on_tap(move || on_tap()).child(
-                Container::new()
-                    .padding(pad(0, 6, 0, 6))
-                    .child(Center::new().child(Text::new(label).text_style(fonts::ui().font_size(12).color(theme.text)))),
-            )
-        };
+        let button =
+            |label: &'static str, on_tap: Box<dyn Fn()>| {
+                GestureDetector::new()
+                    .on_tap(move || on_tap())
+                    .child(
+                        Container::new().padding(pad(0, 6, 0, 6)).child(
+                            Center::new().child(
+                                Text::new(label)
+                                    .text_style(fonts::ui().font_size(12).color(theme.text)),
+                            ),
+                        ),
+                    )
+            };
         let (out, zoom_in, fit) = (
             (self.controller.clone(), self.buttons.clone()),
             (self.controller.clone(), self.buttons.clone()),
@@ -134,9 +154,19 @@ impl StatelessWidget for ZoomControls {
             .vertical_alignment(BoxAlignment::Center)
             .gaps(LayoutSpacing::all(4))
             .children([
-                button("\u{2212}", Box::new(move || out.1.run(|| out.0.zoom_by(1.0 / STEP)))).boxed(),
-                Text::new(Self::label(&self.controller)).text_style(small).boxed(),
-                button("+", Box::new(move || zoom_in.1.run(|| zoom_in.0.zoom_by(STEP)))).boxed(),
+                button(
+                    "\u{2212}",
+                    Box::new(move || out.1.run(|| out.0.zoom_by(1.0 / STEP))),
+                )
+                .boxed(),
+                Text::new(Self::label(&self.controller))
+                    .text_style(small)
+                    .boxed(),
+                button(
+                    "+",
+                    Box::new(move || zoom_in.1.run(|| zoom_in.0.zoom_by(STEP))),
+                )
+                .boxed(),
                 button("Fit", Box::new(move || fit.1.run(|| fit.0.reset()))).boxed(),
             ])
     }
@@ -193,7 +223,10 @@ mod tests {
     fn the_levels_of_the_buttons_from_fitted_are_felt_where_they_pass_one() {
         // 100% -> 125% -> 156% -> 195% -> 244%: the first, the second, not the third, and the fourth, which passes 200%.
         let steps = [1.0, 1.25, 1.5625, 1.953125, 2.44140625];
-        let felt: Vec<bool> = steps.windows(2).map(|pair| detent_crossed(pair[0], pair[1])).collect();
+        let felt: Vec<bool> = steps
+            .windows(2)
+            .map(|pair| detent_crossed(pair[0], pair[1]))
+            .collect();
         assert_eq!(felt, [true, true, false, true]);
     }
 
@@ -255,7 +288,12 @@ mod tests {
         let buttons = ButtonZoom::default();
         let redrawn = Rc::new(Cell::new(0));
         let counted = Rc::clone(&redrawn);
-        let _listener = follow_with(&controller, &buttons, || {}, move || counted.set(counted.get() + 1));
+        let _listener = follow_with(
+            &controller,
+            &buttons,
+            || {},
+            move || counted.set(counted.get() + 1),
+        );
         buttons.run(|| controller.zoom_by(1.25));
         controller.zoom_by(1.25);
         assert_eq!(redrawn.get(), 2);
@@ -270,6 +308,10 @@ mod tests {
         buttons.run(|| controller.zoom_by(1.25));
         controller.zoom_by(1.25);
         controller.zoom_by(1.25);
-        assert_eq!(count.get(), 1, "the pinch from 125% to 156% passes 150%, and the next one, to 195%, passes no level");
+        assert_eq!(
+            count.get(),
+            1,
+            "the pinch from 125% to 156% passes 150%, and the next one, to 195%, passes no level"
+        );
     }
 }

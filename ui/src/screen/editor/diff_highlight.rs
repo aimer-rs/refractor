@@ -187,8 +187,16 @@ mod tests {
         let py_lines = vec!["def greet():".to_owned(), "    return 42".to_owned()];
         let py_tokens = highlight_lines(&py_lines, Path::new("app.py"), palette, default_color);
         assert_eq!(py_tokens.len(), 2);
-        assert!(py_tokens[0].iter().any(|t| t.color == palette.keyword));
-        assert!(py_tokens[1].iter().any(|t| t.color == palette.number));
+        assert!(
+            py_tokens[0]
+                .iter()
+                .any(|t| t.color == palette.keyword)
+        );
+        assert!(
+            py_tokens[1]
+                .iter()
+                .any(|t| t.color == palette.number)
+        );
 
         let plain_lines = vec!["just notes".to_owned()];
         let plain_tokens =

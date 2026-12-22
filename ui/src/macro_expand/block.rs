@@ -8,7 +8,10 @@ use aimer::events::element::NamedKey;
 use aimer::input::input::TextHover;
 use aimer::input::{TextArea, TextEditingController};
 use aimer::style::{LayoutSpacing, TextStyle};
-use aimer::{BuildContext, Color, Container, FocusNode, Shortcuts, State, StateView, StatefulWidget, Widget, ZeroSizedBox};
+use aimer::{
+    BuildContext, Color, Container, FocusNode, Shortcuts, State, StateView, StatefulWidget, Widget,
+    ZeroSizedBox,
+};
 use refractor_base::settings::ThemeMode;
 use refractor_docs::doc_comments::indent_px;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
@@ -119,7 +122,8 @@ impl State<ExpansionView> for ExpansionViewState {
                 }
             })
         };
-        let clicked = |names: &Rc<dyn Fn(usize) -> Option<Range<usize>>>, go: &Rc<dyn Fn(Range<usize>)>| {
+        let clicked = |names: &Rc<dyn Fn(usize) -> Option<Range<usize>>>,
+                       go: &Rc<dyn Fn(Range<usize>)>| {
             let (names, go) = (Rc::clone(names), Rc::clone(go));
             move |byte, _| {
                 if let Some(name) = names(byte) {
@@ -149,9 +153,13 @@ impl State<ExpansionView> for ExpansionViewState {
         let (menu, keys) = (this.widget.handle.clone(), this.widget.handle.clone());
         let area = area
             .context_menu_items(move |request| {
-                let name = editor_menu::name_of(&|byte| name_at(byte), request.byte, &request.selection);
+                let name =
+                    editor_menu::name_of(&|byte| name_at(byte), request.byte, &request.selection);
                 let go = Rc::clone(&go);
-                menu.menu(theme, name.map(|name| Box::new(move || go(name.clone())) as Box<dyn Fn()>))
+                menu.menu(
+                    theme,
+                    name.map(|name| Box::new(move || go(name.clone())) as Box<dyn Fn()>),
+                )
             })
             .context_menu_style(context_menu::style(theme))
             // The field would give the keyboard up to no one: it goes back to the file.

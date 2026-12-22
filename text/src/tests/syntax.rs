@@ -295,12 +295,16 @@ fn the_symbols_at_a_byte_are_every_item_that_holds_it_from_the_outermost() {
     );
     assert_eq!(chain("free"), [("fn", "free".to_owned())]);
     assert!(
-        highlighter.symbols_at(&text, ITEMS.len()).is_empty(),
+        highlighter
+            .symbols_at(&text, ITEMS.len())
+            .is_empty(),
         "after the last item"
     );
-    assert!(highlighter
-        .symbols_at(&TextSnapshot::new(), 0)
-        .is_empty());
+    assert!(
+        highlighter
+            .symbols_at(&TextSnapshot::new(), 0)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -426,11 +430,20 @@ fn whether_a_block_is_rendered_is_told_from_its_first_line_alone() {
     assert!(highlighter.is_doc_block_rendered(2));
     highlighter.toggle_doc_block(2);
     assert!(!highlighter.is_doc_block_rendered(2));
-    assert!(highlighter.is_doc_block_rendered(0), "the other block is untouched");
+    assert!(
+        highlighter.is_doc_block_rendered(0),
+        "the other block is untouched"
+    );
     highlighter.toggle_all_doc_blocks();
-    assert!(!highlighter.is_doc_block_rendered(2), "all are shown as written");
+    assert!(
+        !highlighter.is_doc_block_rendered(2),
+        "all are shown as written"
+    );
     let toml = SyntaxHighlighter::toml(SyntaxPalette::dark());
-    assert!(!toml.is_doc_block_rendered(0), "a language with no doc comments renders none");
+    assert!(
+        !toml.is_doc_block_rendered(0),
+        "a language with no doc comments renders none"
+    );
 }
 
 #[test]
@@ -466,13 +479,18 @@ fn a_rendered_block_has_a_bar_at_its_indent_and_a_written_one_has_none() {
 }
 
 #[test]
-fn toggling_doc_block_at_any_line_of_a_block_toggles_its_first_line_and_toggle_all_flips_the_file() {
+fn toggling_doc_block_at_any_line_of_a_block_toggles_its_first_line_and_toggle_all_flips_the_file()
+{
     let source = "//! Crate **docs**.\n\n/// First line.\n/// Second line.\npub struct Point;\n";
     let text = TextSnapshot::from_text(source);
     let highlighter = highlighter();
     assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((true, 0..=0)));
     assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((true, 2..=3)));
-    assert_eq!(highlighter.doc_block_span_at(&text, 3), None, "not the start of a block");
+    assert_eq!(
+        highlighter.doc_block_span_at(&text, 3),
+        None,
+        "not the start of a block"
+    );
 
     // Caret on a non-doc line does nothing.
     assert!(!highlighter.toggle_doc_block_at(&text, 1));
@@ -480,13 +498,22 @@ fn toggling_doc_block_at_any_line_of_a_block_toggles_its_first_line_and_toggle_a
 
     // Caret on the second line of the block (line 3) toggles the block starting at line 2.
     assert!(highlighter.toggle_doc_block_at(&text, 3));
-    assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((false, 2..=3)));
+    assert_eq!(
+        highlighter.doc_block_span_at(&text, 2),
+        Some((false, 2..=3))
+    );
     assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((true, 0..=0)));
 
     // Toggle all flips every block in the file to as-written, then back to rendered.
     assert!(highlighter.toggle_all_doc_blocks());
-    assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((false, 0..=0)));
-    assert_eq!(highlighter.doc_block_span_at(&text, 2), Some((false, 2..=3)));
+    assert_eq!(
+        highlighter.doc_block_span_at(&text, 0),
+        Some((false, 0..=0))
+    );
+    assert_eq!(
+        highlighter.doc_block_span_at(&text, 2),
+        Some((false, 2..=3))
+    );
 
     assert!(highlighter.toggle_all_doc_blocks());
     assert_eq!(highlighter.doc_block_span_at(&text, 0), Some((true, 0..=0)));
@@ -1201,13 +1228,28 @@ fn embedded_languages_in_html_and_svelte_are_highlighted_via_injections() {
     let snapshot = TextSnapshot::from_text(svelte);
     let hl = SyntaxHighlighter::for_language(AppLanguage::Svelte, palette).expect("svelte grammar");
     let ranges = hl.ranges(&snapshot, whole(&snapshot));
-    let color_at = |needle: &str| {
-        style_at(&ranges, offset_of(svelte, needle)).and_then(|style| style.color)
-    };
-    assert_eq!(color_at("script"), Some(palette.property), "HTML/Svelte tag");
-    assert_eq!(color_at("import"), Some(palette.keyword), "TS keyword inside <script>");
-    assert_eq!(color_at("number"), Some(palette.types), "TS type inside <script>");
-    assert_eq!(color_at("42"), Some(palette.number), "TS number inside <script>");
+    let color_at =
+        |needle: &str| style_at(&ranges, offset_of(svelte, needle)).and_then(|style| style.color);
+    assert_eq!(
+        color_at("script"),
+        Some(palette.property),
+        "HTML/Svelte tag"
+    );
+    assert_eq!(
+        color_at("import"),
+        Some(palette.keyword),
+        "TS keyword inside <script>"
+    );
+    assert_eq!(
+        color_at("number"),
+        Some(palette.types),
+        "TS type inside <script>"
+    );
+    assert_eq!(
+        color_at("42"),
+        Some(palette.number),
+        "TS number inside <script>"
+    );
     assert_eq!(
         color_at("\"/learn\""),
         Some(palette.string),
@@ -1216,7 +1258,8 @@ fn embedded_languages_in_html_and_svelte_are_highlighted_via_injections() {
 
     let html = "<style>.btn { color: red; }</style>\n<script>const x = 1;</script>\n";
     let html_snap = TextSnapshot::from_text(html);
-    let html_hl = SyntaxHighlighter::for_language(AppLanguage::Html, palette).expect("html grammar");
+    let html_hl =
+        SyntaxHighlighter::for_language(AppLanguage::Html, palette).expect("html grammar");
     let html_ranges = html_hl.ranges(&html_snap, whole(&html_snap));
     assert_eq!(
         style_at(&html_ranges, offset_of(html, "const")).and_then(|s| s.color),
@@ -1238,15 +1281,10 @@ fn highlight_text_colors_any_arborium_language_and_leaves_plain_text_empty() {
         style_at(&py, 0).and_then(|s| s.color),
         Some(palette.keyword)
     );
-    assert_eq!(
-        style_at(&py, 7).and_then(|s| s.color),
-        Some(palette.number)
-    );
+    assert_eq!(style_at(&py, 7).and_then(|s| s.color), Some(palette.number));
     let md = SyntaxHighlighter::highlight_text(AppLanguage::Markdown, "# Heading\n", palette);
     assert!(!md.is_empty());
-    assert!(
-        SyntaxHighlighter::highlight_text(AppLanguage::PlainText, "hello", palette).is_empty()
-    );
+    assert!(SyntaxHighlighter::highlight_text(AppLanguage::PlainText, "hello", palette).is_empty());
 }
 
 const KEYWORDS: &str = "// const in a comment\npub(crate) const LIMIT: u32 = 3;\nfn constant(mut name: &str) -> Self {\n    let text = \"fn const\";\n    match name { _ => self.go() }\n}\n";
@@ -1261,9 +1299,15 @@ fn a_keyword_is_told_from_a_name_a_comment_and_a_string() {
             .nth(nth)
             .unwrap_or_else(|| panic!("{needle:?} #{nth} is in the text"))
             .0;
-        syntax.keyword_at(&text, at).map(|range| &KEYWORDS[range])
+        syntax
+            .keyword_at(&text, at)
+            .map(|range| &KEYWORDS[range])
     };
-    assert_eq!(keyword("pub", 0), Some("pub"), "the `pub` of a restricted visibility");
+    assert_eq!(
+        keyword("pub", 0),
+        Some("pub"),
+        "the `pub` of a restricted visibility"
+    );
     assert_eq!(keyword("crate", 0), Some("crate"), "the `crate` in it");
     assert_eq!(keyword("const LIMIT", 0), Some("const"));
     assert_eq!(keyword("fn constant", 0), Some("fn"));
@@ -1273,15 +1317,32 @@ fn a_keyword_is_told_from_a_name_a_comment_and_a_string() {
     assert_eq!(keyword("self.go", 0), Some("self"), "the value `self`");
     // The last byte of a keyword is in it, and the byte after it is not.
     let end = KEYWORDS.find("const LIMIT").unwrap() + 4;
-    assert_eq!(syntax.keyword_at(&text, end).map(|range| &KEYWORDS[range]), Some("const"));
-    assert_eq!(syntax.keyword_at(&text, end + 1), None, "the space after it");
+    assert_eq!(
+        syntax
+            .keyword_at(&text, end)
+            .map(|range| &KEYWORDS[range]),
+        Some("const")
+    );
+    assert_eq!(
+        syntax.keyword_at(&text, end + 1),
+        None,
+        "the space after it"
+    );
 
     assert_eq!(keyword("const", 0), None, "a word of a comment");
-    assert_eq!(keyword("constant", 0), None, "a name that begins with a keyword");
+    assert_eq!(
+        keyword("constant", 0),
+        None,
+        "a name that begins with a keyword"
+    );
     // The first `fn const` is the start of `fn constant`; the second is in the string.
     assert_eq!(keyword("fn const", 1), None, "a word of a string");
     assert_eq!(keyword("LIMIT", 0), None, "a name");
-    assert_eq!(keyword("Self", 0), None, "a type, which has a card of its own as a name does");
+    assert_eq!(
+        keyword("Self", 0),
+        None,
+        "a type, which has a card of its own as a name does"
+    );
     assert_eq!(keyword("3", 0), None, "a number");
     assert_eq!(keyword("->", 0), None, "an operator is not a word");
     assert_eq!(keyword("{", 0), None, "a brace");
@@ -1293,13 +1354,32 @@ fn a_keyword_is_found_after_wide_characters_and_in_an_empty_or_unfinished_text()
     let text = TextSnapshot::from_text(source);
     let syntax = highlighter();
     let at = source.rfind("fn").unwrap();
-    assert_eq!(syntax.keyword_at(&text, at), Some(at..at + 2), "a keyword after wide characters");
+    assert_eq!(
+        syntax.keyword_at(&text, at),
+        Some(at..at + 2),
+        "a keyword after wide characters"
+    );
     assert_eq!(syntax.keyword_at(&text, 0), Some(0..3));
-    assert_eq!(syntax.keyword_at(&text, source.len()), None, "the end of the text");
-    assert_eq!(syntax.keyword_at(&text, source.len() + 50), None, "past the end");
-    assert_eq!(syntax.keyword_at(&TextSnapshot::from_text(""), 0), None, "no text");
+    assert_eq!(
+        syntax.keyword_at(&text, source.len()),
+        None,
+        "the end of the text"
+    );
+    assert_eq!(
+        syntax.keyword_at(&text, source.len() + 50),
+        None,
+        "past the end"
+    );
+    assert_eq!(
+        syntax.keyword_at(&TextSnapshot::from_text(""), 0),
+        None,
+        "no text"
+    );
     // A byte inside a wide character is no keyword and does not stop anything.
-    assert_eq!(syntax.keyword_at(&text, source.find('\u{e9}').unwrap() + 1), None);
+    assert_eq!(
+        syntax.keyword_at(&text, source.find('\u{e9}').unwrap() + 1),
+        None
+    );
 }
 
 /// The lines of `source` that an early `return` begins on, counted from zero.
@@ -1332,10 +1412,25 @@ fn a_return_that_is_not_the_last_thing_a_function_does_is_early() {
 
 #[test]
 fn the_last_statement_of_a_function_or_a_closure_is_not_an_early_return() {
-    assert_eq!(early_return_lines("fn a() -> i32 {\n    return 1;\n}\n"), Vec::<usize>::new());
-    assert_eq!(early_return_lines("fn a() -> i32 {\n    return 1\n}\n"), Vec::<usize>::new(), "with no `;`");
-    assert_eq!(early_return_lines("fn a() {\n    return\n}\n"), Vec::<usize>::new(), "with no value");
-    assert_eq!(early_return_lines("fn a() -> i32 {\n    { return 1; }\n}\n"), Vec::<usize>::new(), "in a block that ends it");
+    assert_eq!(
+        early_return_lines("fn a() -> i32 {\n    return 1;\n}\n"),
+        Vec::<usize>::new()
+    );
+    assert_eq!(
+        early_return_lines("fn a() -> i32 {\n    return 1\n}\n"),
+        Vec::<usize>::new(),
+        "with no `;`"
+    );
+    assert_eq!(
+        early_return_lines("fn a() {\n    return\n}\n"),
+        Vec::<usize>::new(),
+        "with no value"
+    );
+    assert_eq!(
+        early_return_lines("fn a() -> i32 {\n    { return 1; }\n}\n"),
+        Vec::<usize>::new(),
+        "in a block that ends it"
+    );
     assert_eq!(
         early_return_lines("fn a() -> i32 {\n    // done\n    return 1; // here\n}\n"),
         Vec::<usize>::new(),
@@ -1343,12 +1438,16 @@ fn the_last_statement_of_a_function_or_a_closure_is_not_an_early_return() {
     );
     // A closure is a function of its own: its `return` ends it, though the function that has it goes on.
     assert_eq!(
-        early_return_lines("fn a() {\n    let f = |y: i32| {\n        return y;\n    };\n    f(1);\n}\n"),
+        early_return_lines(
+            "fn a() {\n    let f = |y: i32| {\n        return y;\n    };\n    f(1);\n}\n"
+        ),
         Vec::<usize>::new()
     );
     // And one that is not the last of the closure is early in the closure.
     assert_eq!(
-        early_return_lines("fn a() {\n    let f = |y: i32| {\n        if y > 0 { return 1; }\n        2\n    };\n}\n"),
+        early_return_lines(
+            "fn a() {\n    let f = |y: i32| {\n        if y > 0 { return 1; }\n        2\n    };\n}\n"
+        ),
         [2]
     );
 }
@@ -1356,7 +1455,9 @@ fn the_last_statement_of_a_function_or_a_closure_is_not_an_early_return() {
 #[test]
 fn a_return_in_a_nested_function_is_judged_by_that_function() {
     assert_eq!(
-        early_return_lines("fn a() -> i32 {\n    fn b() -> i32 {\n        return 2;\n    }\n    b()\n}\n"),
+        early_return_lines(
+            "fn a() -> i32 {\n    fn b() -> i32 {\n        return 2;\n    }\n    b()\n}\n"
+        ),
         Vec::<usize>::new(),
         "it ends `b`, which is not `a`"
     );
@@ -1371,15 +1472,28 @@ fn the_word_return_in_a_string_a_comment_or_a_name_is_not_a_return() {
 #[test]
 fn an_early_return_is_found_in_text_of_any_shape() {
     // CRLF, a multi-byte character before it, no line break at the end, and a text that has none.
-    let crlf = "fn a(x: i32) -> i32 {\r\n    let s = \"caf\u{e9}\"; if x > 0 { return 1; }\r\n    2\r\n}";
+    let crlf =
+        "fn a(x: i32) -> i32 {\r\n    let s = \"caf\u{e9}\"; if x > 0 { return 1; }\r\n    2\r\n}";
     assert_eq!(early_return_lines(crlf), [1]);
     assert_eq!(early_return_lines(""), Vec::<usize>::new());
-    assert_eq!(early_return_lines("return"), Vec::<usize>::new(), "outside a function there is no early");
+    assert_eq!(
+        early_return_lines("return"),
+        Vec::<usize>::new(),
+        "outside a function there is no early"
+    );
     let syntax = highlighter();
     let text = TextSnapshot::from_text("fn a() {}\n");
-    assert!(!syntax.has_early_return(&text, 99), "a line that the text does not have has none");
+    assert!(
+        !syntax.has_early_return(&text, 99),
+        "a line that the text does not have has none"
+    );
     // Two on a line are the one mark of it.
-    assert_eq!(early_return_lines("fn a(x: i32) -> i32 { if x > 0 { return 1; } if x < 0 { return 2; } 3 }"), [0]);
+    assert_eq!(
+        early_return_lines(
+            "fn a(x: i32) -> i32 { if x > 0 { return 1; } if x < 0 { return 2; } 3 }"
+        ),
+        [0]
+    );
 }
 
 #[test]
@@ -1401,10 +1515,19 @@ fn the_question_mark_operator_is_an_early_return_where_it_is_written() {
 #[test]
 fn a_question_mark_is_early_also_at_the_end_of_a_function_and_in_a_closure() {
     // It leaves with the error where it is, whatever follows or does not.
-    assert_eq!(early_return_lines("fn a() -> Option<i32> {\n    f()?\n}\n"), [1]);
-    assert_eq!(early_return_lines("fn a() -> Option<i32> {\n    Some(f()? + g()?)\n}\n"), [1], "two on a line are one mark");
     assert_eq!(
-        early_return_lines("fn a() {\n    let f = || -> Option<i32> {\n        let x = g()?;\n        Some(x)\n    };\n}\n"),
+        early_return_lines("fn a() -> Option<i32> {\n    f()?\n}\n"),
+        [1]
+    );
+    assert_eq!(
+        early_return_lines("fn a() -> Option<i32> {\n    Some(f()? + g()?)\n}\n"),
+        [1],
+        "two on a line are one mark"
+    );
+    assert_eq!(
+        early_return_lines(
+            "fn a() {\n    let f = || -> Option<i32> {\n        let x = g()?;\n        Some(x)\n    };\n}\n"
+        ),
         [2]
     );
 }
@@ -1414,23 +1537,31 @@ fn a_question_mark_in_a_string_a_comment_or_a_type_is_not_one() {
     let source = "fn a(x: &str) -> i32 {\n    let s = \"what?\";\n    // really?\n    /* ok? */\n    let t: Option<i32> = None;\n    x.len() as i32\n}\n";
     assert_eq!(early_return_lines(source), Vec::<usize>::new());
     // `?Sized` is a bound, and not the operator.
-    assert_eq!(early_return_lines("fn a<T: ?Sized>(x: &T) {}\n"), Vec::<usize>::new());
+    assert_eq!(
+        early_return_lines("fn a<T: ?Sized>(x: &T) {}\n"),
+        Vec::<usize>::new()
+    );
 }
 
 #[test]
 fn a_return_and_a_question_mark_on_a_line_are_the_one_mark_of_it() {
     assert_eq!(
-        early_return_lines("fn a() -> Option<i32> {\n    let x = f()?; if x > 1 { return None; }\n    Some(x)\n}\n"),
+        early_return_lines(
+            "fn a() -> Option<i32> {\n    let x = f()?; if x > 1 { return None; }\n    Some(x)\n}\n"
+        ),
         [1]
     );
-    let crlf = "fn a() -> Option<i32> {\r\n    let s = \"caf\u{e9}\"; let x = f()?;\r\n    Some(x)\r\n}";
+    let crlf =
+        "fn a() -> Option<i32> {\r\n    let s = \"caf\u{e9}\"; let x = f()?;\r\n    Some(x)\r\n}";
     assert_eq!(early_return_lines(crlf), [1]);
 }
 
 #[test]
 fn a_question_mark_in_the_arguments_of_a_macro_is_marked_too() {
     assert_eq!(
-        early_return_lines("fn a() -> Option<()> {\n    println!(\"{}\", f()?);\n    Some(())\n}\n"),
+        early_return_lines(
+            "fn a() -> Option<()> {\n    println!(\"{}\", f()?);\n    Some(())\n}\n"
+        ),
         [1]
     );
 }
@@ -1438,14 +1569,22 @@ fn a_question_mark_in_the_arguments_of_a_macro_is_marked_too() {
 #[test]
 fn what_looks_like_a_question_mark_in_a_macro_and_is_not_one_is_not_marked() {
     // A bound in the arguments, and a repetition in the definition of a macro.
-    assert_eq!(early_return_lines("fn a() {\n    declare!(T: ?Sized);\n}\n"), Vec::<usize>::new());
-    assert_eq!(early_return_lines("macro_rules! m {\n    ($($x:expr),*) => { $(f($x);)? };\n}\n"), Vec::<usize>::new());
+    assert_eq!(
+        early_return_lines("fn a() {\n    declare!(T: ?Sized);\n}\n"),
+        Vec::<usize>::new()
+    );
+    assert_eq!(
+        early_return_lines("macro_rules! m {\n    ($($x:expr),*) => { $(f($x);)? };\n}\n"),
+        Vec::<usize>::new()
+    );
 }
 
 /// What is pointed at for the early return on line `line` of `source`, as its text.
 fn early_return_of(source: &str, line: usize) -> Option<&str> {
     let text = TextSnapshot::from_text(source);
-    highlighter().early_return_at(&text, line).map(|range| &source[range])
+    highlighter()
+        .early_return_at(&text, line)
+        .map(|range| &source[range])
 }
 
 #[test]
@@ -1454,7 +1593,11 @@ fn the_early_return_of_a_line_is_the_return_with_its_value_or_the_question_mark(
     assert_eq!(early_return_of(source, 2), Some("return None"));
     assert_eq!(early_return_of(source, 4), Some("?"));
     for line in [0, 1, 3, 5, 6, 99] {
-        assert_eq!(early_return_of(source, line), None, "line {line} leaves nothing early");
+        assert_eq!(
+            early_return_of(source, line),
+            None,
+            "line {line} leaves nothing early"
+        );
     }
     assert_eq!(early_return_of("", 0), None);
 }

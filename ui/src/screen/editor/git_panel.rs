@@ -12,18 +12,19 @@ use aimer::style::{
     BorderSlice, BorderStyle, BoxBorder, BoxDecoration, BoxOutline, LayoutSpacing, TextOverflow,
     TextStyle, Theme,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons,
-    Margin, Padding, ProviderContext, ProviderHandle, Row, ScrollBehavior, Scrollable, SizedBox, Stack, State,
-    StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox, list,
-};
 use aimer::svg::{StaticSvg, SvgDocument};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
+    FontWeight, Icons, Margin, Padding, ProviderContext, ProviderHandle, Row, ScrollBehavior,
+    Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Venus, Widget,
+    ZeroSizedBox, list,
+};
 
+use super::diff_toolbar::{TOOLTIP_PILL_HEIGHT, tooltip_pill, tooltip_pill_width};
 use super::git_conflict_row::GitConflictRow;
 use super::git_section_header::{GitSectionHeader, HeaderCheck};
 use super::git_stash::{StashAction, run_stash_action, save_dirty_documents, submit_stash};
-use super::diff_toolbar::{TOOLTIP_PILL_HEIGHT, tooltip_pill, tooltip_pill_width};
 use super::git_stash_row::{GitStashRow, StashTip};
 use super::git_tree_row::GitTreeRow;
 use crate::components::frame_watch::{Frame, FrameWatch};
@@ -37,8 +38,7 @@ use crate::theme::CodeTheme;
 use refractor_git::{self as git, Change, CommitSummary, GitPrompt, StashEntry};
 use refractor_workspace::notifications::{Level, NotificationId};
 use refractor_workspace::workspace::{
-    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status,
-    update_loading,
+    Workspace, begin_loading, finish_loading, refresh_git_panel, refresh_status, update_loading,
 };
 
 const FIELD_HEIGHT: u32 = 32;
@@ -167,7 +167,13 @@ impl State<GitPanel> for GitPanelState {
         let sections = sections(
             this,
             &prompt,
-            Sections { conflicts: &conflicts, changes: &entries, stashes, selected_count, all_selected },
+            Sections {
+                conflicts: &conflicts,
+                changes: &entries,
+                stashes,
+                selected_count,
+                all_selected,
+            },
             &store,
             theme,
         );
@@ -318,7 +324,9 @@ impl State<GitPanel> for GitPanelState {
         Column::new().children(list![
             Expanded::new().child(FrameWatch::new(
                 Rc::clone(&this.sections_frame),
-                Stack::new().add_child(sections).add_child(stash_tip(&this, theme)),
+                Stack::new()
+                    .add_child(sections)
+                    .add_child(stash_tip(&this, theme)),
             )),
             rule::horizontal(theme.divider),
             commit_section.boxed(),
@@ -329,9 +337,18 @@ impl State<GitPanel> for GitPanelState {
 /// What the commit section says while a merge waits for its commit: what is left, or that the commit ends it.
 fn merge_line(unresolved: usize, theme: CodeTheme) -> impl Widget {
     let (label, color) = match unresolved {
-        0 => ("Merging: the commit records both parents".to_owned(), theme.marker),
-        1 => ("Merging: 1 file still has conflicts".to_owned(), theme.warning),
-        n => (format!("Merging: {n} files still have conflicts"), theme.warning),
+        0 => (
+            "Merging: the commit records both parents".to_owned(),
+            theme.marker,
+        ),
+        1 => (
+            "Merging: 1 file still has conflicts".to_owned(),
+            theme.warning,
+        ),
+        n => (
+            format!("Merging: {n} files still have conflicts"),
+            theme.warning,
+        ),
     };
     Padding::new()
         .padding(LayoutSpacing::horizontal(2))
@@ -426,8 +443,11 @@ fn submit_commit(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Workspace>, and_
     // A merge is committed as a merge: the index as the merge left it, with both parents. The files
     // selected are added to it, so none need be.
     let merging = prompt.merge().is_some();
-    let commit: fn(&Path, &[PathBuf], &str) -> Result<String, String> =
-        if merging { git::commit_merge } else { git::commit };
+    let commit: fn(&Path, &[PathBuf], &str) -> Result<String, String> = if merging {
+        git::commit_merge
+    } else {
+        git::commit
+    };
     let files: Vec<PathBuf> = prompt.selected_files();
     if files.is_empty() && !merging {
         prompt.set_error(Some("Select at least one file".to_owned()));
@@ -632,7 +652,9 @@ fn sections(
                 "conflicts",
                 format!("Conflicts ({})", listed.conflicts.len()),
                 this.conflicts_open,
-                Rc::new(move || this.set_state(|state| state.conflicts_open = !state.conflicts_open)),
+                Rc::new(move || {
+                    this.set_state(|state| state.conflicts_open = !state.conflicts_open)
+                }),
             )
             .boxed(),
         );
@@ -655,7 +677,10 @@ fn sections(
             this.changes_open,
             Rc::new(move || this.set_state(|state| state.changes_open = !state.changes_open)),
         )
-        .check(HeaderCheck { all: listed.all_selected, on_press: select_all })
+        .check(HeaderCheck {
+            all: listed.all_selected,
+            on_press: select_all,
+        })
         .boxed(),
     );
     if this.changes_open {
@@ -727,7 +752,12 @@ fn stash_tip(this: &GitPanelState, theme: CodeTheme) -> AnyWidget {
     let width = tooltip_pill_width(label, hint) as f32;
     let (left, top) = tip.place(sections, (width, TOOLTIP_PILL_HEIGHT as f32));
     Container::new()
-        .padding(pad(top.round().max(0.0) as u32, 0, 0, left.round().max(0.0) as u32))
+        .padding(pad(
+            top.round().max(0.0) as u32,
+            0,
+            0,
+            left.round().max(0.0) as u32,
+        ))
         .child(tooltip_pill(label, hint, theme))
         .boxed()
 }

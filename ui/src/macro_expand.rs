@@ -68,15 +68,23 @@ impl MacroExpander {
 
     pub const NO_MACRO: &'static str = "There is no macro here";
     pub const NOTHING: &'static str = "rust-analyzer has nothing to expand here";
-    pub const NOTHING_OF_DERIVE: &'static str = "rust-analyzer does not expand the standard derives, such as Debug";
+    pub const NOTHING_OF_DERIVE: &'static str =
+        "rust-analyzer does not expand the standard derives, such as Debug";
     pub const NOT_READY: &'static str = "rust-analyzer is not ready to expand this";
     pub const NO_DEFINITION: &'static str = "Nothing says where this is defined";
-    pub const SEVERAL: &'static str = "Several things are called this, and the expansion does not say which";
-    pub const NOT_OF_DERIVE: &'static str = "A derive adds to its item, so it cannot be replaced by what it expands to";
+    pub const SEVERAL: &'static str =
+        "Several things are called this, and the expansion does not say which";
+    pub const NOT_OF_DERIVE: &'static str =
+        "A derive adds to its item, so it cannot be replaced by what it expands to";
     pub const READ_ONLY: &'static str = "The file is read-only";
 
     /// Gives the expander the file it is for. `say` tells the user why something asked for is not shown.
-    pub fn attach(self: &Rc<Self>, document: Rc<Document>, lsp: Lsp, say: Rc<dyn Fn(&'static str)>) {
+    pub fn attach(
+        self: &Rc<Self>,
+        document: Rc<Document>,
+        lsp: Lsp,
+        say: Rc<dyn Fn(&'static str)>,
+    ) {
         *self.context.borrow_mut() = Some(Context { document, lsp, say });
     }
 
@@ -122,11 +130,15 @@ impl MacroExpander {
             };
             match said {
                 Ok(parts) => {
-                    shown.expansions.show(&text, syntax, site.head.start, &parts);
+                    shown
+                        .expansions
+                        .show(&text, syntax, site.head.start, &parts);
                     Self::let_go_of_hidden(&shown, &text, syntax);
                     this.changed.fire();
                 }
-                Err(Expanded::Nothing) if site.kind == MacroKind::Derive => say(Self::NOTHING_OF_DERIVE),
+                Err(Expanded::Nothing) if site.kind == MacroKind::Derive => {
+                    say(Self::NOTHING_OF_DERIVE)
+                }
                 Err(Expanded::Nothing) => say(Self::NOTHING),
                 Err(_) => say(Self::NOT_READY),
             }
@@ -148,7 +160,10 @@ impl MacroExpander {
         let Some(Context { document, .. }) = self.context.borrow().clone() else {
             return;
         };
-        if document.expansions.hide(&document.controller.snapshot(), anchor) {
+        if document
+            .expansions
+            .hide(&document.controller.snapshot(), anchor)
+        {
             self.changed.fire();
         }
         document.focus.request_focus();
@@ -168,7 +183,10 @@ impl MacroExpander {
             return;
         };
         let text = document.controller.snapshot();
-        let Some(site) = syntax.macro_at(&text, anchor).filter(|site| site.head.start == anchor) else {
+        let Some(site) = syntax
+            .macro_at(&text, anchor)
+            .filter(|site| site.head.start == anchor)
+        else {
             say(Self::NO_MACRO);
             return;
         };
@@ -178,7 +196,8 @@ impl MacroExpander {
         }
         let (this, shown) = (Rc::downgrade(self), Rc::clone(&document));
         lsp.expand_macros(&document.path, &site.asks, move |said| {
-            let (Some(this), Some(syntax)) = (this.upgrade(), Self::unchanged(&shown, &text)) else {
+            let (Some(this), Some(syntax)) = (this.upgrade(), Self::unchanged(&shown, &text))
+            else {
                 return;
             };
             let parts = match said {
@@ -246,12 +265,15 @@ impl MacroExpander {
             };
             let (this, shown, asked) = (Rc::downgrade(self), Rc::clone(&document), text.clone());
             lsp.expand_macros(&document.path, &site.asks, move |said| {
-                let (Some(this), Some(syntax)) = (this.upgrade(), Self::unchanged(&shown, &asked)) else {
+                let (Some(this), Some(syntax)) = (this.upgrade(), Self::unchanged(&shown, &asked))
+                else {
                     return;
                 };
                 let before = shown.expansions.blocks(&asked, syntax);
                 match said {
-                    Ok(parts) => shown.expansions.show(&asked, syntax, anchor, &parts),
+                    Ok(parts) => shown
+                        .expansions
+                        .show(&asked, syntax, anchor, &parts),
                     Err(Expanded::Nothing) => {
                         shown.expansions.hide(&asked, anchor);
                     }
@@ -273,9 +295,13 @@ impl MacroExpander {
                 .expansions
                 .blocks(text, syntax)
                 .iter()
-                .any(|block| block.lines.start <= selection.start && selection.end <= block.lines.end);
+                .any(|block| {
+                    block.lines.start <= selection.start && selection.end <= block.lines.end
+                });
         if hidden {
-            document.controller.select_bytes(selection.start, selection.start);
+            document
+                .controller
+                .select_bytes(selection.start, selection.start);
         }
     }
 
@@ -308,14 +334,24 @@ impl MacroExpander {
                 }
                 return embeds;
             }
-            let covered: Vec<Range<usize>> = blocks.iter().map(|block| block.lines.clone()).collect();
+            let covered: Vec<Range<usize>> = blocks
+                .iter()
+                .map(|block| block.lines.clone())
+                .collect();
             leave_out_covered(&mut embeds, &covered);
             // Two macros that give the same are two blocks.
             let mut seen: HashMap<u64, u64> = HashMap::new();
             let mut live: HashMap<u64, Rc<Cell<usize>>> = HashMap::new();
             for block in blocks {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                (&block.title, &block.code, block.indent, code_size, mode == ThemeMode::Dark).hash(&mut hasher);
+                (
+                    &block.title,
+                    &block.code,
+                    block.indent,
+                    code_size,
+                    mode == ThemeMode::Dark,
+                )
+                    .hash(&mut hasher);
                 let occurrence = seen
                     .entry(hasher.finish())
                     .and_modify(|count| *count += 1)
@@ -331,7 +367,11 @@ impl MacroExpander {
                 if block.lines.start > window.end || block.lines.end < window.start {
                     continue;
                 }
-                let style = BlockStyle { mode, code_size, indent: block.indent };
+                let style = BlockStyle {
+                    mode,
+                    code_size,
+                    indent: block.indent,
+                };
                 let handle = BlockHandle {
                     host: host.clone(),
                     anchor,

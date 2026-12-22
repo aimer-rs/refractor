@@ -3,13 +3,13 @@
 //! Both hang from a place in the text, are kept inside the field, look as one family, and are drawn again when what they show
 //! changes. That is said here once; what each shows, and when, is its own.
 
-use std::rc::Rc;
 use aimer::time::{Duration, Instant};
+use std::rc::Rc;
 
-use aimer::{BuildContext, StateUpdater};
 use aimer::animation::curves;
 use aimer::modal::ModalAnimation;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing};
+use aimer::{BuildContext, StateUpdater};
 
 use crate::theme::CodeTheme;
 
@@ -205,8 +205,10 @@ impl OverlayTransition {
         let raw = if duration.is_zero() {
             1.0
         } else {
-            (now.saturating_duration_since(start).as_secs_f32() / duration.as_secs_f32())
-                .clamp(0.0, 1.0)
+            (now.saturating_duration_since(start)
+                .as_secs_f32()
+                / duration.as_secs_f32())
+            .clamp(0.0, 1.0)
         };
         let eased = if entering {
             ease_out_cubic(raw)

@@ -1,7 +1,7 @@
 use super::completion_caret::CompletionCaret;
 use super::context_menu::{EditorMenu, show_target_menu};
-use super::feature_marker::FeatureMarkers;
 use super::definition::{find_definition, go_to_definition_or_usages};
+use super::feature_marker::FeatureMarkers;
 use super::gutter_cache::{GutterCache, LineMark};
 use super::hover_card::HoverCard;
 use super::linked_error;
@@ -17,9 +17,9 @@ use crate::hints::{HintColors, Hints};
 use crate::hover::{self, HoverCell};
 use crate::indent_guides::{Block, GuideStyle, IndentGuides};
 use crate::macro_expand::{Links, MacroExpander};
+use crate::pane_answers::PaneAnswers;
 use crate::problem_lines::{LineColors, ProblemLines};
 use crate::rename::RenamePrompt;
-use crate::pane_answers::PaneAnswers;
 use crate::semantic::Semantic;
 use crate::theme::CodeTheme;
 use crate::usages::{LinkColors, Taken, Usages};
@@ -47,8 +47,8 @@ use refractor_text::find::{highlight_occurrences, occurrence_query};
 use refractor_text::line_comment::LineComment;
 use refractor_text::param_hint::ParamHintCell;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
-use refractor_workspace::test_run::{TestSpot, run_test};
 use refractor_workspace::notifications::Level;
+use refractor_workspace::test_run::{TestSpot, run_test};
 use refractor_workspace::workspace::{Workspace, notifier};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1349,8 +1349,16 @@ fn gutter_markers(
     let cpu_scene = is_rust.then(|| tinted(Icons::CPU, theme.marker).scene().clone());
     // A `return` or a `?` that leaves before the end: a press points it out on its line, as a jump points out where it
     // landed. It is quiet, as what only says something is.
-    let exit_scene = is_rust.then(|| tinted(Icons::CORNER_LEFT_UP, theme.muted).scene().clone());
-    let test_scene = is_rust.then(|| tinted(Icons::PLAY, theme.marker).scene().clone());
+    let exit_scene = is_rust.then(|| {
+        tinted(Icons::CORNER_LEFT_UP, theme.muted)
+            .scene()
+            .clone()
+    });
+    let test_scene = is_rust.then(|| {
+        tinted(Icons::PLAY, theme.marker)
+            .scene()
+            .clone()
+    });
     let macros = is_rust.then(|| {
         MacroMarkers::new(
             Rc::clone(&this.document),
@@ -1432,7 +1440,11 @@ fn gutter_markers(
                 Some(GutterMarker::new(test_scene.clone()?, move || {
                     let (path, name) = (document.path.clone(), Rc::clone(&name));
                     let run = Rc::new(move |runner| {
-                        let spot = TestSpot { line, module, name: name.to_string() };
+                        let spot = TestSpot {
+                            line,
+                            module,
+                            name: name.to_string(),
+                        };
                         run_test(&store, runner, &path, spot);
                     });
                     // The runner of the settings is read at the press, so a change of it needs nothing drawn again.

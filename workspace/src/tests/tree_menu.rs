@@ -110,8 +110,14 @@ fn the_labels_name_finder_on_a_mac_and_explorer_elsewhere() {
     assert_eq!(Action::CopyPath.label(true), "Copy Path");
     assert_eq!(Action::ShowInFileManager.label(true), "Show in Finder");
     assert_eq!(Action::ShowInFileManager.label(false), "Show in Explorer");
-    assert_eq!(Action::SearchInFolder.label(true), "Search in Folder\u{2026}");
-    assert_eq!(Action::SearchInFolder.label(false), "Search in Folder\u{2026}");
+    assert_eq!(
+        Action::SearchInFolder.label(true),
+        "Search in Folder\u{2026}"
+    );
+    assert_eq!(
+        Action::SearchInFolder.label(false),
+        "Search in Folder\u{2026}"
+    );
     assert_eq!(Action::Rename.label(true), "Rename\u{2026}");
     assert_eq!(Action::Delete.label(true), "Delete");
 }
@@ -124,7 +130,10 @@ fn every_chord_parses_and_every_row_that_has_keys_has_a_hint_for_both_platforms(
         }
         if action == Action::SearchInFolder {
             // The search has its own gesture, and the row has no keys to hint.
-            assert_eq!((action.chord(), action.hint(true), action.hint(false)), (None, None, None));
+            assert_eq!(
+                (action.chord(), action.hint(true), action.hint(false)),
+                (None, None, None)
+            );
             continue;
         }
         assert!(
@@ -197,8 +206,14 @@ fn showing_the_ignored_files_is_always_possible_and_is_named_hiding_them_once_sh
     }
     for mac in [true, false] {
         assert_eq!(Action::ShowIgnored.label(mac), "Show Ignored Files");
-        assert_eq!(Action::ShowIgnored.label_for(mac, false), "Show Ignored Files");
-        assert_eq!(Action::ShowIgnored.label_for(mac, true), "Hide Ignored Files");
+        assert_eq!(
+            Action::ShowIgnored.label_for(mac, false),
+            "Show Ignored Files"
+        );
+        assert_eq!(
+            Action::ShowIgnored.label_for(mac, true),
+            "Hide Ignored Files"
+        );
         assert_eq!(
             Action::Delete.label_for(mac, true),
             Action::Delete.label(mac),
@@ -212,7 +227,10 @@ fn showing_the_ignored_files_is_always_possible_and_is_named_hiding_them_once_sh
 
 #[test]
 fn no_two_rows_are_bound_to_the_same_chord() {
-    let mut chords: Vec<&str> = Action::ALL.into_iter().filter_map(Action::chord).collect();
+    let mut chords: Vec<&str> = Action::ALL
+        .into_iter()
+        .filter_map(Action::chord)
+        .collect();
     let count = chords.len();
     chords.sort_unstable();
     chords.dedup();

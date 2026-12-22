@@ -128,7 +128,10 @@ impl Call {
 
     /// Whether `before_word` ends inside the brackets of an attribute, `#[` or `#![`.
     fn is_in_attribute(before_word: &str) -> bool {
-        let Some(open) = before_word.rfind("#[").max(before_word.rfind("#![")) else {
+        let Some(open) = before_word
+            .rfind("#[")
+            .max(before_word.rfind("#!["))
+        else {
             return false;
         };
         let mut depth = 0usize;

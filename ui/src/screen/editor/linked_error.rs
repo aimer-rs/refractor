@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use aimer::input::input::{GutterMarker, GutterRule, LineLabel};
 use aimer::input::{ControllerListener, TextEditingController};
-use aimer::{Color, Icons};
 use aimer::svg::StaticSvg;
+use aimer::{Color, Icons};
 
 use crate::components::marker::tinted;
 use crate::fonts;
@@ -77,7 +77,10 @@ impl Notes {
 
     /// The note of line `line`, counted from zero.
     pub(super) fn of_line(&self, line: usize) -> Option<Rc<LineLabel>> {
-        let at = self.notes.binary_search_by_key(&line, |(line, _)| *line).ok()?;
+        let at = self
+            .notes
+            .binary_search_by_key(&line, |(line, _)| *line)
+            .ok()?;
         Some(Rc::clone(&self.notes[at].1))
     }
 }
@@ -148,13 +151,18 @@ fn rule_between(places: RangeInclusive<usize>, line: usize, color: Color) -> Opt
 /// The mark of line `line`, if a place of what is shown starts on it. Pressing it does nothing.
 pub(super) fn mark(lines: &ProblemLines, line: usize, theme: CodeTheme) -> Option<GutterMarker> {
     let (icon, color) = look(&*in_gutter(lines)?, line, theme)?;
-    Some(GutterMarker::new(tinted(icon, color).scene().clone(), || {}))
+    Some(GutterMarker::new(
+        tinted(icon, color).scene().clone(),
+        || {},
+    ))
 }
 
 /// The picture and the color of the mark of line `line`: those of the stage that starts on it, the one where the problem is if
 /// it is among them and else the first; and for a line that has only advice, gold sparkles.
 fn look(shown: &Shown, line: usize, theme: CodeTheme) -> Option<(&'static StaticSvg, Color)> {
-    let mut here = shown.stages().filter(|place| place.line == line);
+    let mut here = shown
+        .stages()
+        .filter(|place| place.line == line);
     let Some(first) = here.next() else {
         return shown
             .places
@@ -163,7 +171,10 @@ fn look(shown: &Shown, line: usize, theme: CodeTheme) -> Option<(&'static Static
             .then_some((Icons::SPARKLES, theme.advice));
     };
     let place = here.find(|place| place.origin).unwrap_or(first);
-    Some((icon_of(place.kind, place.origin), color_of(place, shown.weight, theme)))
+    Some((
+        icon_of(place.kind, place.origin),
+        color_of(place, shown.weight, theme),
+    ))
 }
 
 #[cfg(test)]
@@ -174,19 +185,38 @@ mod tests {
     #[test]
     fn the_rule_starts_at_the_first_place_goes_through_to_the_last_and_ends_there() {
         let red = Color::Rgb(242, 78, 78);
-        let rules: Vec<_> = (35..=43).map(|line| rule_between(36..=42, line, red)).collect();
+        let rules: Vec<_> = (35..=43)
+            .map(|line| rule_between(36..=42, line, red))
+            .collect();
         let through = Some(GutterRule::through(red));
         assert_eq!(
             rules,
-            [None, Some(GutterRule::starting(red)), through, through, through, through, through, Some(GutterRule::ending(red)), None]
+            [
+                None,
+                Some(GutterRule::starting(red)),
+                through,
+                through,
+                through,
+                through,
+                through,
+                Some(GutterRule::ending(red)),
+                None
+            ]
         );
-        assert_eq!(rule_between(36..=36, 36, red), None, "one line has nothing to join");
+        assert_eq!(
+            rule_between(36..=36, 36, red),
+            None,
+            "one line has nothing to join"
+        );
     }
 
     #[test]
     fn a_binding_is_marked_with_a_box_and_a_move_with_arrows_going_forward() {
         assert!(std::ptr::eq(icon_of(PlaceKind::Binding, false), Icons::BOX));
-        assert!(std::ptr::eq(icon_of(PlaceKind::Move, false), Icons::FAST_FORWARD));
+        assert!(std::ptr::eq(
+            icon_of(PlaceKind::Move, false),
+            Icons::FAST_FORWARD
+        ));
     }
 
     #[test]
@@ -212,14 +242,27 @@ mod tests {
         assert!(std::ptr::eq(icon, Icons::SPARKLES));
         assert_eq!(color, theme.advice, "gold, which no stage is");
         let (icon, _) = look(&shown, 3, theme).expect("marked");
-        assert!(std::ptr::eq(icon, Icons::BOX), "the stage is what the line is marked for");
+        assert!(
+            std::ptr::eq(icon, Icons::BOX),
+            "the stage is what the line is marked for"
+        );
         assert!(look(&shown, 2, theme).is_none());
     }
 
     #[test]
     fn each_thing_a_place_does_has_a_mark_of_its_own() {
         use PlaceKind::*;
-        let kinds = [MutableBorrow, SharedBorrow, Borrow, Binding, Move, Assign, Use, Requirement, End];
+        let kinds = [
+            MutableBorrow,
+            SharedBorrow,
+            Borrow,
+            Binding,
+            Move,
+            Assign,
+            Use,
+            Requirement,
+            End,
+        ];
         let mut icons: Vec<*const StaticSvg> = kinds
             .iter()
             .flat_map(|&kind| [icon_of(kind, true), icon_of(kind, false)])
@@ -228,6 +271,10 @@ mod tests {
             .collect();
         icons.sort();
         icons.dedup();
-        assert_eq!(icons.len(), kinds.len() + 2, "the same for the error and a linked place, but for what is neither");
+        assert_eq!(
+            icons.len(),
+            kinds.len() + 2,
+            "the same for the error and a linked place, but for what is neither"
+        );
     }
 }

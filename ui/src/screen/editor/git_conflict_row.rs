@@ -7,11 +7,11 @@ use std::rc::Rc;
 
 use aimer::input::button::Button;
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Color, Expanded, Icons, Key, Row as Line, ProviderContext, ProviderHandle,
-    StatelessWidget, Widget, list,
-};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Color, Expanded, Icons, Key, ProviderContext, ProviderHandle,
+    Row as Line, StatelessWidget, Widget, list,
+};
 
 use refractor_git::GitPrompt;
 use refractor_workspace::workspace::Workspace;
@@ -70,7 +70,11 @@ impl StatelessWidget for GitConflictRow {
             .no_decor()
             .on_press(move || {
                 // The resolver's diff steps through all the changes, as from a row of Changes.
-                let files: Vec<_> = prompt.files().into_iter().map(|entry| entry.file).collect();
+                let files: Vec<_> = prompt
+                    .files()
+                    .into_iter()
+                    .map(|entry| entry.file)
+                    .collect();
                 store.update(|space| space.open_working_tree_diff(&path, files.clone()));
             })
             .build(move |state| {

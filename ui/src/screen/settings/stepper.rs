@@ -5,8 +5,10 @@ use crate::theme::CodeTheme;
 use aimer::decoration::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, Decoration};
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{BoxAlignment, BuildContext, Color, Container, Icons, Row, SizedBox, StatelessWidget, Widget};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Color, Container, Icons, Row, SizedBox, StatelessWidget, Widget,
+};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 

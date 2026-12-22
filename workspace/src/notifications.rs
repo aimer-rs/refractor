@@ -112,7 +112,10 @@ impl Notifications {
     /// Says more of what is going on, in the same notification. Nothing for one that is over or gone.
     pub fn update(&mut self, id: NotificationId, message: impl Into<String>) {
         let message = message.into();
-        if let Some(item) = self.get_mut(id).filter(|item| item.loading && item.message != message) {
+        if let Some(item) = self
+            .get_mut(id)
+            .filter(|item| item.loading && item.message != message)
+        {
             item.message = message;
         }
     }
@@ -120,8 +123,13 @@ impl Notifications {
     /// Says how far what is going on is, as a fraction that is kept between 0 and 1; `None`, or what is not a number, says that it is
     /// not known. Nothing for one that is over or gone.
     pub fn set_progress(&mut self, id: NotificationId, progress: Option<f32>) {
-        let progress = progress.filter(|fraction| fraction.is_finite()).map(|fraction| fraction.clamp(0.0, 1.0));
-        if let Some(item) = self.get_mut(id).filter(|item| item.loading && item.progress != progress) {
+        let progress = progress
+            .filter(|fraction| fraction.is_finite())
+            .map(|fraction| fraction.clamp(0.0, 1.0));
+        if let Some(item) = self
+            .get_mut(id)
+            .filter(|item| item.loading && item.progress != progress)
+        {
             item.progress = progress;
         }
     }
@@ -170,7 +178,10 @@ impl Notifications {
 
     /// How many have not been seen in the center.
     pub fn unread_count(&self) -> usize {
-        self.items.iter().filter(|item| item.unread).count()
+        self.items
+            .iter()
+            .filter(|item| item.unread)
+            .count()
     }
 
     /// All of them, the oldest first.
@@ -193,7 +204,10 @@ impl Notifications {
 
     fn get_mut(&mut self, id: NotificationId) -> Option<&mut Notification> {
         // Looked for before the list is made one's own, so that what does not change copies nothing.
-        let at = self.items.iter().position(|item| item.id == id)?;
+        let at = self
+            .items
+            .iter()
+            .position(|item| item.id == id)?;
         Rc::make_mut(&mut self.items).get_mut(at)
     }
 

@@ -13,11 +13,11 @@ use aimer::{
     PointerKey, Rebuildable, ResolvedSize, Size, SizedBox, Vec2d, VisitorElement, Widget,
 };
 
-use refractor_text::diff::{PaneRow, UnifiedRow};
-use refractor_workspace::workspace::diff::DiffViewMode;
 use crate::screen::editor::diff_canvas::{
     CODE_PAD_LEFT, DiffRenderData, MONO_ADVANCE_RATIO, SIDE_GUTTER_WIDTH, UNIFIED_GUTTER_WIDTH,
 };
+use refractor_text::diff::{PaneRow, UnifiedRow};
+use refractor_workspace::workspace::diff::DiffViewMode;
 
 /// Which code column a [`DiffSelection`] belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,13 +60,19 @@ impl DiffSelection {
 
     /// Extracts the selected UTF-8 text from `data`, joining lines with `\n`.
     pub fn extract_text(self, data: &DiffRenderData) -> String {
-        self.text_of(pane_row_count(data, self.side), |row| row_text(data, self.side, row))
+        self.text_of(pane_row_count(data, self.side), |row| {
+            row_text(data, self.side, row)
+        })
     }
 
     /// Extracts the selected text of a pane of `row_count` rows whose row `row` reads
     /// `row_text(row)` (`None` for a row with no text, which is skipped), joining lines with `\n`.
     /// Only the selected rows are read.
-    pub fn text_of<'a>(self, row_count: usize, row_text: impl Fn(usize) -> Option<&'a str>) -> String {
+    pub fn text_of<'a>(
+        self,
+        row_count: usize,
+        row_text: impl Fn(usize) -> Option<&'a str>,
+    ) -> String {
         if self.is_empty() {
             return String::new();
         }
@@ -184,11 +190,21 @@ impl DiffSelection {
 pub trait PointerHit {
     /// Hit-tests viewport-local `local` in a viewport `viewport` large. When `constrain_side` is
     /// `Some(side)`, the point is taken in that side's code (used while drag-selecting).
-    fn hit_test(&self, local: Vec2d, viewport: ResolvedSize, constrain_side: Option<DiffSide>) -> HitTarget;
+    fn hit_test(
+        &self,
+        local: Vec2d,
+        viewport: ResolvedSize,
+        constrain_side: Option<DiffSide>,
+    ) -> HitTarget;
 }
 
 impl PointerHit for HitContext {
-    fn hit_test(&self, local: Vec2d, viewport: ResolvedSize, constrain_side: Option<DiffSide>) -> HitTarget {
+    fn hit_test(
+        &self,
+        local: Vec2d,
+        viewport: ResolvedSize,
+        constrain_side: Option<DiffSide>,
+    ) -> HitTarget {
         HitContext::hit_test(self, local, viewport, constrain_side)
     }
 }
@@ -306,7 +322,8 @@ impl HitContext {
                     },
                     _ => {
                         let line = row_text(&self.data, DiffSide::Unified, row_idx).unwrap_or("");
-                        let rel_x = local.x - (UNIFIED_GUTTER_WIDTH + CODE_PAD_LEFT - self.left_scroll_x);
+                        let rel_x =
+                            local.x - (UNIFIED_GUTTER_WIDTH + CODE_PAD_LEFT - self.left_scroll_x);
                         let byte = byte_at_x(line, rel_x, char_w);
                         HitTarget::Code {
                             side: DiffSide::Unified,
@@ -323,20 +340,32 @@ impl HitContext {
 pub fn row_text(data: &DiffRenderData, side: DiffSide, row: usize) -> Option<&str> {
     match side {
         DiffSide::Left => match *data.side_by_side.left_rows.get(row)? {
-            PaneRow::Line(idx) => data.diff.left_lines.get(idx).map(String::as_str),
+            PaneRow::Line(idx) => data
+                .diff
+                .left_lines
+                .get(idx)
+                .map(String::as_str),
             PaneRow::Collapsed { .. } => None,
         },
         DiffSide::Right => match *data.side_by_side.right_rows.get(row)? {
-            PaneRow::Line(idx) => data.diff.right_lines.get(idx).map(String::as_str),
+            PaneRow::Line(idx) => data
+                .diff
+                .right_lines
+                .get(idx)
+                .map(String::as_str),
             PaneRow::Collapsed { .. } => None,
         },
         DiffSide::Unified => match *data.unified.rows.get(row)? {
-            UnifiedRow::Context { right_line, .. } | UnifiedRow::Added { right_line, .. } => {
-                data.diff.right_lines.get(right_line).map(String::as_str)
-            }
-            UnifiedRow::Deleted { left_line, .. } => {
-                data.diff.left_lines.get(left_line).map(String::as_str)
-            }
+            UnifiedRow::Context { right_line, .. } | UnifiedRow::Added { right_line, .. } => data
+                .diff
+                .right_lines
+                .get(right_line)
+                .map(String::as_str),
+            UnifiedRow::Deleted { left_line, .. } => data
+                .diff
+                .left_lines
+                .get(left_line)
+                .map(String::as_str),
             UnifiedRow::Collapsed { .. } => None,
         },
     }
@@ -388,7 +417,10 @@ pub fn word_range_at(line: &str, byte: usize) -> Range<usize> {
     }
     let clamped = clamp_char_boundary(line, byte);
     let target_byte = if clamped == line.len() {
-        line.char_indices().next_back().map(|(i, _)| i).unwrap_or(0)
+        line.char_indices()
+            .next_back()
+            .map(|(i, _)| i)
+            .unwrap_or(0)
     } else {
         clamped
     };
@@ -561,7 +593,10 @@ impl EventElement for RawDiffPointerLayer {
                 else {
                     return EventResult::ignored();
                 };
-                if info.pos.x < rx || info.pos.x > rx + rw || info.pos.y < ry || info.pos.y > ry + rh
+                if info.pos.x < rx
+                    || info.pos.x > rx + rw
+                    || info.pos.y < ry
+                    || info.pos.y > ry + rh
                 {
                     return EventResult::ignored();
                 }
@@ -779,14 +814,21 @@ mod tests {
         let stretched = DiffSelection::pressed(DiffSide::Left, at(5, 2), 1, true, Some(caret), "x");
         assert_eq!((stretched.anchor, stretched.focus), (at(3, 6), at(5, 2)));
 
-        let elsewhere = DiffSelection::pressed(DiffSide::Right, at(5, 2), 1, true, Some(caret), "x");
-        assert_eq!((elsewhere.anchor, elsewhere.focus), (at(5, 2), at(5, 2)), "shift on the other side starts anew");
+        let elsewhere =
+            DiffSelection::pressed(DiffSide::Right, at(5, 2), 1, true, Some(caret), "x");
+        assert_eq!(
+            (elsewhere.anchor, elsewhere.focus),
+            (at(5, 2), at(5, 2)),
+            "shift on the other side starts anew"
+        );
     }
 
     #[test]
     fn a_drag_moves_the_focus_on_its_own_side_only() {
         let caret = DiffSelection::pressed(DiffSide::Left, at(1, 2), 1, false, None, "abcd");
-        let dragged = caret.dragged(DiffSide::Left, at(4, 0)).expect("same side");
+        let dragged = caret
+            .dragged(DiffSide::Left, at(4, 0))
+            .expect("same side");
         assert_eq!((dragged.anchor, dragged.focus), (at(1, 2), at(4, 0)));
         assert_eq!(caret.dragged(DiffSide::Right, at(4, 0)), None);
     }
@@ -799,7 +841,11 @@ mod tests {
             read.borrow_mut().push(row);
             (row != 2).then(|| rows[row])
         };
-        let sel = DiffSelection { side: DiffSide::Left, anchor: at(3, 3), focus: at(1, 1) };
+        let sel = DiffSelection {
+            side: DiffSide::Left,
+            anchor: at(3, 3),
+            focus: at(1, 1),
+        };
         assert_eq!(sel.text_of(rows.len(), row_text), "ne\nthr");
         assert_eq!(*read.borrow(), vec![1, 2, 3]);
         assert_eq!(DiffSelection::all_of(DiffSide::Left, 0, 0), None);
@@ -808,7 +854,10 @@ mod tests {
     }
 
     fn sample_render() -> DiffRenderData {
-        let diff = FileDiff::compute("fn alpha() {\n    let x = 1;\n}\n", "fn beta() {\n    let x = 2;\n}\n");
+        let diff = FileDiff::compute(
+            "fn alpha() {\n    let x = 1;\n}\n",
+            "fn beta() {\n    let x = 2;\n}\n",
+        );
         let side_by_side = diff.side_by_side_layout(false, &HashSet::new());
         let unified = diff.unified_layout(false, &HashSet::new());
         DiffRenderData {

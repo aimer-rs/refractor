@@ -30,10 +30,11 @@ use self::returns::EarlyReturns;
 use self::test_items::TestItems;
 use self::type_name::TypeName;
 
-use aimer::markdown::MarkdownTheme;
 use aimer::input::input::{
-    HighlightContext, SpanStyle, StyledRange, TextEmbed, TextEmbedder, TextHighlighter, TextSnapshot,
+    HighlightContext, SpanStyle, StyledRange, TextEmbed, TextEmbedder, TextHighlighter,
+    TextSnapshot,
 };
+use aimer::markdown::MarkdownTheme;
 use arborium::tree_sitter::{
     InputEdit, Node, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
 };
@@ -199,7 +200,10 @@ impl SyntaxHighlighter {
     }
 
     /// Calls `handler` with the link when one in a rendered doc comment is clicked. See [`DocRenderer::set_on_link`].
-    pub fn set_doc_on_link(&self, handler: impl Fn(&refractor_docs::doc_comments::DocLink) + 'static) {
+    pub fn set_doc_on_link(
+        &self,
+        handler: impl Fn(&refractor_docs::doc_comments::DocLink) + 'static,
+    ) {
         if let Some(docs) = self.engine.borrow_mut().docs.as_mut() {
             docs.set_on_link(handler);
         }
@@ -240,8 +244,13 @@ impl SyntaxHighlighter {
     /// and tracks exact caret/selection changes in place without rebuilding the editor widget.
     pub fn highlighter_over_with_context(
         &self,
-        over: impl Fn(Vec<StyledRange>, &TextSnapshot, Range<usize>, &HighlightContext) -> Vec<StyledRange>
-            + 'static,
+        over: impl Fn(
+            Vec<StyledRange>,
+            &TextSnapshot,
+            Range<usize>,
+            &HighlightContext,
+        ) -> Vec<StyledRange>
+        + 'static,
     ) -> TextHighlighter {
         let engine = Rc::clone(&self.engine);
         TextHighlighter::windowed(move |text, range, context: &HighlightContext| {
@@ -283,7 +292,10 @@ impl SyntaxHighlighter {
             return None;
         }
         let block = doc_comments::block_at(text, line)?;
-        Some((docs.is_rendered(block.first_line), block.first_line..=block.last_line))
+        Some((
+            docs.is_rendered(block.first_line),
+            block.first_line..=block.last_line,
+        ))
     }
 
     /// Whether line `line` of `text` is the first line of a rendered doc comment, the one line of it that
@@ -480,7 +492,9 @@ impl SyntaxHighlighter {
     pub fn call_arguments_at(&self, text: &TextSnapshot, at: usize) -> Option<usize> {
         self.engine
             .borrow_mut()
-            .with_tree(text, |tree| Brackets::call_arguments(tree, at.min(text.len())))
+            .with_tree(text, |tree| {
+                Brackets::call_arguments(tree, at.min(text.len()))
+            })
     }
 
     /// The styled ranges of a line of code that is shown on its own, such as one of the lines that use a name. It is parsed as it
@@ -540,12 +554,17 @@ fn collect_injected_captures(
     };
     let mut cursor = QueryCursor::new();
     cursor.set_byte_range(region.clone());
-    let mut matches = cursor.matches(&inj.query, root, |node: Node| text.chunks(node.byte_range()));
+    let mut matches = cursor.matches(&inj.query, root, |node: Node| {
+        text.chunks(node.byte_range())
+    });
     let mut injections: Vec<(Range<usize>, AppLanguage)> = Vec::new();
     while let Some(matched) = matches.next() {
         let mut content_range = None;
         let mut lang_name: Option<String> = None;
-        for prop in inj.query.property_settings(matched.pattern_index) {
+        for prop in inj
+            .query
+            .property_settings(matched.pattern_index)
+        {
             if prop.key.as_ref() == "injection.language"
                 && let Some(value) = &prop.value
             {
@@ -556,7 +575,10 @@ fn collect_injected_captures(
             if Some(capture.index) == inj.content_idx {
                 content_range = Some(capture.node.byte_range());
             } else if Some(capture.index) == inj.language_idx && lang_name.is_none() {
-                lang_name = Some(text.slice(capture.node.byte_range()).into_owned());
+                lang_name = Some(
+                    text.slice(capture.node.byte_range())
+                        .into_owned(),
+                );
             }
         }
         if let (Some(range), Some(name)) = (content_range, lang_name)
@@ -583,7 +605,10 @@ fn collect_injected_captures(
         let Some(sub_grammar) = grammar::compiled(target_lang) else {
             continue;
         };
-        if parser.set_language(&sub_grammar.language).is_err() {
+        if parser
+            .set_language(&sub_grammar.language)
+            .is_err()
+        {
             continue;
         }
         let slice = text.slice(range.clone());
@@ -592,7 +617,10 @@ fn collect_injected_captures(
         };
         let sub_styles = capture_styles(&sub_grammar.query, palette);
         let local_start = region.start.saturating_sub(range.start);
-        let local_end = region.end.saturating_sub(range.start).min(slice.len());
+        let local_end = region
+            .end
+            .saturating_sub(range.start)
+            .min(slice.len());
         if local_start >= local_end {
             continue;
         }
@@ -633,7 +661,10 @@ fn collect_injected_captures_str(
     while let Some(matched) = matches.next() {
         let mut content_range = None;
         let mut lang_name: Option<String> = None;
-        for prop in inj.query.property_settings(matched.pattern_index) {
+        for prop in inj
+            .query
+            .property_settings(matched.pattern_index)
+        {
             if prop.key.as_ref() == "injection.language"
                 && let Some(value) = &prop.value
             {
@@ -672,7 +703,10 @@ fn collect_injected_captures_str(
         let Some(sub_grammar) = grammar::compiled(target_lang) else {
             continue;
         };
-        if parser.set_language(&sub_grammar.language).is_err() {
+        if parser
+            .set_language(&sub_grammar.language)
+            .is_err()
+        {
             continue;
         }
         let Some(slice) = source.get(range.clone()) else {
@@ -933,7 +967,9 @@ impl Engine {
             return chain;
         };
         let at = at.min(text.len());
-        let mut node = tree.root_node().descendant_for_byte_range(at, at);
+        let mut node = tree
+            .root_node()
+            .descendant_for_byte_range(at, at);
         while let Some(current) = node {
             chain.extend(Symbol::of(&current, text));
             node = current.parent();
@@ -978,7 +1014,8 @@ impl Engine {
         // A leaf: a comment or a string has the same word in it, but as part of a leaf of its own kind, and a name is an `identifier`.
         // The grammar names a keyword leaf by the word itself; `mut` is the one it names for what it is.
         (node.child_count() == 0
-            && (node.kind() == "mutable_specifier" || refractor_docs::keywords::is_keyword(node.kind())))
+            && (node.kind() == "mutable_specifier"
+                || refractor_docs::keywords::is_keyword(node.kind())))
         .then(|| node.byte_range())
     }
 

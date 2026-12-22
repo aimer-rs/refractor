@@ -20,11 +20,11 @@ use crate::theme::CodeTheme;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
-use aimer::{
-    AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext, ProviderHandle,
-    Resizable, Row, SizedBox, Stack, StatelessWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BuildContext, Column, Container, Dimension, Direction, Expanded, ProviderContext,
+    ProviderHandle, Resizable, Row, SizedBox, Stack, StatelessWidget, Widget,
+};
 use refractor_text::document::Document;
 use refractor_workspace::workspace::diff::snapshot_has_conflict_markers;
 use refractor_workspace::workspace::{ProblemsTab, Workspace};
@@ -43,9 +43,8 @@ pub struct EditorArea;
 impl StatelessWidget for EditorArea {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
-        let shown = ctx.select::<Workspace, Option<Rc<Document>>>(|space| {
-            space.active_document().cloned()
-        });
+        let shown =
+            ctx.select::<Workspace, Option<Rc<Document>>>(|space| space.active_document().cloned());
         // Whether the picture of an SVG file is shown beside its text.
         let svg_preview = ctx.select::<Workspace, bool>(|space| {
             space
@@ -69,12 +68,13 @@ impl StatelessWidget for EditorArea {
         });
         // File problems belong to the active editor, whereas Project problems are workspace-wide
         // and stay visible even when Settings or Diff is active.
-        let (problems_open_raw, problems_tab) = ctx
-            .select::<Workspace, (bool, ProblemsTab)>(|space| {
+        let (problems_open_raw, problems_tab) =
+            ctx.select::<Workspace, (bool, ProblemsTab)>(|space| {
                 (space.problems_open, space.problems_tab)
             });
-        let problems_open =
-            problems_open_raw && (problems_tab == ProblemsTab::Project || (!settings && !diff_active && !sudoku_active));
+        let problems_open = problems_open_raw
+            && (problems_tab == ProblemsTab::Project
+                || (!settings && !diff_active && !sudoku_active));
         let terminal_open = ctx.select::<Workspace, bool>(|space| space.terminal_open);
         let cargo_output_open = ctx.select::<Workspace, bool>(|space| space.cargo_output_open);
         let git_log_open = ctx.select::<Workspace, bool>(|space| space.git_log_open);

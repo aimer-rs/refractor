@@ -5,9 +5,9 @@ use crate::theme::CodeTheme;
 use aimer::decoration::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, Decoration};
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{BuildContext, Color, Container, Row, StatelessWidget, Widget};
 use aimer::svg::StaticSvg;
 use aimer::text::Text;
+use aimer::{BuildContext, Color, Container, Row, StatelessWidget, Widget};
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]
@@ -28,7 +28,10 @@ pub struct Choice {
 impl Choice {
     pub fn new(labels: Vec<&'static str>, selected: usize, on_select: Rc<dyn Fn(usize)>) -> Self {
         Self {
-            options: labels.into_iter().map(ChoiceOption::Text).collect(),
+            options: labels
+                .into_iter()
+                .map(ChoiceOption::Text)
+                .collect(),
             selected,
             on_select,
         }
@@ -41,7 +44,10 @@ impl Choice {
         on_select: Rc<dyn Fn(usize)>,
     ) -> Self {
         Self {
-            options: glyphs.into_iter().map(ChoiceOption::Icon).collect(),
+            options: glyphs
+                .into_iter()
+                .map(ChoiceOption::Icon)
+                .collect(),
             selected,
             on_select,
         }

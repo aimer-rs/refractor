@@ -366,10 +366,41 @@ pub fn check(schema: &Schema, entries: &[Entry]) -> Vec<Problem> {
 
 /// Built-in Cargo subcommands: an `[alias]` entry with one of these names is ignored by Cargo.
 const BUILT_IN_CARGO_COMMANDS: &[&str] = &[
-    "add", "bench", "build", "check", "clean", "doc", "fetch", "fix", "generate-lockfile", "help",
-    "init", "install", "locate-project", "login", "logout", "metadata", "new", "owner", "package",
-    "pkgid", "publish", "remove", "report", "run", "rustc", "rustdoc", "search", "test", "tree",
-    "uninstall", "update", "vendor", "verify-project", "version", "yank",
+    "add",
+    "bench",
+    "build",
+    "check",
+    "clean",
+    "doc",
+    "fetch",
+    "fix",
+    "generate-lockfile",
+    "help",
+    "init",
+    "install",
+    "locate-project",
+    "login",
+    "logout",
+    "metadata",
+    "new",
+    "owner",
+    "package",
+    "pkgid",
+    "publish",
+    "remove",
+    "report",
+    "run",
+    "rustc",
+    "rustdoc",
+    "search",
+    "test",
+    "tree",
+    "uninstall",
+    "update",
+    "vendor",
+    "verify-project",
+    "version",
+    "yank",
 ];
 
 fn key_at<'a>(entries: &'a [Entry], path: &[&str]) -> Option<&'a Entry> {
@@ -392,7 +423,10 @@ pub fn check_kind(kind: ManifestKind, entries: &[Entry]) -> Vec<Problem> {
             let channel = key_at(entries, &["toolchain", "channel"]);
             let path = key_at(entries, &["toolchain", "path"]);
             if let (Some(_), Some(path_entry)) = (channel, path)
-                && let Some(span) = path_entry.segments.get(1).and_then(|s| s.span.clone())
+                && let Some(span) = path_entry
+                    .segments
+                    .get(1)
+                    .and_then(|s| s.span.clone())
             {
                 problems.push(Problem {
                     span,
@@ -403,7 +437,10 @@ pub fn check_kind(kind: ManifestKind, entries: &[Entry]) -> Vec<Problem> {
             if path.is_some() {
                 for key in ["components", "targets", "profile"] {
                     if let Some(other) = key_at(entries, &["toolchain", key])
-                        && let Some(span) = other.segments.get(1).and_then(|s| s.span.clone())
+                        && let Some(span) = other
+                            .segments
+                            .get(1)
+                            .and_then(|s| s.span.clone())
                     {
                         problems.push(Problem {
                             span,
@@ -440,9 +477,11 @@ pub fn check_kind(kind: ManifestKind, entries: &[Entry]) -> Vec<Problem> {
             }
         }
         ManifestKind::Aimer => {
-            let has_package = entries
-                .iter()
-                .any(|e| e.segments.first().is_some_and(|s| s.name == "package"));
+            let has_package = entries.iter().any(|e| {
+                e.segments
+                    .first()
+                    .is_some_and(|s| s.name == "package")
+            });
             let app = entries.iter().find(|e| {
                 e.kind == EntryKind::Header
                     && e.segments.len() == 1
@@ -455,7 +494,9 @@ pub fn check_kind(kind: ManifestKind, entries: &[Entry]) -> Vec<Problem> {
                 problems.push(Problem {
                     span,
                     severity: Severity::Error,
-                    message: "`[application]` is an alias for `[package]`: use one of them, not both.".to_owned(),
+                    message:
+                        "`[application]` is an alias for `[package]`: use one of them, not both."
+                            .to_owned(),
                 });
             }
         }

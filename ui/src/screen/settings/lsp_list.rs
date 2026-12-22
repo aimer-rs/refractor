@@ -3,11 +3,11 @@
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing};
-use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row, Scrollable,
-    SizedBox, StateUpdater, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, Icons, ProviderHandle,
+    Row, Scrollable, SizedBox, StateUpdater, Widget,
+};
 use refractor_base::settings::Settings;
 use refractor_workspace::workspace::Workspace;
 
@@ -33,7 +33,10 @@ pub(super) fn server_list_panel(
     workspace_store: ProviderHandle<Workspace>,
     theme: CodeTheme,
 ) -> impl Widget + use<> {
-    let existing_names: Vec<String> = entries.iter().map(|e| e.config.id.clone()).collect();
+    let existing_names: Vec<String> = entries
+        .iter()
+        .map(|e| e.config.id.clone())
+        .collect();
     let add_btn = {
         let updater = updater.clone();
         Button::new()
@@ -118,8 +121,8 @@ pub(super) fn server_list_panel(
         items.push(draft_row(theme).boxed());
     }
     for entry in entries {
-        let is_selected = !is_draft
-            && selected_id.is_some_and(|id| id.eq_ignore_ascii_case(&entry.config.id));
+        let is_selected =
+            !is_draft && selected_id.is_some_and(|id| id.eq_ignore_ascii_case(&entry.config.id));
         items.push(server_row(entry, is_selected, updater.clone(), theme).boxed());
     }
 
@@ -128,11 +131,13 @@ pub(super) fn server_list_panel(
         rule::horizontal(theme.divider).boxed(),
         Expanded::new()
             .child(
-                Container::new()
-                    .padding(pad(8, 8, 8, 8))
-                    .child(Scrollable::new().child(
-                        Column::new().gaps(LayoutSpacing::all(3)).children(items),
-                    )),
+                Container::new().padding(pad(8, 8, 8, 8)).child(
+                    Scrollable::new().child(
+                        Column::new()
+                            .gaps(LayoutSpacing::all(3))
+                            .children(items),
+                    ),
+                ),
             )
             .boxed(),
     ];
@@ -203,29 +208,33 @@ pub(super) fn server_list_panel(
 }
 
 fn draft_row(theme: CodeTheme) -> impl Widget + use<> {
-    SizedBox::new().width(Dimension::Percent(100.0)).box_child(
-        Container::new()
-            .padding(pad(8, 10, 8, 10))
-            .decoration([
-                BorderRadius::all(6).notype(),
-                theme.marker.with_alpha(0.22).notype(),
-            ])
-            .child(
-                Column::new().gaps(LayoutSpacing::all(2)).children([
-                    Text::new("New Language Server")
-                        .text_style(
-                            fonts::ui()
-                                .font_size(12)
-                                .font_weight(FontWeight::Bold)
-                                .color(theme.text),
-                        )
-                        .boxed(),
-                    Text::new("Unsaved draft")
-                        .text_style(fonts::ui().font_size(10).color(theme.marker))
-                        .boxed(),
-                ]),
-            ),
-    )
+    SizedBox::new()
+        .width(Dimension::Percent(100.0))
+        .box_child(
+            Container::new()
+                .padding(pad(8, 10, 8, 10))
+                .decoration([
+                    BorderRadius::all(6).notype(),
+                    theme.marker.with_alpha(0.22).notype(),
+                ])
+                .child(
+                    Column::new()
+                        .gaps(LayoutSpacing::all(2))
+                        .children([
+                            Text::new("New Language Server")
+                                .text_style(
+                                    fonts::ui()
+                                        .font_size(12)
+                                        .font_weight(FontWeight::Bold)
+                                        .color(theme.text),
+                                )
+                                .boxed(),
+                            Text::new("Unsaved draft")
+                                .text_style(fonts::ui().font_size(10).color(theme.marker))
+                                .boxed(),
+                        ]),
+                ),
+        )
 }
 
 fn server_row(
@@ -294,27 +303,31 @@ fn server_row(
                 );
             }
 
-            SizedBox::new().width(Dimension::Percent(100.0)).box_child(
-                Container::new()
-                    .padding(pad(8, 10, 8, 10))
-                    .decoration([BorderRadius::all(6).notype(), bg.notype()])
-                    .child(
-                        Column::new().gaps(LayoutSpacing::all(2)).children([
-                            Row::new()
-                                .vertical_alignment(BoxAlignment::Center)
-                                .gaps(LayoutSpacing::all(6))
-                                .children(top_row)
-                                .boxed(),
-                            Text::new(subtitle.clone())
-                                .text_style(
-                                    fonts::ui()
-                                        .font_size(10)
-                                        .color(theme.text.with_alpha(0.52)),
-                                )
-                                .boxed(),
-                        ]),
-                    ),
-            )
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .box_child(
+                    Container::new()
+                        .padding(pad(8, 10, 8, 10))
+                        .decoration([BorderRadius::all(6).notype(), bg.notype()])
+                        .child(
+                            Column::new()
+                                .gaps(LayoutSpacing::all(2))
+                                .children([
+                                    Row::new()
+                                        .vertical_alignment(BoxAlignment::Center)
+                                        .gaps(LayoutSpacing::all(6))
+                                        .children(top_row)
+                                        .boxed(),
+                                    Text::new(subtitle.clone())
+                                        .text_style(
+                                            fonts::ui()
+                                                .font_size(10)
+                                                .color(theme.text.with_alpha(0.52)),
+                                        )
+                                        .boxed(),
+                                ]),
+                        ),
+                )
         })
 }
 

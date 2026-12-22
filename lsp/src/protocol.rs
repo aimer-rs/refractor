@@ -114,7 +114,10 @@ impl Related {
     fn is_aside(message: &str, rendered: &str) -> bool {
         rendered
             .lines()
-            .filter_map(|line| line.strip_prefix("note: ").or_else(|| line.strip_prefix("help: ")))
+            .filter_map(|line| {
+                line.strip_prefix("note: ")
+                    .or_else(|| line.strip_prefix("help: "))
+            })
             .any(|said| {
                 message
                     .strip_prefix(said)
@@ -2115,7 +2118,11 @@ mod tests {
         );
         assert_eq!(options["check"]["command"], json!("check"));
         assert_eq!(options["check"]["workspace"], json!(true));
-        assert_eq!(options["check"]["allTargets"], json!(true), "tests are checked too");
+        assert_eq!(
+            options["check"]["allTargets"],
+            json!(true),
+            "tests are checked too"
+        );
         assert_eq!(options["cargo"]["targetDir"], json!(true));
         assert!(options["cargo"].get("target").is_none());
         assert!(
@@ -2136,8 +2143,12 @@ mod tests {
         // And the `no Drop` that is left of that line when the layout is not told.
         assert_eq!(started["hover"]["dropGlue"]["enable"], json!(false));
         // The same when the options are given again, as they are when the target changes.
-        let again = did_change_configuration_params(Some("wasm32-unknown-unknown"), &BTreeSet::new());
-        assert_eq!(again["settings"]["hover"]["memoryLayout"]["enable"], json!(false));
+        let again =
+            did_change_configuration_params(Some("wasm32-unknown-unknown"), &BTreeSet::new());
+        assert_eq!(
+            again["settings"]["hover"]["memoryLayout"]["enable"],
+            json!(false)
+        );
         // And what else was asked of it is still asked.
         assert!(started["lens"].is_object() && started["check"].is_object());
     }
@@ -2150,8 +2161,14 @@ mod tests {
         assert_eq!(started["imports"]["granularity"]["group"], json!("item"));
         assert_eq!(started["imports"]["granularity"]["enforce"], json!(true));
         let again = did_change_configuration_params(None, &BTreeSet::new());
-        assert_eq!(again["settings"]["imports"]["granularity"]["group"], json!("item"));
-        assert_eq!(again["settings"]["imports"]["granularity"]["enforce"], json!(true));
+        assert_eq!(
+            again["settings"]["imports"]["granularity"]["group"],
+            json!("item")
+        );
+        assert_eq!(
+            again["settings"]["imports"]["granularity"]["enforce"],
+            json!(true)
+        );
     }
 
     #[test]
@@ -2194,9 +2211,25 @@ mod tests {
         ]}))
         .unwrap();
         let related = &published.diagnostics[0].related;
-        assert_eq!(related.len(), 2, "a place that is not in a file is left out");
+        assert_eq!(
+            related.len(),
+            2,
+            "a place that is not in a file is left out"
+        );
         assert_eq!(related[0].path, PathBuf::from("/p/main.rs"));
-        assert_eq!(related[0].range, (Position { line: 7, character: 0 }, Position { line: 7, character: 1 }));
+        assert_eq!(
+            related[0].range,
+            (
+                Position {
+                    line: 7,
+                    character: 0
+                },
+                Position {
+                    line: 7,
+                    character: 1
+                }
+            )
+        );
         assert_eq!(related[0].message, "freed here");
         assert_eq!(related[1].path, PathBuf::from("/p/other.rs"));
         assert!(published.diagnostics[1].related.is_empty());
@@ -2204,19 +2237,33 @@ mod tests {
 
     #[test]
     fn a_linked_place_the_compiler_says_in_a_note_or_a_help_is_an_aside() {
-        let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
+        let range =
+            json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
         let linked = |message: &str| json!({"location": {"uri": "file:///p/main.rs", "range": range}, "message": message});
         // CRLF, and a note that starts as a label does.
         let rendered = "error[E0382]: borrow of moved value\r\n  |\r\n  |  ---- value moved here\r\nnote: consider changing `é`\r\n  |\r\nhelp: consider cloning\r\n  |\r\nnote: value moved here and gone\r\n";
-        let messages = ["value moved here", "consider changing `é`", "consider cloning: `.clone()`", "consider", ""];
+        let messages = [
+            "value moved here",
+            "consider changing `é`",
+            "consider cloning: `.clone()`",
+            "consider",
+            "",
+        ];
         let published = publish_diagnostics(&json!({"uri": "file:///p/main.rs", "diagnostics": [
             {"range": range, "severity": 1, "message": "bad", "data": {"rendered": rendered}, "relatedInformation": messages.map(linked)},
             {"range": range, "severity": 1, "message": "bare", "relatedInformation": [linked("consider cloning")]}
         ]}))
         .unwrap();
-        let asides: Vec<bool> = published.diagnostics[0].related.iter().map(|related| related.aside).collect();
+        let asides: Vec<bool> = published.diagnostics[0]
+            .related
+            .iter()
+            .map(|related| related.aside)
+            .collect();
         assert_eq!(asides, [false, true, true, false, false]);
-        assert!(!published.diagnostics[1].related[0].aside, "nothing tells it where there is no compiler text");
+        assert!(
+            !published.diagnostics[1].related[0].aside,
+            "nothing tells it where there is no compiler text"
+        );
     }
 
     #[test]

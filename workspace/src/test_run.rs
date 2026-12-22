@@ -74,31 +74,45 @@ impl TestCommand {
             vec![format!("{}::", spot.name), "--nocapture".to_owned()]
         } else {
             // A test that is ignored is run too: it is the one that was asked for.
-            vec![spot.name.clone(), "--nocapture".to_owned(), "--include-ignored".to_owned()]
+            vec![
+                spot.name.clone(),
+                "--nocapture".to_owned(),
+                "--include-ignored".to_owned(),
+            ]
         };
         Self { cargo, test }
     }
 
     /// The words that name the manifest of the folder `folder`, from the folder `root` where it is in it.
     fn manifest_argument(folder: &Path, root: &Path) -> [String; 2] {
-        let manifest: PathBuf = folder.strip_prefix(root).unwrap_or(folder).join(Self::MANIFEST);
-        ["--manifest-path".to_owned(), manifest.to_string_lossy().into_owned()]
+        let manifest: PathBuf = folder
+            .strip_prefix(root)
+            .unwrap_or(folder)
+            .join(Self::MANIFEST);
+        [
+            "--manifest-path".to_owned(),
+            manifest.to_string_lossy().into_owned(),
+        ]
     }
 
     /// Has the test built with `features`, each written `package/feature`, unless the command already says which.
     fn ask_features(&mut self, features: &[String]) {
-        let said = self
-            .cargo
-            .iter()
-            .any(|word| word == "--features" || word == "--all-features" || word.starts_with("--features="));
+        let said = self.cargo.iter().any(|word| {
+            word == "--features" || word == "--all-features" || word.starts_with("--features=")
+        });
         if !said && !features.is_empty() {
-            self.cargo.extend(["--features".to_owned(), features.join(",")]);
+            self.cargo
+                .extend(["--features".to_owned(), features.join(",")]);
         }
     }
 
     /// The line for a shell.
     fn line(&self, runner: TestRunner) -> String {
-        let nextest = runner == TestRunner::Nextest && self.cargo.first().is_some_and(|word| word == "test");
+        let nextest = runner == TestRunner::Nextest
+            && self
+                .cargo
+                .first()
+                .is_some_and(|word| word == "test");
         let mut words: Vec<&str> = vec!["cargo"];
         if nextest {
             words.extend(["nextest", "run"]);
@@ -111,7 +125,11 @@ impl TestCommand {
         if self.test.iter().any(|word| shows_output(&word)) {
             words.extend(["--success-output", "immediate"]);
         }
-        let mut after = self.test.iter().filter(|word| !shows_output(word)).peekable();
+        let mut after = self
+            .test
+            .iter()
+            .filter(|word| !shows_output(word))
+            .peekable();
         if after.peek().is_some() {
             words.push("--");
             words.extend(after.map(String::as_str));
@@ -146,7 +164,12 @@ impl TestCommand {
 /// with `runner`. The language server says which test it is; where it cannot, every test of that name is run.
 ///
 /// Not to be called inside an update of the workspace.
-pub fn run_test(store: &ProviderHandle<Workspace>, runner: TestRunner, path: &Path, spot: TestSpot) {
+pub fn run_test(
+    store: &ProviderHandle<Workspace>,
+    runner: TestRunner,
+    path: &Path,
+    spot: TestSpot,
+) {
     let (unsaved, lsp) = {
         let space = store.read();
         let unsaved: Vec<Rc<Document>> = space
@@ -161,7 +184,10 @@ pub fn run_test(store: &ProviderHandle<Workspace>, runner: TestRunner, path: &Pa
         save_document(store, document);
     }
     // A file that could not be saved has been told of, and what is on disk is not what was asked to be tested.
-    if unsaved.iter().any(|document| document.is_dirty()) {
+    if unsaved
+        .iter()
+        .any(|document| document.is_dirty())
+    {
         return;
     }
     let (store, path, asking) = (*store, path.to_path_buf(), path.to_path_buf());

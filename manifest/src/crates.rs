@@ -59,7 +59,9 @@ pub fn sparse_index_rel_path(crate_name: &str) -> Option<PathBuf> {
     let path = match lower.len() {
         1 => PathBuf::from("1").join(&lower),
         2 => PathBuf::from("2").join(&lower),
-        3 => PathBuf::from("3").join(&lower[..1]).join(&lower),
+        3 => PathBuf::from("3")
+            .join(&lower[..1])
+            .join(&lower),
         _ => PathBuf::from(&lower[..2])
             .join(&lower[2..4])
             .join(&lower),
@@ -73,7 +75,9 @@ fn parse_semver(s: &str) -> (u64, u64, u64, Option<&str>) {
         Some((c, p)) => (c, Some(p)),
         None => (s, None),
     };
-    let mut nums = core.split('.').map(|part| part.parse::<u64>().unwrap_or(0));
+    let mut nums = core
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0));
     let major = nums.next().unwrap_or(0);
     let minor = nums.next().unwrap_or(0);
     let patch = nums.next().unwrap_or(0);
@@ -98,7 +102,11 @@ pub fn compare_semver(a: &str, b: &str) -> Ordering {
 
 /// Whether `version` is a prerelease (contains `-` before any `+`).
 pub fn is_prerelease(version: &str) -> bool {
-    version.split('+').next().unwrap_or(version).contains('-')
+    version
+        .split('+')
+        .next()
+        .unwrap_or(version)
+        .contains('-')
 }
 
 /// Parses crates.io sparse-index JSON lines for a crate, returning `(versions_newest_first, features)`
@@ -116,7 +124,11 @@ pub fn parse_sparse_index_lines(
         let Ok(obj) = serde_json::from_str::<Json>(trimmed) else {
             continue;
         };
-        if obj.get("yanked").and_then(Json::as_bool).unwrap_or(false) {
+        if obj
+            .get("yanked")
+            .and_then(Json::as_bool)
+            .unwrap_or(false)
+        {
             continue;
         }
         let Some(vers) = obj.get("vers").and_then(Json::as_str) else {
@@ -133,7 +145,11 @@ pub fn parse_sparse_index_lines(
         // Optional dependencies also act as implicit Cargo features unless hidden with `dep:`.
         if let Some(deps) = obj.get("deps").and_then(Json::as_array) {
             for dep in deps {
-                if dep.get("optional").and_then(Json::as_bool).unwrap_or(false) {
+                if dep
+                    .get("optional")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false)
+                {
                     if let Some(name) = dep
                         .get("package")
                         .and_then(Json::as_str)
@@ -167,7 +183,10 @@ pub fn parse_cargo_lock(text: &str) -> HashMap<String, Vec<String>> {
     let Ok(doc) = toml::from_str::<toml::Value>(text) else {
         return map;
     };
-    let Some(packages) = doc.get("package").and_then(toml::Value::as_array) else {
+    let Some(packages) = doc
+        .get("package")
+        .and_then(toml::Value::as_array)
+    else {
         return map;
     };
     for pkg in packages {
@@ -219,13 +238,19 @@ pub fn parse_crate_manifest(text: &str) -> CrateInfo {
         .map(str::to_owned);
 
     let mut feat_set = HashSet::new();
-    if let Some(features) = doc.get("features").and_then(toml::Value::as_table) {
+    if let Some(features) = doc
+        .get("features")
+        .and_then(toml::Value::as_table)
+    {
         for key in features.keys() {
             feat_set.insert(key.clone());
         }
     }
     for table_name in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(deps) = doc.get(table_name).and_then(toml::Value::as_table) {
+        if let Some(deps) = doc
+            .get(table_name)
+            .and_then(toml::Value::as_table)
+        {
             for (dep_name, val) in deps {
                 let optional = val
                     .get("optional")
@@ -327,7 +352,11 @@ pub fn resolve_crate(
 
     let resolved_version = manifest_dir
         .map(load_lock_versions_arc)
-        .and_then(|lock| lock.get(crate_name).and_then(|v| v.first()).cloned());
+        .and_then(|lock| {
+            lock.get(crate_name)
+                .and_then(|v| v.first())
+                .cloned()
+        });
 
     let cache_key = (crate_name.to_owned(), resolved_version.clone());
     let cache = REGISTRY_CRATE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -344,10 +373,7 @@ pub fn resolve_crate(
     resolved
 }
 
-fn resolve_registry_crate(
-    crate_name: &str,
-    resolved_version: Option<String>,
-) -> Option<CrateInfo> {
+fn resolve_registry_crate(crate_name: &str, resolved_version: Option<String>) -> Option<CrateInfo> {
     let mut info = CrateInfo {
         name: crate_name.to_owned(),
         resolved_version: resolved_version.clone(),
@@ -365,12 +391,14 @@ fn resolve_registry_crate(
         for entry in index_root.flatten() {
             let candidate = entry.path().join(".cache").join(&rel);
             let direct = entry.path().join(&rel);
-            let text = std::fs::read_to_string(&direct).ok().or_else(|| {
-                // Sparse cache files have a small binary header followed by null-separated
-                // version + JSON line pairs; extract lines starting with `{`.
-                let bytes = std::fs::read(&candidate).ok()?;
-                Some(extract_json_lines_from_sparse_cache(&bytes))
-            });
+            let text = std::fs::read_to_string(&direct)
+                .ok()
+                .or_else(|| {
+                    // Sparse cache files have a small binary header followed by null-separated
+                    // version + JSON line pairs; extract lines starting with `{`.
+                    let bytes = std::fs::read(&candidate).ok()?;
+                    Some(extract_json_lines_from_sparse_cache(&bytes))
+                });
             if let Some(text) = text {
                 let (versions, features) =
                     parse_sparse_index_lines(&text, resolved_version.as_deref());
@@ -415,15 +443,19 @@ fn resolve_registry_crate(
                 continue;
             };
             for crate_dir in crates.flatten() {
-                let Some(fname) = crate_dir.file_name().to_str().map(str::to_owned) else {
+                let Some(fname) = crate_dir
+                    .file_name()
+                    .to_str()
+                    .map(str::to_owned)
+                else {
                     continue;
                 };
                 if let Some(ver) = fname.strip_prefix(&prefix) {
                     let manifest = crate_dir.path().join("Cargo.toml");
                     if manifest.is_file() {
-                        let better = best
-                            .as_ref()
-                            .is_none_or(|(prev_ver, _)| compare_semver(ver, prev_ver) == Ordering::Greater);
+                        let better = best.as_ref().is_none_or(|(prev_ver, _)| {
+                            compare_semver(ver, prev_ver) == Ordering::Greater
+                        });
                         if better {
                             best = Some((ver.to_owned(), manifest));
                         }
@@ -516,7 +548,12 @@ pub fn cached_crate_names() -> &'static [(String, String)] {
 pub fn split_crate_dir_name(dir_name: &str) -> Option<(&str, &str)> {
     for (idx, _) in dir_name.match_indices('-') {
         let rest = &dir_name[idx + 1..];
-        if rest.as_bytes().first().is_some_and(u8::is_ascii_digit) && rest.contains('.') {
+        if rest
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_digit)
+            && rest.contains('.')
+        {
             let name = &dir_name[..idx];
             if !name.is_empty() {
                 return Some((name, rest));
@@ -544,7 +581,10 @@ pub fn resolve_crate_lib(
     // 2. Unpacked registry source in `$CARGO_HOME/registry/src` (matching `Cargo.lock` version first).
     let home = cargo_home()?;
     let lock = load_lock_versions(manifest_dir);
-    let resolved_version = lock.get(crate_name).and_then(|v| v.first()).cloned();
+    let resolved_version = lock
+        .get(crate_name)
+        .and_then(|v| v.first())
+        .cloned();
     let src_root = std::fs::read_dir(home.join("registry").join("src")).ok()?;
     let preferred_dir = resolved_version
         .as_deref()
@@ -564,7 +604,11 @@ pub fn resolve_crate_lib(
             continue;
         };
         for crate_dir in crates.flatten() {
-            let Some(fname) = crate_dir.file_name().to_str().map(str::to_owned) else {
+            let Some(fname) = crate_dir
+                .file_name()
+                .to_str()
+                .map(str::to_owned)
+            else {
                 continue;
             };
             if let Some(ver) = fname.strip_prefix(&prefix)
@@ -738,7 +782,8 @@ serde = { version = "1", optional = true }
 
     #[test]
     fn extracts_json_from_binary_sparse_cache_blob() {
-        let blob = b"\x03\x001.0.0\0{\"vers\":\"1.0.0\",\"yanked\":false,\"features\":{\"std\":[]}}\0";
+        let blob =
+            b"\x03\x001.0.0\0{\"vers\":\"1.0.0\",\"yanked\":false,\"features\":{\"std\":[]}}\0";
         let extracted = extract_json_lines_from_sparse_cache(blob);
         let (versions, features) = parse_sparse_index_lines(&extracted, None);
         assert_eq!(versions, vec!["1.0.0"]);

@@ -5,11 +5,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use aimer::canvas::{
-    Canvas, FontFamily, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode,
-};
-use aimer::{Color, ResolvedSize, Vec2d};
+use aimer::canvas::{Canvas, FontFamily, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode};
 use aimer::svg::SvgDocument;
+use aimer::{Color, ResolvedSize, Vec2d};
 
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_selection::DiffPos;
@@ -90,11 +88,7 @@ pub(crate) fn paint_inline_highlights(
         let x0 = base_x + measure_prefix(line, range.start, char_w);
         let x1 = base_x + measure_prefix(line, range.end, char_w);
         let w = (x1 - x0).max(2.0);
-        canvas.fill_color_rect(
-            pt(x0, y + 1.0),
-            sz(w, (line_height - 2.0).max(2.0)),
-            color,
-        );
+        canvas.fill_color_rect(pt(x0, y + 1.0), sz(w, (line_height - 2.0).max(2.0)), color);
     }
 }
 
@@ -121,13 +115,19 @@ impl CodeMetrics {
             return None;
         }
         let baseline = ascent + (line_height - ascent - descent).max(0.0) * 0.5;
-        Some(Self { line_height: line_height / scale, baseline: baseline / scale })
+        Some(Self {
+            line_height: line_height / scale,
+            baseline: baseline / scale,
+        })
     }
 
     /// An estimate from the font size, for a font that could not be measured: the cap height
     /// centred in the row.
     pub fn estimate(line_height: f32, font_size: f32) -> Self {
-        Self { line_height, baseline: (line_height + font_size * 0.72) * 0.5 }
+        Self {
+            line_height,
+            baseline: (line_height + font_size * 0.72) * 0.5,
+        }
     }
 }
 
@@ -312,14 +312,21 @@ pub(crate) fn paint_selection_row(
     }
     if start == end {
         let x = base_x + measure_prefix(line, start.byte.min(line.len()), char_w);
-        canvas.fill_color_rect(pt(x, y + 2.0), sz(1.5, (line_height - 4.0).max(2.0)), theme.marker);
+        canvas.fill_color_rect(
+            pt(x, y + 2.0),
+            sz(1.5, (line_height - 4.0).max(2.0)),
+            theme.marker,
+        );
         return;
     }
     let span = |row: usize, line: &str| selection_span_x(row, line, base_x, char_w, start, end);
     let Some((x0, x1)) = span(row, line) else {
         return;
     };
-    let prev_span = row.checked_sub(1).zip(prev).and_then(|(row, line)| span(row, line));
+    let prev_span = row
+        .checked_sub(1)
+        .zip(prev)
+        .and_then(|(row, line)| span(row, line));
     let next_span = next.and_then(|line| span(row + 1, line));
 
     let r = SELECTION_RADIUS;
@@ -396,9 +403,16 @@ mod tests {
         let metrics = CodeMetrics::from_font(23.2, 6.1, 31.68, 2.0).expect("measured");
         assert!((metrics.line_height - 15.84).abs() < 1e-4);
         let baseline = (23.2 + (31.68 - 23.2 - 6.1) * 0.5) / 2.0;
-        assert!((metrics.baseline - baseline).abs() < 1e-4, "{} and not {baseline}", metrics.baseline);
+        assert!(
+            (metrics.baseline - baseline).abs() < 1e-4,
+            "{} and not {baseline}",
+            metrics.baseline
+        );
         // A descent given below zero is the same distance.
-        assert_eq!(CodeMetrics::from_font(23.2, -6.1, 31.68, 2.0), Some(metrics));
+        assert_eq!(
+            CodeMetrics::from_font(23.2, -6.1, 31.68, 2.0),
+            Some(metrics)
+        );
         // A row shorter than the glyphs gives them no room above: the ascent is at its top.
         let tight = CodeMetrics::from_font(23.2, 6.1, 20.0, 1.0).expect("measured");
         assert!((tight.baseline - 23.2).abs() < 1e-4);

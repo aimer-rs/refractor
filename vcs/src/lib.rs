@@ -13,10 +13,10 @@ pub mod testing;
 
 pub use self::merging::{MergeInProgress, commit_merge, is_merging, merge_in_progress};
 pub use self::operations::{CommitSummary, changed_files, commit, push, unpushed_info};
-pub use self::stash::{StashEntry, apply_stash, drop_stash, pop_stash, stash_files, stashes};
 pub use self::prompt::{
     CommitFileEntry, CommitPromptState, GitPrompt, GitPromptAsking, GitPromptMode, PushPromptState,
 };
+pub use self::stash::{StashEntry, apply_stash, drop_stash, pop_stash, stash_files, stashes};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -300,7 +300,10 @@ mod tests {
         let status = parse("!! target/\0!! debug.log\0 M src/a.rs\0");
         assert!(status.is_ignored(Path::new("/repo/target")));
         assert!(status.is_ignored(Path::new("/repo/debug.log")));
-        assert!(!status.is_ignored(Path::new("/repo/src/a.rs")), "a change is not ignored");
+        assert!(
+            !status.is_ignored(Path::new("/repo/src/a.rs")),
+            "a change is not ignored"
+        );
         assert!(!status.is_ignored(Path::new("/repo/clean.rs")));
         assert!(
             !status.is_ignored(Path::new("/repo/target/debug")),
@@ -314,8 +317,14 @@ mod tests {
         assert!(ignored.same_ignored(&parse("!! target/\0 M b.rs\0?? c.rs\0")));
         assert!(ignored.same_ignored(&ignored));
         assert!(!ignored.same_ignored(&parse(" M a.rs\0")), "one fewer");
-        assert!(!ignored.same_ignored(&parse("!! target/\0!! out/\0")), "one more");
-        assert!(!ignored.same_ignored(&parse("!! other/\0 M a.rs\0")), "another one");
+        assert!(
+            !ignored.same_ignored(&parse("!! target/\0!! out/\0")),
+            "one more"
+        );
+        assert!(
+            !ignored.same_ignored(&parse("!! other/\0 M a.rs\0")),
+            "another one"
+        );
     }
 
     #[test]

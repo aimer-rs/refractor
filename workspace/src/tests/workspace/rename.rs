@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use super::*;
 use crate::notifications::Level;
+use refractor_base::scratch::Scratch;
 use refractor_lsp::Position;
 use refractor_lsp::WorkspaceEdit as Edits;
-use refractor_base::scratch::Scratch;
 
 fn notify() -> Rc<dyn Fn()> {
     Rc::new(|| {})
@@ -105,7 +105,10 @@ fn a_rename_changes_every_place_in_a_file_that_is_open_as_one_edit_that_one_undo
         text_of(&space, &a),
         "struct State;\nfn f(s: State) -> State { s }\n"
     );
-    let said = space.notifications.latest().expect("the rename is told");
+    let said = space
+        .notifications
+        .latest()
+        .expect("the rename is told");
     assert!(said.message.contains("3 places"), "{said:?}");
     assert_eq!(said.level, Level::Success);
 }
@@ -155,7 +158,10 @@ fn a_file_that_is_not_open_is_opened_for_it_and_the_tab_that_was_shown_is_shown_
         "the file on the disk is as it was"
     );
     assert_eq!(space.active, shown, "the tab that was shown is shown again");
-    let said = space.notifications.latest().expect("the rename is told");
+    let said = space
+        .notifications
+        .latest()
+        .expect("the rename is told");
     assert!(said.message.contains("2 files"), "{said:?}");
 }
 
@@ -328,7 +334,10 @@ fn the_edits_are_made_outside_an_update_of_the_workspace_because_a_changed_docum
     );
     assert_eq!(text_of(&space.borrow(), &b), "use Fresh;\n");
     let space = space.borrow();
-    let said = space.notifications.latest().expect("the rename is told");
+    let said = space
+        .notifications
+        .latest()
+        .expect("the rename is told");
     assert!(said.message.contains("3 places"), "{said:?}");
 }
 

@@ -34,7 +34,9 @@ impl Lsp {
         lines: Range<usize>,
         done: impl FnOnce(Option<Vec<Hint>>) + 'static,
     ) -> Option<i64> {
-        let text = self.snapshot(path).filter(|_| self.can_hint_for(path));
+        let text = self
+            .snapshot(path)
+            .filter(|_| self.can_hint_for(path));
         let Some(text) = text else {
             done(None);
             return None;

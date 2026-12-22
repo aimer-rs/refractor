@@ -157,8 +157,15 @@ impl Shown {
 
     /// The lines from the first stage to the last.
     pub fn lines(&self) -> RangeInclusive<usize> {
-        let first = self.stages().next().map_or(0, |place| place.line);
-        first..=self.stages().next_back().map_or(first, |place| place.line)
+        let first = self
+            .stages()
+            .next()
+            .map_or(0, |place| place.line);
+        first
+            ..=self
+                .stages()
+                .next_back()
+                .map_or(first, |place| place.line)
     }
 
     /// What is written after each line that has a place, in the order of the text. `numbered` puts a circled number before
@@ -167,7 +174,9 @@ impl Shown {
         let mut labels: Vec<(usize, String)> = Vec::with_capacity(self.places.len());
         let mut numbers = '\u{2460}'..;
         for place in &self.places {
-            let number = (numbered && !place.aside).then(|| numbers.next()).flatten();
+            let number = (numbered && !place.aside)
+                .then(|| numbers.next())
+                .flatten();
             let text = match number {
                 Some(number) => format!("{number} {}", place.message),
                 None => place.message.clone(),
@@ -185,7 +194,10 @@ impl Shown {
 }
 
 /// What rust-analyzer links to a problem that comes of a macro, to say where the macro is: no place of what happened.
-const OF_MACRO: [&str; 2] = ["Actual error occurred here", "Error originated from macro call here"];
+const OF_MACRO: [&str; 2] = [
+    "Actual error occurred here",
+    "Error originated from macro call here",
+];
 
 /// What the hint says that links to a problem from the whole of the macro call it comes of, and says the problem again.
 const IN_MACRO: &str = "Exact error occurred here";
@@ -223,7 +235,10 @@ pub(super) fn stories_of(marks: &[Mark], text: &TextSnapshot) -> (Vec<Story>, Ve
                 .map(|(range, link)| place(&range, &link.message, false, link.aside, text)),
         );
         places.sort_by_key(|place| (place.range.start, place.range.end));
-        stories.push(Story { mark: index, places });
+        stories.push(Story {
+            mark: index,
+            places,
+        });
     }
     let problems: HashSet<&str> = stories
         .iter()
@@ -235,7 +250,10 @@ pub(super) fn stories_of(marks: &[Mark], text: &TextSnapshot) -> (Vec<Story>, Ve
             mark.weight == Weight::Weak
                 && (said.contains(&(mark.range.start, mark.range.end, mark.message.as_str()))
                     || problems.contains(mark.message.as_str())
-                        && mark.related.iter().any(|link| link.message == IN_MACRO))
+                        && mark
+                            .related
+                            .iter()
+                            .any(|link| link.message == IN_MACRO))
         })
         .collect();
     (stories, echoes)
@@ -249,7 +267,11 @@ pub(super) fn first_line_of(range: &Range<usize>, text: &TextSnapshot) -> Range<
         end -= 1;
     }
     // A range that is only a line break stays as it is: a place has to be somewhere.
-    if end > range.start { range.start..end } else { range.clone() }
+    if end > range.start {
+        range.start..end
+    } else {
+        range.clone()
+    }
 }
 
 fn place(
@@ -268,7 +290,12 @@ fn place(
         },
         origin,
         aside,
-        message: message.lines().next().unwrap_or("").trim().to_owned(),
+        message: message
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
     }
 }
 

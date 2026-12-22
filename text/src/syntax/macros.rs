@@ -37,7 +37,9 @@ impl MacroSite {
         if at >= text.len() {
             return None;
         }
-        let mut node = tree.root_node().descendant_for_byte_range(at, at + 1)?;
+        let mut node = tree
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)?;
         loop {
             match node.kind() {
                 "macro_invocation" => return Self::call(node, text),
@@ -63,7 +65,14 @@ impl MacroSite {
     fn call_end(node: Node<'_>) -> usize {
         // The grammar wraps a call that is an item, or is at the top of a file.
         let item = match node.parent() {
-            Some(wrapper) if matches!(wrapper.kind(), "expression_statement" | "macro_invocation_item") => wrapper,
+            Some(wrapper)
+                if matches!(
+                    wrapper.kind(),
+                    "expression_statement" | "macro_invocation_item"
+                ) =>
+            {
+                wrapper
+            }
             _ => node,
         };
         let of_items = item

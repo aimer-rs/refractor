@@ -4,10 +4,10 @@
 //! the same as a save by hand: the file is written, git is asked again, and the language server is told, which makes it check the
 //! project. A save is made from what the user does, and not from inside an update of the workspace.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::venus::{Lifecycle, LifecycleSubscription, on_lifecycle};

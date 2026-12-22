@@ -357,7 +357,11 @@ impl Settings {
         server.extensions = server
             .extensions
             .into_iter()
-            .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+            .map(|ext| {
+                ext.trim()
+                    .trim_start_matches('.')
+                    .to_ascii_lowercase()
+            })
             .filter(|ext| !ext.is_empty())
             .collect();
         if server.language_id.trim().is_empty() {
@@ -550,22 +554,42 @@ mod tests {
     #[test]
     fn tests_are_run_by_cargo_until_the_user_picks_nextest_and_the_pick_is_kept_in_the_file() {
         assert_eq!(Settings::default().test_runner(), TestRunner::Cargo);
-        assert_eq!(TestRunner::ALL.map(TestRunner::label), ["cargo test", "nextest"]);
-        for (runner, word) in [(TestRunner::Cargo, "cargo"), (TestRunner::Nextest, "nextest")] {
+        assert_eq!(
+            TestRunner::ALL.map(TestRunner::label),
+            ["cargo test", "nextest"]
+        );
+        for (runner, word) in [
+            (TestRunner::Cargo, "cargo"),
+            (TestRunner::Nextest, "nextest"),
+        ] {
             let mut settings = Settings::default();
             settings.set_test_runner(runner);
             let text = settings.to_toml();
-            assert!(text.contains(&format!("test_runner = \"{word}\"")), "{text}");
-            assert_eq!(Settings::from_toml(&text).expect("settings").test_runner(), runner);
+            assert!(
+                text.contains(&format!("test_runner = \"{word}\"")),
+                "{text}"
+            );
+            assert_eq!(
+                Settings::from_toml(&text)
+                    .expect("settings")
+                    .test_runner(),
+                runner
+            );
         }
         let old = Settings::from_toml("font_size = 14").expect("a file with no such key");
         assert_eq!(old.test_runner(), TestRunner::Cargo);
-        assert!(Settings::from_toml("test_runner = \"make\"").is_err(), "a runner that there is not");
+        assert!(
+            Settings::from_toml("test_runner = \"make\"").is_err(),
+            "a runner that there is not"
+        );
     }
 
     #[test]
     fn the_linked_error_visual_starts_as_inline_labels_and_is_kept_in_the_file() {
-        assert_eq!(Settings::default().linked_error_visual(), LinkedErrorVisual::Inline);
+        assert_eq!(
+            Settings::default().linked_error_visual(),
+            LinkedErrorVisual::Inline
+        );
         assert_eq!(
             LinkedErrorVisual::ALL.map(LinkedErrorVisual::label),
             ["Inline labels", "Gutter bar", "Off"]
@@ -818,9 +842,24 @@ mod tests {
         settings.set_line_width(10_000);
         assert_eq!(settings.line_width(), 200);
         settings.set_line_width(80);
-        assert_eq!(Settings::from_toml(&settings.to_toml()).unwrap().line_width(), 80);
-        assert_eq!(Settings::from_toml("line_width = 3").unwrap().line_width(), 40);
-        assert_eq!(Settings::from_toml("font_size = 12").unwrap().line_width(), 100);
+        assert_eq!(
+            Settings::from_toml(&settings.to_toml())
+                .unwrap()
+                .line_width(),
+            80
+        );
+        assert_eq!(
+            Settings::from_toml("line_width = 3")
+                .unwrap()
+                .line_width(),
+            40
+        );
+        assert_eq!(
+            Settings::from_toml("font_size = 12")
+                .unwrap()
+                .line_width(),
+            100
+        );
     }
 
     #[test]

@@ -37,11 +37,16 @@ impl Lsp {
         let params = json!({"textDocument": {"uri": protocol::uri_of(path)}});
         let asked = path.to_path_buf();
         self.ask_for(path, Self::RUNNABLES, params, move |reply| {
-            done(reply.as_ref().and_then(Value::as_array).map(|all| {
-                all.iter()
-                    .filter_map(|one| Runnable::of(one, &asked))
-                    .collect()
-            }));
+            done(
+                reply
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .map(|all| {
+                        all.iter()
+                            .filter_map(|one| Runnable::of(one, &asked))
+                            .collect()
+                    }),
+            );
         });
     }
 }

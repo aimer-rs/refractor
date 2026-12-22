@@ -133,10 +133,10 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::quiver::winit::event::WindowEvent;
     use aimer::{AimerApp, Dimension, SizedBox};
-    use aimer::quiver::HeadlessOptions;
 
     #[test]
     fn tells_the_width_the_child_got_once_and_again_when_it_changes() {
@@ -144,7 +144,9 @@ mod tests {
         let record = Rc::clone(&seen);
         let widget = WidthWatch::new(
             Rc::new(move |width| record.borrow_mut().push(width)),
-            SizedBox::new().width(Dimension::Percent(100.0)).height(20.0),
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .height(20.0),
         );
         let mut app = AimerApp::start_headless_with(
             widget,
@@ -167,7 +169,9 @@ mod tests {
         let record = Rc::clone(&seen);
         let widget = WidthWatch::new(
             Rc::new(move |width| record.borrow_mut().push(width)),
-            SizedBox::new().width(Dimension::Percent(100.0)).height(20.0),
+            SizedBox::new()
+                .width(Dimension::Percent(100.0))
+                .height(20.0),
         );
         let mut app = AimerApp::start_headless_with(
             widget,

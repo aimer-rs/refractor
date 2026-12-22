@@ -6,10 +6,10 @@ use aimer::Venus;
 use aimer::input::TextEditingController;
 use serde_json::json;
 
-use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
-use refractor_lsp::{Lsp, SignatureHelp};
 use crate::param_hint::ParamHintCell;
 use crate::syntax::{SyntaxHighlighter, SyntaxPalette};
+use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_lsp::{Lsp, SignatureHelp};
 
 const FILE: &str = "/project/src/main.rs";
 

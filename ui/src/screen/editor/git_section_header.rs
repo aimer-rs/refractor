@@ -6,11 +6,11 @@ use std::rc::Rc;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BoxDecoration, LayoutSpacing, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, FontWeight, Icons, Key, Row, State,
-    StateView, StatefulWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, FontWeight,
+    Icons, Key, Row, State, StateView, StatefulWidget, Widget,
+};
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;
@@ -36,8 +36,19 @@ pub(super) struct GitSectionHeader {
 
 impl GitSectionHeader {
     /// `title` is shown as it is, its count included; `key` tells the sections apart.
-    pub(super) fn new(key: &'static str, title: String, open: bool, on_toggle: Rc<dyn Fn()>) -> Self {
-        Self { key: Some(Key::from(key)), title, open, on_toggle, check: None }
+    pub(super) fn new(
+        key: &'static str,
+        title: String,
+        open: bool,
+        on_toggle: Rc<dyn Fn()>,
+    ) -> Self {
+        Self {
+            key: Some(Key::from(key)),
+            title,
+            open,
+            on_toggle,
+            check: None,
+        }
     }
 
     /// Gives the header the box that selects all of its section.
@@ -81,7 +92,11 @@ impl State<GitSectionHeader> for GitSectionHeaderState {
             .font_weight(FontWeight::Bold);
 
         let toggle = Rc::clone(&this.on_toggle);
-        let chevron = if this.open { Icons::CHEVRON_DOWN } else { Icons::CHEVRON_RIGHT };
+        let chevron = if this.open {
+            Icons::CHEVRON_DOWN
+        } else {
+            Icons::CHEVRON_RIGHT
+        };
         let mut items: Vec<AnyWidget> = vec![
             Button::new()
                 .no_decor()
@@ -97,7 +112,11 @@ impl State<GitSectionHeader> for GitSectionHeaderState {
                     .on_press(move || on_press())
                     .build(move |_| {
                         icon(
-                            if all { Icons::SQUARE_CHECK } else { Icons::SQUARE },
+                            if all {
+                                Icons::SQUARE_CHECK
+                            } else {
+                                Icons::SQUARE
+                            },
                             16,
                             if all { theme.marker } else { theme.muted },
                         )
@@ -122,7 +141,11 @@ impl State<GitSectionHeader> for GitSectionHeaderState {
                 .boxed(),
         );
 
-        let background = if this.hovered { theme.hover } else { Color::Transparent };
+        let background = if this.hovered {
+            theme.hover
+        } else {
+            Color::Transparent
+        };
         MouseRegion::new()
             .on_hover_enter(move || this.set_state(|state| state.hovered = true))
             .on_hover_exit(move || this.set_state(|state| state.hovered = false))

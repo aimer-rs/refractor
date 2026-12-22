@@ -58,16 +58,17 @@ mod tests {
         lsp.open(Path::new(FILE), &controller, Rc::new(|| {}));
         settle(&venus);
         let _ = fake.methods();
-        fake.mailbox.push(Event::Message(Incoming::Response {
-            id: 1,
-            result: Ok(json!({
-                "capabilities": {
-                    "textDocumentSync": 2,
-                    "positionEncoding": "utf-8",
-                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
-                }
-            })),
-        }));
+        fake.mailbox
+            .push(Event::Message(Incoming::Response {
+                id: 1,
+                result: Ok(json!({
+                    "capabilities": {
+                        "textDocumentSync": 2,
+                        "positionEncoding": "utf-8",
+                        "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                    }
+                })),
+            }));
         settle(&venus);
         let _ = fake.methods();
 
@@ -82,21 +83,25 @@ mod tests {
         let told = fake.methods();
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].0, "textDocument/signatureHelp");
-        assert_eq!(told[0].1["position"], json!({"line": 0, "character": caret}));
+        assert_eq!(
+            told[0].1["position"],
+            json!({"line": 0, "character": caret})
+        );
 
-        fake.mailbox.push(Event::Message(Incoming::Response {
-            id,
-            result: Ok(json!({
-                "signatures": [{
-                    "label": "fn foo(a: i32, b: &str)",
-                    "parameters": [
-                        {"label": "a: i32"},
-                        {"label": "b: &str"},
-                    ],
-                }],
-                "activeParameter": 1,
-            })),
-        }));
+        fake.mailbox
+            .push(Event::Message(Incoming::Response {
+                id,
+                result: Ok(json!({
+                    "signatures": [{
+                        "label": "fn foo(a: i32, b: &str)",
+                        "parameters": [
+                            {"label": "a: i32"},
+                            {"label": "b: &str"},
+                        ],
+                    }],
+                    "activeParameter": 1,
+                })),
+            }));
         settle(&venus);
         assert_eq!(
             *got.borrow(),
@@ -117,10 +122,13 @@ mod tests {
         lsp.open(Path::new(FILE), &controller, Rc::new(|| {}));
         settle(&venus);
         let _ = fake.methods();
-        fake.mailbox.push(Event::Message(Incoming::Response {
-            id: 1,
-            result: Ok(json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}})),
-        }));
+        fake.mailbox
+            .push(Event::Message(Incoming::Response {
+                id: 1,
+                result: Ok(
+                    json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+                ),
+            }));
         settle(&venus);
         let _ = fake.methods();
 

@@ -5,17 +5,17 @@
 //! notes keep to their names while the text is typed in, and are asked for again when it has settled.
 
 use crate::pane_answers::Kept;
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::input::TextEditingController;
 use aimer::input::input::{Inlay, Inlays, TextSnapshot};
 use aimer::{Color, Venus};
 
-use refractor_base::redraw::Redraw;
 use crate::fonts;
+use refractor_base::redraw::Redraw;
 use refractor_lsp::{Hint, HintKind, Lsp, Status};
 
 /// What the hints are drawn in.
@@ -230,7 +230,9 @@ impl Hints {
                     .padded(left, hint.pad_right)
             })
             .collect();
-        let built = Inlays::new(items).of_text(loaded.text.clone()).family(fonts::ui_family());
+        let built = Inlays::new(items)
+            .of_text(loaded.text.clone())
+            .family(fonts::ui_family());
         *self.built.borrow_mut() = Some(built.clone());
         Some(built)
     }

@@ -1,16 +1,18 @@
 use std::rc::Rc;
 
 use super::search_popup::SearchPopup;
-use refractor_workspace::workspace::Workspace;
-use refractor_search::Search;
 use crate::components::popup::Popup;
-use aimer::animation::{AnimatedPaint, AnimationController, AnimationStatus, PaintPresentation, curves};
+use aimer::animation::{
+    AnimatedPaint, AnimationController, AnimationStatus, PaintPresentation, curves,
+};
 use aimer::canvas::Mat3;
 use aimer::shortcut::ChordMods;
 use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, ResolvedSize, Shortcuts, Stack, State,
     StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
+use refractor_search::Search;
+use refractor_workspace::workspace::Workspace;
 
 /// Puts the search over its child: pressing `Shift` twice opens it with a compositor-driven
 /// scale-and-opacity transition, and what it needs is made then and not before, so a window that
@@ -210,7 +212,10 @@ mod tests {
             width: 0.0,
             height: 0.0,
         };
-        assert_eq!(overlay_presentation(-0.5, size, SearchLayer::SCALE_FROM).opacity, 0.0);
+        assert_eq!(
+            overlay_presentation(-0.5, size, SearchLayer::SCALE_FROM).opacity,
+            0.0
+        );
         let over = overlay_presentation(1.5, size, SearchLayer::SCALE_FROM);
         assert_eq!(over.opacity, 1.0);
         assert_eq!(over.transform, Mat3::identity());

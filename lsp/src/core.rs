@@ -3,11 +3,11 @@
 //! interface calls it on the thread it is made for and says when to flush and when to listen, so that
 //! the whole of what it does can be tried with a server that is made of a script.
 
+use aimer::time::{Duration, Instant};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use aimer::time::{Duration, Instant};
 
 use aimer::input::TextEditingController;
 use serde_json::Value;
@@ -99,10 +99,10 @@ impl Summary {
                     ),
                 }
             }
-            Status::Failed(why) =>{
+            Status::Failed(why) => {
                 aimer::console::error!("Language server failed: {why}");
-                 format!("Language server failed: {why}")
-            },
+                format!("Language server failed: {why}")
+            }
             Status::Stopped => "Language server stopped".to_owned(),
         })
     }
@@ -180,7 +180,10 @@ impl Core {
 
     /// The cargo target triple overridden for this workspace, or `None` for the host default.
     pub fn target(&self) -> Option<String> {
-        self.config.rust_analyzer.then(|| self.target.clone()).flatten()
+        self.config
+            .rust_analyzer
+            .then(|| self.target.clone())
+            .flatten()
     }
 
     /// Sets the cargo target triple and notifies the running server. Returns `true` if changed.
@@ -359,10 +362,7 @@ impl Core {
     }
 
     /// Tells the server that files were created, modified, or deleted on disk.
-    pub fn watched_files_changed(
-        &mut self,
-        events: &[(PathBuf, super::protocol::WatchEventKind)],
-    ) {
+    pub fn watched_files_changed(&mut self, events: &[(PathBuf, super::protocol::WatchEventKind)]) {
         self.flush();
         if let Some(session) = &mut self.session {
             session.watched_files_changed(events);
@@ -459,8 +459,12 @@ impl Core {
                     server: self.config.id.clone(),
                     status: Some(session.status().clone()),
                     progress: shown.as_ref().map(|shown| shown.label.clone()),
-                    progress_percentage: shown.as_ref().and_then(|shown| shown.percentage),
-                    fill_pending: shown.as_ref().is_some_and(|shown| shown.fill_pending),
+                    progress_percentage: shown
+                        .as_ref()
+                        .and_then(|shown| shown.percentage),
+                    fill_pending: shown
+                        .as_ref()
+                        .is_some_and(|shown| shown.fill_pending),
                     errors,
                     warnings,
                 }
@@ -529,8 +533,12 @@ impl Core {
             server: self.config.id.clone(),
             status: Some(session.status().clone()),
             progress: shown.as_ref().map(|shown| shown.label.clone()),
-            progress_percentage: shown.as_ref().and_then(|shown| shown.percentage),
-            fill_pending: shown.as_ref().is_some_and(|shown| shown.fill_pending),
+            progress_percentage: shown
+                .as_ref()
+                .and_then(|shown| shown.percentage),
+            fill_pending: shown
+                .as_ref()
+                .is_some_and(|shown| shown.fill_pending),
             errors,
             warnings,
         })
@@ -746,10 +754,10 @@ mod tests {
     use super::*;
     use crate::protocol;
     use crate::transport::{self, Incoming};
+    use aimer::time::Duration;
     use serde_json::{Value, json};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
-    use aimer::time::Duration;
 
     const FILE: &str = "/project/src/main.rs";
 
@@ -1365,7 +1373,11 @@ mod tests {
         answer_initialize(&fake, &mut core);
         let _ = fake.take();
         assert_eq!(core.summary(Path::new(FILE)).progress, None);
-        assert_eq!(core.summary(Path::new(FILE)).progress_percentage, None);
+        assert_eq!(
+            core.summary(Path::new(FILE))
+                .progress_percentage,
+            None
+        );
         fake.says(Incoming::Notification { method: protocol::PROGRESS.into(), params: json!({"token": "a", "value": {"kind": "begin", "title": "Loading workspace", "percentage": 5}}) });
         assert!(core.receive(), "something to show");
         // A job that says how far it is is named at first, and shown as a fill once it has gone on for a while: see `FILL_AFTER`.
@@ -1379,18 +1391,30 @@ mod tests {
         });
         assert!(core.receive());
         assert_eq!(core.summary(Path::new(FILE)).progress, None);
-        assert_eq!(core.summary(Path::new(FILE)).progress_percentage, None);
+        assert_eq!(
+            core.summary(Path::new(FILE))
+                .progress_percentage,
+            None
+        );
     }
 
     #[test]
     fn the_summary_names_the_server_whether_or_not_it_runs() {
         let fake = Fake::new();
         let mut core = core_with(&fake);
-        assert_eq!(core.summary(Path::new(FILE)).server, "rust-analyzer", "named before it was ever run");
+        assert_eq!(
+            core.summary(Path::new(FILE)).server,
+            "rust-analyzer",
+            "named before it was ever run"
+        );
         core.track(PathBuf::from(FILE), TextEditingController::with_text("x\n"));
         let _ = core.sync();
         answer_initialize(&fake, &mut core);
-        assert_eq!(core.summary(Path::new(FILE)).server, "rust-analyzer", "and as it runs");
+        assert_eq!(
+            core.summary(Path::new(FILE)).server,
+            "rust-analyzer",
+            "and as it runs"
+        );
     }
 
     #[test]
@@ -1508,7 +1532,10 @@ mod tests {
                     {
                         break found.1;
                     }
-                    assert!(aimer::time::Instant::now() < waited, "no answer for {text:?}");
+                    assert!(
+                        aimer::time::Instant::now() < waited,
+                        "no answer for {text:?}"
+                    );
                     std::thread::sleep(Duration::from_millis(5));
                 };
                 match answer {

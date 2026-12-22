@@ -1,9 +1,9 @@
 //! Horizontal drag-and-drop for open file tabs in the tab bar, unifying primary click (activate),
 //! secondary click (tab context menu), and primary drag (reorder) in one pointer-capturing element.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::animation::AnimInstant;
 use aimer::dnd::{
@@ -15,13 +15,13 @@ use aimer::events::pointer::{PointerButton, PointerSource};
 use aimer::input::gesture::{LONG_PRESS_DURATION, MOUSE_TAP_TOLERANCE, TAP_SLOP};
 use aimer::modal::ModalScope;
 use aimer::style::{LayoutSpacing, TextOverflow};
-use aimer::{
-    AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement, EventResult,
-    EventTreeRole, FollowUp, InteractionBounds, InteractionDisagreement, InteractionSource, LayoutElement, PointerKey,
-    Rebuildable, ResolvedSize, Row as Line, ScrollController, Size, Vec2d, Venus, VisitorElement, Widget, claim_pointer,
-    list,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyElement, AnyWidget, BoxAlignment, BuildContext, Container, Drawable, Element, EventElement,
+    EventResult, EventTreeRole, FollowUp, InteractionBounds, InteractionDisagreement,
+    InteractionSource, LayoutElement, PointerKey, Rebuildable, ResolvedSize, Row as Line,
+    ScrollController, Size, Vec2d, Venus, VisitorElement, Widget, claim_pointer, list,
+};
 
 use crate::components::icon::material;
 use crate::components::popup::Popup;
@@ -736,10 +736,10 @@ mod tests {
 
     #[test]
     fn right_click_on_tab_fires_on_press_down_and_not_again_on_release() {
+        use aimer::quiver::HeadlessOptions;
         use aimer::quiver::winit::dpi::PhysicalPosition;
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::{AimerApp, SizedBox};
-        use aimer::quiver::HeadlessOptions;
 
         DragSession::cancel_any();
         DragOverlay::hide();

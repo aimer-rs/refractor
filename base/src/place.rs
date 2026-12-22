@@ -34,11 +34,30 @@ impl Place {
     const SCHEMES: &'static [&'static str] = &[
         Self::SCHEME,
         // `scheme://file/PATH:LINE:COLUMN`
-        "vscode", "vscode-insiders", "vscodium", "cursor", "windsurf", "zed",
+        "vscode",
+        "vscode-insiders",
+        "vscodium",
+        "cursor",
+        "windsurf",
+        "zed",
         // `scheme://open?url=file://PATH&line=LINE&column=COLUMN`
-        "txmt", "mvim", "subl", "emacs", "xcode",
+        "txmt",
+        "mvim",
+        "subl",
+        "emacs",
+        "xcode",
         // `scheme://open?file=PATH&line=LINE&column=COLUMN`, one scheme for each product of JetBrains, and Atom's own shape
-        "idea", "phpstorm", "webstorm", "pycharm", "goland", "rubymine", "clion", "rider", "rustrover", "datagrip", "atom",
+        "idea",
+        "phpstorm",
+        "webstorm",
+        "pycharm",
+        "goland",
+        "rubymine",
+        "clion",
+        "rider",
+        "rustrover",
+        "datagrip",
+        "atom",
         // `jetbrains://PRODUCT/navigate/reference?project=NAME&path=PATH:LINE:COLUMN`
         "jetbrains",
     ];
@@ -63,14 +82,22 @@ impl Place {
         if !Self::is_link(url) {
             return Err(Self::UNKNOWN_ACTION);
         }
-        let (_, rest) = url.split_once(':').expect("a link has a scheme");
-        let rest = rest.strip_prefix("//").ok_or(Self::UNKNOWN_ACTION)?;
-        let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
+        let (_, rest) = url
+            .split_once(':')
+            .expect("a link has a scheme");
+        let rest = rest
+            .strip_prefix("//")
+            .ok_or(Self::UNKNOWN_ACTION)?;
+        let rest = rest
+            .split_once('#')
+            .map_or(rest, |(before, _)| before);
         let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
         let (host, path) = target.split_once('/').unwrap_or((target, ""));
         match (host, path) {
             ("file", _) => Self::from_path(path),
-            ("open", _) | ("core", "open/file") | (_, "navigate/reference") => Self::from_query(query),
+            ("open", _) | ("core", "open/file") | (_, "navigate/reference") => {
+                Self::from_query(query)
+            }
             _ => Err(Self::UNKNOWN_ACTION),
         }
     }
@@ -92,7 +119,11 @@ impl Place {
                 _ => {}
             }
         }
-        let named = file.or(filename).or(url).or(path).unwrap_or_default();
+        let named = file
+            .or(filename)
+            .or(url)
+            .or(path)
+            .unwrap_or_default();
         let (path, suffix_line, suffix_column) = Self::located(named)?;
         Ok(Self {
             path,
@@ -131,7 +162,9 @@ impl Place {
         let line = Self::number(numbers.first().copied())?;
         let column = Self::number(numbers.get(1).copied())?;
         // The URL of a file names it: `file:///work/a.vue`, or `file://localhost/work/a.vue`.
-        let name = name.strip_prefix("file://").map_or(name, |rest| rest.strip_prefix("localhost").unwrap_or(rest));
+        let name = name
+            .strip_prefix("file://")
+            .map_or(name, |rest| rest.strip_prefix("localhost").unwrap_or(rest));
         if name.is_empty() || name == "/" {
             return Err(Self::NO_FILE);
         }

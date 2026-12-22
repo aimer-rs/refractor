@@ -22,7 +22,11 @@ const CLOSE: f32 = 0.002;
 
 /// Where a glide from `from` to `to` is at `progress`, `0.0` at its start and `1.0` at its end, which is `to` itself.
 pub fn glide(from: f32, to: f32, progress: f32) -> f32 {
-    let progress = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 1.0 };
+    let progress = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     // The share of the way that is covered: the exponential approach, made to arrive exactly at the end of the span.
     let covered = (1.0 - (-SPAN * progress).exp()) / (1.0 - (-SPAN).exp());
     from + (to - from) * covered
@@ -40,7 +44,11 @@ impl Chaser {
     pub fn new(value: f32) -> Self {
         let controller = AnimationController::new(GLIDE, curves::LINEAR);
         controller.set_value(1.0);
-        Self { from: value, to: value, controller }
+        Self {
+            from: value,
+            to: value,
+            controller,
+        }
     }
 
     /// The controller that is moving, which a widget draws by: its value is how far the glide is.
@@ -132,7 +140,8 @@ mod tests {
     }
 
     #[test]
-    fn a_target_ahead_is_glided_to_from_where_the_value_is_and_not_from_where_the_last_glide_began() {
+    fn a_target_ahead_is_glided_to_from_where_the_value_is_and_not_from_where_the_last_glide_began()
+    {
         let mut chaser = Chaser::new(0.0);
         chaser.retarget(0.5);
         assert_eq!(chaser.span(), (0.0, 0.5));
@@ -141,7 +150,11 @@ mod tests {
         let here = chaser.value();
         assert!(here > 0.0 && here < 0.5);
         chaser.retarget(0.9);
-        assert!((chaser.span().0 - here).abs() < EPS, "it goes on from where it is: {:?}", chaser.span());
+        assert!(
+            (chaser.span().0 - here).abs() < EPS,
+            "it goes on from where it is: {:?}",
+            chaser.span()
+        );
         assert_eq!(chaser.span().1, 0.9);
     }
 
@@ -152,10 +165,16 @@ mod tests {
         chaser.controller().set_value(1.0);
         assert!((chaser.value() - 0.6).abs() < EPS);
         chaser.retarget(0.55);
-        assert!((chaser.value() - 0.6).abs() < EPS, "a step back of a rounding is passed over");
+        assert!(
+            (chaser.value() - 0.6).abs() < EPS,
+            "a step back of a rounding is passed over"
+        );
         assert!(chaser.span().1 >= 0.6 - EPS, "{:?}", chaser.span());
         chaser.retarget(0.1);
-        assert!((chaser.value() - 0.1).abs() < EPS, "a new beginning is there at once");
+        assert!(
+            (chaser.value() - 0.1).abs() < EPS,
+            "a new beginning is there at once"
+        );
         assert_eq!(chaser.span(), (0.1, 0.1));
     }
 

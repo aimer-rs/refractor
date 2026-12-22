@@ -154,13 +154,19 @@ mod tests {
 
     #[test]
     fn a_crate_of_the_workspace_comes_before_what_fits_the_word_better() {
-        let mut items: Vec<Item> = ["serde", "serde_json", "my-serde", "other"].map(named).into();
+        let mut items: Vec<Item> = ["serde", "serde_json", "my-serde", "other"]
+            .map(named)
+            .into();
         for item in &mut items {
             item.kind = refractor_lsp::ItemKind::Crate;
         }
         items[2].kind = refractor_lsp::ItemKind::LocalCrate;
         items[3].kind = refractor_lsp::ItemKind::LocalCrate;
-        assert_eq!(rank(&items, None, "serde", true), [2, 0, 1], "and one that does not fit is not offered");
+        assert_eq!(
+            rank(&items, None, "serde", true),
+            [2, 0, 1],
+            "and one that does not fit is not offered"
+        );
         assert_eq!(rank(&items, None, "", true), [2, 3, 0, 1]);
     }
 

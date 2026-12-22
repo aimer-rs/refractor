@@ -1,6 +1,6 @@
 use super::*;
-use std::rc::Rc;
 use refractor_base::scratch::Scratch;
+use std::rc::Rc;
 
 fn notify() -> Rc<dyn Fn()> {
     Rc::new(|| {})
@@ -23,9 +23,17 @@ fn a_workspace_begins_without_the_tab_and_the_action_opens_it_and_shows_it() {
     space.open_sudoku();
     assert!(space.sudoku_open && space.sudoku_active());
     assert_eq!(space.active, Some(Workspace::SUDOKU_TAB));
-    assert!(space.sudoku().is_some_and(|game| game.clues() > 0), "with a puzzle to play");
+    assert!(
+        space
+            .sudoku()
+            .is_some_and(|game| game.clues() > 0),
+        "with a puzzle to play"
+    );
     space.activate(file);
-    assert!(!space.sudoku_active() && space.sudoku_open, "still open when another tab is shown");
+    assert!(
+        !space.sudoku_active() && space.sudoku_open,
+        "still open when another tab is shown"
+    );
     space.activate(Workspace::SUDOKU_TAB);
     assert!(space.sudoku_active());
 }
@@ -72,7 +80,10 @@ fn closing_it_shows_what_is_left_in_the_order_of_the_tab_bar() {
     space.open_settings();
     space.open_sudoku();
     space.close(Workspace::SUDOKU_TAB);
-    assert!(space.settings_active(), "the settings when there is no file");
+    assert!(
+        space.settings_active(),
+        "the settings when there is no file"
+    );
     space.close(Workspace::SETTINGS_TAB);
     space.open_sudoku();
     space.close(Workspace::SUDOKU_TAB);

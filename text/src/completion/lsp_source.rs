@@ -23,7 +23,11 @@ impl Source for LspSource {
     }
 
     fn resolve(&self, item: &Item, done: Box<dyn FnOnce(Option<ResolvedItem>)>) {
-        match item.resolve.as_ref().or(item.doc_resolve.as_ref()) {
+        match item
+            .resolve
+            .as_ref()
+            .or(item.doc_resolve.as_ref())
+        {
             Some(payload) => self.lsp.resolve(&self.path, payload, done),
             None => done(None),
         }

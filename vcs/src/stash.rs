@@ -44,7 +44,11 @@ pub fn stash_files(dir: &Path, files: &[PathBuf], message: &str) -> Result<Stash
     if repo.state() != RepositoryState::Clean {
         return Err("Commit or abort the merge before stashing".to_owned());
     }
-    if repo.index().map_err(|e| e.to_string())?.has_conflicts() {
+    if repo
+        .index()
+        .map_err(|e| e.to_string())?
+        .has_conflicts()
+    {
         return Err("Resolve the conflicts before stashing".to_owned());
     }
     let stasher = signature(&repo)?;
@@ -57,14 +61,19 @@ pub fn stash_files(dir: &Path, files: &[PathBuf], message: &str) -> Result<Stash
     for file in files {
         options.pathspec(repo_path(file));
     }
-    let stashed = repo.stash_save_ext(Some(&mut options)).map_err(|e| match e.code() {
-        ErrorCode::NotFound => "A file selected has no changes to stash".to_owned(),
-        _ => e.to_string(),
-    })?;
+    let stashed = repo
+        .stash_save_ext(Some(&mut options))
+        .map_err(|e| match e.code() {
+            ErrorCode::NotFound => "A file selected has no changes to stash".to_owned(),
+            _ => e.to_string(),
+        })?;
     let message = message.trim();
     if !message.is_empty() {
         let branch = match repo.head() {
-            Ok(head) if head.is_branch() => head.shorthand().unwrap_or("(no branch)").to_owned(),
+            Ok(head) if head.is_branch() => head
+                .shorthand()
+                .unwrap_or("(no branch)")
+                .to_owned(),
             _ => "(no branch)".to_owned(),
         };
         retitle(&repo, stashed, &stasher, &format!("On {branch}: {message}"))
@@ -75,7 +84,8 @@ pub fn stash_files(dir: &Path, files: &[PathBuf], message: &str) -> Result<Stash
         .into_iter()
         .next()
         .ok_or_else(|| "The stash was not saved".to_owned())?;
-    reset_to_head(&repo, files).map_err(|e| format!("Stashed, but the files were not reset: {e}"))?;
+    reset_to_head(&repo, files)
+        .map_err(|e| format!("Stashed, but the files were not reset: {e}"))?;
     Ok(saved)
 }
 
@@ -84,10 +94,16 @@ pub fn stash_files(dir: &Path, files: &[PathBuf], message: &str) -> Result<Stash
 fn reset_to_head(repo: &Repository, files: &[PathBuf]) -> Result<(), git2::Error> {
     let head = repo.head()?.peel_to_commit()?;
     let tree = head.tree()?;
-    let specs: Vec<String> = files.iter().map(|file| repo_path(file)).collect();
+    let specs: Vec<String> = files
+        .iter()
+        .map(|file| repo_path(file))
+        .collect();
     repo.reset_default(Some(head.as_object()), specs.iter())?;
 
-    let workdir = repo.workdir().expect("stash_files refuses a bare repository").to_path_buf();
+    let workdir = repo
+        .workdir()
+        .expect("stash_files refuses a bare repository")
+        .to_path_buf();
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force().disable_pathspec_match(true);
     let mut any_tracked = false;
@@ -102,7 +118,8 @@ fn reset_to_head(repo: &Repository, files: &[PathBuf]) -> Result<(), git2::Error
             }
             // As git does, a folder the file leaves empty goes with it.
             let mut parent = path.parent();
-            while let Some(dir) = parent.filter(|dir| *dir != workdir && dir.starts_with(&workdir)) {
+            while let Some(dir) = parent.filter(|dir| *dir != workdir && dir.starts_with(&workdir))
+            {
                 if std::fs::remove_dir(dir).is_err() {
                     break;
                 }
@@ -118,7 +135,10 @@ fn reset_to_head(repo: &Repository, files: &[PathBuf]) -> Result<(), git2::Error
 
 /// `path` as git spells a path relative to the root: `/` between its parts on every system.
 fn repo_path(path: &Path) -> String {
-    path.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/")
+    path.iter()
+        .map(|part| part.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Puts the changes of `stash` back into the working files, and keeps the stash.
@@ -130,7 +150,8 @@ fn repo_path(path: &Path) -> String {
 pub fn apply_stash(dir: &Path, stash: &StashEntry) -> Result<(), String> {
     let mut repo = open_repo(dir)?;
     let index = find(&mut repo, stash)?;
-    repo.stash_apply(index, None).map_err(taking_back)
+    repo.stash_apply(index, None)
+        .map_err(taking_back)
 }
 
 /// Puts the changes of `stash` back into the working files, and drops it once they are. See
@@ -145,13 +166,18 @@ pub fn pop_stash(dir: &Path, stash: &StashEntry) -> Result<(), String> {
 pub fn drop_stash(dir: &Path, stash: &StashEntry) -> Result<(), String> {
     let mut repo = open_repo(dir)?;
     let index = find(&mut repo, stash)?;
-    repo.stash_drop(index).map_err(|e| e.to_string())
+    repo.stash_drop(index)
+        .map_err(|e| e.to_string())
 }
 
 fn list(repo: &mut Repository) -> Result<Vec<StashEntry>, git2::Error> {
     let mut entries = Vec::new();
     repo.stash_foreach(|index, message, id| {
-        entries.push(StashEntry { index, message: message.to_owned(), id: id.to_string() });
+        entries.push(StashEntry {
+            index,
+            message: message.to_owned(),
+            id: id.to_string(),
+        });
         true
     })?;
     Ok(entries)
@@ -174,7 +200,8 @@ fn find(repo: &mut Repository, stash: &StashEntry) -> Result<usize, String> {
 fn taking_back(error: git2::Error) -> String {
     match error.code() {
         ErrorCode::Conflict | ErrorCode::MergeConflict => {
-            "Files the stash changes have changes of their own: commit or stash them first".to_owned()
+            "Files the stash changes have changes of their own: commit or stash them first"
+                .to_owned()
         }
         _ => error.to_string(),
     }
@@ -192,11 +219,22 @@ fn retitle(
     let made = repo.find_commit(stash)?;
     let parents: Vec<git2::Commit<'_>> = made.parents().collect();
     let parents: Vec<&git2::Commit<'_>> = parents.iter().collect();
-    let titled = repo.commit(None, &made.author(), &made.committer(), message, &made.tree()?, &parents)?;
-    repo.find_reference(STASH_REF)?.set_target(titled, message)?;
+    let titled = repo.commit(
+        None,
+        &made.author(),
+        &made.committer(),
+        message,
+        &made.tree()?,
+        &parents,
+    )?;
+    repo.find_reference(STASH_REF)?
+        .set_target(titled, message)?;
     let mut log = repo.reflog(STASH_REF)?;
     // Moving the reference logged the titled commit over the stash just made, or logged nothing.
-    if log.get(0).is_some_and(|entry| entry.id_new() == titled) {
+    if log
+        .get(0)
+        .is_some_and(|entry| entry.id_new() == titled)
+    {
         log.remove(1, true)?;
     } else {
         log.remove(0, true)?;
@@ -240,9 +278,16 @@ mod tests {
         std::fs::create_dir(root.join("notes")).expect("mkdir");
         std::fs::write(root.join("notes/keep.txt"), "keep\n").expect("write keep");
         let stash = stash_files(&root, &paths(&["a.txt", "new.txt"]), "tidy").expect("stash");
-        assert_eq!(read(&root, "notes/keep.txt"), "keep\n", "an untracked file not chosen stays");
+        assert_eq!(
+            read(&root, "notes/keep.txt"),
+            "keep\n",
+            "an untracked file not chosen stays"
+        );
         assert_eq!(read(&root, "a.txt"), "a\n", "back to HEAD");
-        assert!(!root.join("new.txt").exists(), "the untracked file chosen went with it");
+        assert!(
+            !root.join("new.txt").exists(),
+            "the untracked file chosen went with it"
+        );
         assert_eq!(read(&root, "b.txt"), "b changed\n", "not chosen, untouched");
         assert!(stash.message.ends_with(": tidy"), "{}", stash.message);
         assert!(stash.message.starts_with("On "), "{}", stash.message);
@@ -250,7 +295,11 @@ mod tests {
 
         apply_stash(&root, &stash).expect("apply");
         assert_eq!(read(&root, "a.txt"), "a changed\n");
-        assert_eq!(read(&root, "new.txt"), "new\n", "the untracked file comes back");
+        assert_eq!(
+            read(&root, "new.txt"),
+            "new\n",
+            "the untracked file comes back"
+        );
         assert_eq!(read(&root, "b.txt"), "b changed\n");
     }
 
@@ -262,7 +311,10 @@ mod tests {
         std::fs::write(root.join("fresh/one.txt"), "one\n").expect("write one");
         let stash = stash_files(&root, &paths(&["a.txt", "fresh/one.txt"]), "").expect("stash");
         assert_eq!(read(&root, "a.txt"), "a\n", "the deleted file is back");
-        assert!(!root.join("fresh").exists(), "the folder the new file leaves empty goes");
+        assert!(
+            !root.join("fresh").exists(),
+            "the folder the new file leaves empty goes"
+        );
         pop_stash(&root, &stash).expect("pop");
         assert!(!root.join("a.txt").exists(), "deleted again");
         assert_eq!(read(&root, "fresh/one.txt"), "one\n");
@@ -283,7 +335,10 @@ mod tests {
         let second = stash_files(&root, &paths(&["b.txt"]), "second").expect("second");
         let listed = stashes(&root).expect("list");
         assert_eq!(
-            listed.iter().map(|s| (s.index, s.message.ends_with("second"))).collect::<Vec<_>>(),
+            listed
+                .iter()
+                .map(|s| (s.index, s.message.ends_with("second")))
+                .collect::<Vec<_>>(),
             vec![(0, true), (1, false)],
             "the newest first"
         );
@@ -309,10 +364,18 @@ mod tests {
     fn a_stash_no_longer_there_is_not_taken_for_another() {
         let (_scratch, root) = changed("stash-gone");
         let kept = stash_files(&root, &paths(&["a.txt"]), "kept").expect("kept");
-        let gone = StashEntry { index: 0, message: kept.message.clone(), id: "0".repeat(40) };
+        let gone = StashEntry {
+            index: 0,
+            message: kept.message.clone(),
+            id: "0".repeat(40),
+        };
         assert!(drop_stash(&root, &gone).is_err());
         assert!(pop_stash(&root, &gone).is_err());
-        assert_eq!(stashes(&root).expect("list"), vec![kept], "the stash at its place is left alone");
+        assert_eq!(
+            stashes(&root).expect("list"),
+            vec![kept],
+            "the stash at its place is left alone"
+        );
     }
 
     #[test]
@@ -320,21 +383,31 @@ mod tests {
         let (_scratch, root) = changed("stash-refused");
         assert!(stash_files(&root, &[], "none").is_err(), "no file chosen");
         stash_files(&root, &paths(&["a.txt"]), "a").expect("stash");
-        assert!(stash_files(&root, &paths(&["a.txt"]), "again").is_err(), "a.txt has no changes now");
+        assert!(
+            stash_files(&root, &paths(&["a.txt"]), "again").is_err(),
+            "a.txt has no changes now"
+        );
 
         let merging = crate::testing::stopped_merge("stash-merging");
-        let error = stash_files(&merging.0, &paths(&["app.rs"]), "conflicted").expect_err("refused");
+        let error =
+            stash_files(&merging.0, &paths(&["app.rs"]), "conflicted").expect_err("refused");
         assert!(error.contains("merge"), "{error}");
 
         // Resolved but not committed: the stash would carry the merge's changes off without it.
         std::fs::write(merging.0.join("app.rs"), "a\nours\nc\n").expect("resolve");
         let repo = Repository::open(&merging.0).expect("open");
         let mut index = repo.index().expect("index");
-        index.add_path(Path::new("app.rs")).expect("stage");
+        index
+            .add_path(Path::new("app.rs"))
+            .expect("stage");
         index.write().expect("write index");
         let error = stash_files(&merging.0, &paths(&["app.rs"]), "resolved").expect_err("refused");
         assert!(error.contains("merge"), "{error}");
-        assert_eq!(read(&merging.0, "app.rs"), "a\nours\nc\n", "nothing was touched");
+        assert_eq!(
+            read(&merging.0, "app.rs"),
+            "a\nours\nc\n",
+            "nothing was touched"
+        );
     }
 
     #[test]
@@ -345,7 +418,10 @@ mod tests {
         std::fs::write(root.join("x1.txt"), "plain\n").expect("write");
         stash_files(&root, &paths(&["x[1].txt"]), "").expect("stash");
         assert!(!root.join("x[1].txt").exists());
-        assert!(root.join("x1.txt").exists(), "not chosen, though `x[1].txt` matches it as a pattern");
+        assert!(
+            root.join("x1.txt").exists(),
+            "not chosen, though `x[1].txt` matches it as a pattern"
+        );
     }
 
     #[test]

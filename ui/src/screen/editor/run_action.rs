@@ -1,5 +1,7 @@
 //! Does an action that was chosen in Run Anything, and what it leaves for after the workspace was updated.
 
+use aimer::file_picker::FilePicker;
+use aimer::{ProviderHandle, Venus};
 use refractor_base::settings::Settings;
 use refractor_workspace::actions::{Action, Later, install_shell_script};
 use refractor_workspace::open_workspaces::OpenWorkspaces;
@@ -7,8 +9,6 @@ use refractor_workspace::workspace::{
     Workspace, begin_loading, finish_loading, open_git_commit, open_git_push, refresh_status,
     run_cargo_check,
 };
-use aimer::file_picker::FilePicker;
-use aimer::{ProviderHandle, Venus};
 
 /// Does `action` to the workspace, or to the window's workspaces, `windows`. What reads the disk or opens a modal is done
 /// after the update of the workspace is over, not inside it.
@@ -46,7 +46,9 @@ pub fn run(
         Later::GitCommit => open_git_commit(store),
         Later::GitPush => open_git_push(store),
         Later::CargoCheck => {
-            let auto_navigate = settings.read().cargo_auto_navigate_first_error();
+            let auto_navigate = settings
+                .read()
+                .cargo_auto_navigate_first_error();
             run_cargo_check(store, auto_navigate);
         }
         Later::ReloadLanguageServer => {
@@ -63,7 +65,9 @@ pub fn run(
                     let store = *store;
                     let blocking = venus.clone();
                     venus.spawn(async move {
-                        let (level, said) = blocking.spawn_blocking(install_shell_script).await;
+                        let (level, said) = blocking
+                            .spawn_blocking(install_shell_script)
+                            .await;
                         finish_loading(&store, notice, level, said);
                     });
                 }

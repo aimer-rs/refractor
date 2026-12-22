@@ -275,7 +275,11 @@ fn every_region_finds_what_the_whole_text_has_in_it() {
                 .filter(|(range, _)| range.start < end && range.end > start)
                 .cloned()
                 .collect();
-            assert_eq!(Brackets::depths(&tree, start..end), expected, "region {start}..{end}");
+            assert_eq!(
+                Brackets::depths(&tree, start..end),
+                expected,
+                "region {start}..{end}"
+            );
         }
     }
 }

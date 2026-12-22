@@ -5,11 +5,68 @@ pub(super) const SPACE: [char; 2] = [' ', '\t'];
 
 /// Tags that start a block of HTML, which ends at a blank line, even in the middle of a paragraph.
 const BLOCK_TAGS: [&str; 62] = [
-    "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col", "colgroup", "dd",
-    "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "frame",
-    "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link",
-    "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param", "search", "section",
-    "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
 ];
 
 /// The columns of the space at the start of `line`, with tab stops every four, and the bytes it takes.
@@ -38,7 +95,10 @@ pub(super) fn is_blank(line: &str) -> bool {
 /// The level of a `#` heading and what is written after the marks, without a closing run of them.
 pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
     let line = marked(line)?;
-    let level = line.bytes().take_while(|byte| *byte == b'#').count();
+    let level = line
+        .bytes()
+        .take_while(|byte| *byte == b'#')
+        .count();
     let rest = &line[level..];
     if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return None;
@@ -74,7 +134,10 @@ pub(super) fn fence(line: &str) -> Option<(u8, usize)> {
     if mark != b'`' && mark != b'~' {
         return None;
     }
-    let length = line.bytes().take_while(|byte| *byte == mark).count();
+    let length = line
+        .bytes()
+        .take_while(|byte| *byte == mark)
+        .count();
     (length >= 3 && !(mark == b'`' && line[length..].contains('`'))).then_some((mark, length))
 }
 
@@ -92,8 +155,13 @@ pub(super) fn is_rule(line: &str) -> bool {
     let Some(mark @ (b'-' | b'*' | b'_')) = line.bytes().next() else {
         return false;
     };
-    line.bytes().all(|byte| byte == mark || byte == b' ' || byte == b'\t')
-        && line.bytes().filter(|byte| *byte == mark).count() >= 3
+    line.bytes()
+        .all(|byte| byte == mark || byte == b' ' || byte == b'\t')
+        && line
+            .bytes()
+            .filter(|byte| *byte == mark)
+            .count()
+            >= 3
 }
 
 /// What is quoted by a line that starts with `>`.
@@ -127,7 +195,10 @@ pub(super) fn marker(line: &str) -> Option<Marker<'_>> {
         return None;
     }
     let rest = &line[bytes..];
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let digits = rest
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
     let mark = rest[digits..].chars().next()?;
     let number = match (digits, mark) {
         (0, '-' | '+' | '*') => None,
@@ -172,18 +243,29 @@ pub(super) fn html(line: &str) -> Option<(HtmlEnd, bool)> {
             return Some((HtmlEnd::On(end), true));
         }
     }
-    if line.strip_prefix('!').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic())) {
+    if line
+        .strip_prefix('!')
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+    {
         return Some((HtmlEnd::On(">"), true));
     }
     let closing = line.starts_with('/');
     let name = &line[usize::from(closing)..];
-    let length = name.bytes().take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-').count();
+    let length = name
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        .count();
     let (name, after) = name.split_at(length);
     if name.is_empty() || !(after.is_empty() || after.starts_with([' ', '\t', '>', '/'])) {
         return None;
     }
     let is = |tag: &&str| name.eq_ignore_ascii_case(tag);
-    for (tag, end) in [("pre", "</pre>"), ("script", "</script>"), ("style", "</style>"), ("textarea", "</textarea>")] {
+    for (tag, end) in [
+        ("pre", "</pre>"),
+        ("script", "</script>"),
+        ("style", "</style>"),
+        ("textarea", "</textarea>"),
+    ] {
         if !closing && is(&tag) {
             return Some((HtmlEnd::On(end), true));
         }
@@ -192,7 +274,8 @@ pub(super) fn html(line: &str) -> Option<(HtmlEnd, bool)> {
         return Some((HtmlEnd::Blank, true));
     }
     // Any other tag starts a block only when it is alone on its line.
-    let alone = line.trim_end_matches(SPACE).ends_with('>') && line.find('>') == Some(line.trim_end_matches(SPACE).len() - 1);
+    let alone = line.trim_end_matches(SPACE).ends_with('>')
+        && line.find('>') == Some(line.trim_end_matches(SPACE).len() - 1);
     alone.then_some((HtmlEnd::Blank, false))
 }
 

@@ -29,7 +29,11 @@ impl Workspace {
 
     /// Lets the file in the tab `id` be edited, for as long as the tab is open.
     pub fn unlock(&mut self, id: u64) {
-        if let Some(document) = self.documents.iter().find(|document| document.id == id) {
+        if let Some(document) = self
+            .documents
+            .iter()
+            .find(|document| document.id == id)
+        {
             document.set_read_only(false);
             self.touch();
         }
@@ -38,7 +42,11 @@ impl Workspace {
     /// Says again which of the open files may be edited, for another folder. One with unsaved changes is left as it is,
     /// so that they can be saved.
     pub(super) fn lock_library_files(&self) {
-        for document in self.documents.iter().filter(|document| !document.is_dirty()) {
+        for document in self
+            .documents
+            .iter()
+            .filter(|document| !document.is_dirty())
+        {
             document.set_read_only(self.is_library_file(&document.path));
         }
     }

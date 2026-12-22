@@ -6,25 +6,25 @@
 //! and the files that are read for the list, is not done while drawing.
 
 use crate::pane_answers::Kept;
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use aimer::time::Duration;
 
 use aimer::animation::AnimInstant;
 use aimer::events::element::NamedKey;
 use aimer::input::TextEditingController;
 use aimer::input::input::{FieldSpot, LineLabel, TextSnapshot};
 use aimer::share::{ShareRef, Shared};
-use aimer::{Color, ScrollController, Venus};
 use aimer::text::SpanStyle;
+use aimer::{Color, ScrollController, Venus};
 
 use self::spans::spans;
 use refractor_base::redraw::Redraw;
-use refractor_lsp::{Lens, LensLoad, Lsp, Place, Status};
 use refractor_base::settings::ThemeMode;
+use refractor_lsp::{Lens, LensLoad, Lsp, Place, Status};
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
 
 /// What a list of usages says of one of them: where it is, and the line of code it is on.

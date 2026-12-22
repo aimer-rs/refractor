@@ -11,8 +11,8 @@ use aimer::input::TextEditingController;
 use aimer::input::input::HoverSpot;
 
 use super::{Card, Fix, Problem};
-use refractor_lsp::Lsp;
 use crate::problem_lines::ProblemLines;
+use refractor_lsp::Lsp;
 
 /// The card for a place, asked for when the pointer rests on it.
 pub struct CardSource {
@@ -74,7 +74,11 @@ impl CardSource {
         let found = self.lines.at(start);
         if found.is_empty() {
             // A keyword has the words that are written for it, at once; the server has none for it.
-            if let Some(docs) = self.keywords.as_ref().and_then(|keywords| keywords(start)) {
+            if let Some(docs) = self
+                .keywords
+                .as_ref()
+                .and_then(|keywords| keywords(start))
+            {
                 publish(Some(Card::docs(spot, docs.to_owned())));
                 return;
             }

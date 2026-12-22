@@ -108,7 +108,11 @@ impl IncludeString {
         if joined && !self.folders.is_empty() && !self.folders.starts_with('/') {
             return Vec::new();
         }
-        let slash = if joined && self.folders.is_empty() { "/" } else { "" };
+        let slash = if joined && self.folders.is_empty() {
+            "/"
+        } else {
+            ""
+        };
         let folder = root.join(if joined {
             self.folders.trim_start_matches('/')
         } else {
@@ -119,7 +123,9 @@ impl IncludeString {
         };
         let hidden = typed.starts_with('.');
         // Code that includes itself never ends.
-        let itself = (self.reads != Reads::Data && folder == beside).then(|| file.file_name()).flatten();
+        let itself = (self.reads != Reads::Data && folder == beside)
+            .then(|| file.file_name())
+            .flatten();
         let mut items: Vec<Item> = entries
             .take(Self::MOST_ENTRIES)
             .filter_map(Result::ok)
@@ -168,7 +174,11 @@ impl IncludeString {
         let text = format!("{slash}{name}");
         Item {
             label: name.clone(),
-            kind: if is_folder { ItemKind::Folder } else { ItemKind::File },
+            kind: if is_folder {
+                ItemKind::Folder
+            } else {
+                ItemKind::File
+            },
             detail: Some(if is_folder { "folder" } else { "file" }.to_owned()),
             label_detail: None,
             sort,
@@ -216,7 +226,10 @@ fn opened(head: &str) -> Option<(&str, usize)> {
 
 /// Where the `#[path = ` or `#[cfg_attr(.., path = ` attribute that `head` ends with begins.
 fn attribute(head: &str) -> Option<usize> {
-    let head = head.strip_suffix('=')?.trim_end().strip_suffix("path")?;
+    let head = head
+        .strip_suffix('=')?
+        .trim_end()
+        .strip_suffix("path")?;
     if head.ends_with(is_name) {
         return None;
     }
@@ -227,7 +240,8 @@ fn attribute(head: &str) -> Option<usize> {
     // One of the attributes that a condition gives.
     let open = head.rfind("#[")?;
     let inside = &head[open..];
-    (head.ends_with(',') && inside.starts_with("#[cfg_attr(") && !inside.contains(']')).then_some(open)
+    (head.ends_with(',') && inside.starts_with("#[cfg_attr(") && !inside.contains(']'))
+        .then_some(open)
 }
 
 /// What the include macro does whose path comes after `head`, what the path is from, and where the macro begins.
@@ -235,7 +249,11 @@ fn include_macro(head: &str) -> Option<(Reads, PathFrom, usize)> {
     let (mut path_from, mut head) = (PathFrom::File, head);
     // `concat!(env!("OUT_DIR"), ` is before a path that is joined to a folder.
     if let Some(first) = head.strip_suffix(',') {
-        let quoted = first.trim_end().strip_suffix(')')?.trim_end().strip_suffix('"')?;
+        let quoted = first
+            .trim_end()
+            .strip_suffix(')')?
+            .trim_end()
+            .strip_suffix('"')?;
         let (env, variable) = quoted.rsplit_once('"')?;
         path_from = match variable {
             "OUT_DIR" => PathFrom::OutDir,
@@ -269,8 +287,17 @@ pub struct IncludeSource {
 }
 
 impl IncludeSource {
-    pub fn new(file: PathBuf, controller: TextEditingController, others: Option<Rc<dyn Source>>) -> Rc<dyn Source> {
-        Rc::new(Self { file, controller, others, here: Cell::new(false) })
+    pub fn new(
+        file: PathBuf,
+        controller: TextEditingController,
+        others: Option<Rc<dyn Source>>,
+    ) -> Rc<dyn Source> {
+        Rc::new(Self {
+            file,
+            controller,
+            others,
+            here: Cell::new(false),
+        })
     }
 }
 

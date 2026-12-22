@@ -3,7 +3,11 @@ use super::*;
 /// What `text` is formatted to with an indent of four, checked to stay as it is when formatted again.
 fn formatted(text: &str) -> String {
     let once = format_toml(text, 4).unwrap_or_else(|why| panic!("{why}: {text:?}"));
-    assert_eq!(format_toml(&once, 4).as_deref(), Ok(once.as_str()), "formatting again changes nothing");
+    assert_eq!(
+        format_toml(&once, 4).as_deref(),
+        Ok(once.as_str()),
+        "formatting again changes nothing"
+    );
     once
 }
 
@@ -23,9 +27,15 @@ fn spaces_in_and_between_brackets_commas_and_equals_signs_are_made_the_same() {
         ("k   =\t\"v\"", "k = \"v\"\n"),
         ("a = [ 1 ,2,3 ]", "a = [1, 2, 3]\n"),
         ("a = [1, 2,]", "a = [1, 2,]\n"),
-        ("t = {a=1 , b = { }, c=[ ]}", "t = { a = 1, b = {}, c = [] }\n"),
+        (
+            "t = {a=1 , b = { }, c=[ ]}",
+            "t = { a = 1, b = {}, c = [] }\n",
+        ),
         ("a = [ [1], [ 2 ] ]", "a = [[1], [2]]\n"),
-        ("[ package ]\n[[ bin ]]\n[ target.'cfg(unix)'.dependencies ]", "[package]\n[[bin]]\n[target.'cfg(unix)'.dependencies]\n"),
+        (
+            "[ package ]\n[[ bin ]]\n[ target.'cfg(unix)'.dependencies ]",
+            "[package]\n[[bin]]\n[target.'cfg(unix)'.dependencies]\n",
+        ),
     ] {
         assert_eq!(formatted(text), want, "{text:?}");
     }
@@ -43,17 +53,32 @@ fn an_array_on_several_lines_has_one_value_to_a_line() {
             "aimer = { workspace = true, features = [\n\"svg\",\n\"icons\"\n] }",
             "aimer = { workspace = true, features = [\n    \"svg\",\n    \"icons\",\n] }\n",
         ),
-        ("a = [\n[\n1\n],\n[2, 3]\n]", "a = [\n    [\n        1,\n    ],\n    [2, 3],\n]\n"),
+        (
+            "a = [\n[\n1\n],\n[2, 3]\n]",
+            "a = [\n    [\n        1,\n    ],\n    [2, 3],\n]\n",
+        ),
         ("a = [[\n1\n]]", "a = [\n    [\n        1,\n    ],\n]\n"),
-        ("a = [{x=1,y=2},\n{x=3}]", "a = [\n    { x = 1, y = 2 },\n    { x = 3 },\n]\n"),
+        (
+            "a = [{x=1,y=2},\n{x=3}]",
+            "a = [\n    { x = 1, y = 2 },\n    { x = 3 },\n]\n",
+        ),
         ("a = [\n# none yet\n]", "a = [\n    # none yet\n]\n"),
-        ("a = [\n1 # last\n# after\n]", "a = [\n    1, # last\n    # after\n]\n"),
-        ("a = [ # why\n1 # one\n, 2 # two\n,\n]", "a = [ # why\n    1, # one\n    2, # two\n]\n"),
+        (
+            "a = [\n1 # last\n# after\n]",
+            "a = [\n    1, # last\n    # after\n]\n",
+        ),
+        (
+            "a = [ # why\n1 # one\n, 2 # two\n,\n]",
+            "a = [ # why\n    1, # one\n    2, # two\n]\n",
+        ),
         ("a = [\n1,\n\n2,\n]", "a = [\n    1,\n\n    2,\n]\n"),
     ] {
         assert_eq!(formatted(text), want, "{text:?}");
     }
-    assert_eq!(format_toml("a = [\n1\n]", 2).as_deref(), Ok("a = [\n  1,\n]\n"));
+    assert_eq!(
+        format_toml("a = [\n1\n]", 2).as_deref(),
+        Ok("a = [\n  1,\n]\n")
+    );
 }
 
 #[test]
@@ -84,7 +109,8 @@ fn an_array_on_a_line_wider_than_eighty_columns_is_split_one_value_to_a_line() {
         assert_eq!(formatted(text), want, "{text:?}");
     }
     // As the manifest has it: 77 columns on one line.
-    let ureq = "ureq = { version = \"3.5.0\", default-features = false, features = [\"rustls\"] }\n";
+    let ureq =
+        "ureq = { version = \"3.5.0\", default-features = false, features = [\"rustls\"] }\n";
     assert_eq!(formatted(ureq), ureq);
 }
 
@@ -96,7 +122,10 @@ fn the_width_is_that_of_what_is_written_without_the_comment_and_only_arrays_are_
     assert_eq!(formatted(&line(81)).lines().count(), 3);
     for text in [
         format!("a = [1, 2] # {}\n", "x".repeat(100)),
-        format!("[target.'cfg(all(unix, {}))'.dependencies]\n", "x".repeat(80)),
+        format!(
+            "[target.'cfg(all(unix, {}))'.dependencies]\n",
+            "x".repeat(80)
+        ),
         format!("[[bin.{}]]\n", "x".repeat(80)),
         format!("t = {{ a = \"{}\", b = [] }}\n", "x".repeat(80)),
     ] {
@@ -109,7 +138,9 @@ fn what_is_still_too_wide_once_split_is_split_again_and_the_line_endings_are_kep
     let long = "x".repeat(70);
     assert_eq!(
         formatted(&format!("b = 1\r\na = [[\"{long}\", 2], [3]]\r\n")),
-        format!("b = 1\r\na = [\r\n    [\r\n        \"{long}\",\r\n        2,\r\n    ],\r\n    [3],\r\n]\r\n")
+        format!(
+            "b = 1\r\na = [\r\n    [\r\n        \"{long}\",\r\n        2,\r\n    ],\r\n    [3],\r\n]\r\n"
+        )
     );
 }
 
@@ -132,13 +163,29 @@ fn equals_signs_that_are_lined_up_stay_lined_up() {
 
 #[test]
 fn line_endings_the_byte_order_mark_and_every_kind_of_text_are_kept() {
-    assert_eq!(formatted("a=1\r\n\r\n\r\n\r\n[b]\r\nc=[\r\n2]"), "a = 1\r\n\r\n[b]\r\nc = [\r\n    2,\r\n]\r\n");
-    assert_eq!(formatted("a=\"\"\"x\r\ny\"\"\"\n"), "a = \"\"\"x\r\ny\"\"\"\n");
-    assert_eq!(formatted("\u{feff}a=\"é 🦀 e\u{301}\"  # ü"), "\u{feff}a = \"é 🦀 e\u{301}\"  # ü\n");
+    assert_eq!(
+        formatted("a=1\r\n\r\n\r\n\r\n[b]\r\nc=[\r\n2]"),
+        "a = 1\r\n\r\n[b]\r\nc = [\r\n    2,\r\n]\r\n"
+    );
+    assert_eq!(
+        formatted("a=\"\"\"x\r\ny\"\"\"\n"),
+        "a = \"\"\"x\r\ny\"\"\"\n"
+    );
+    assert_eq!(
+        formatted("\u{feff}a=\"é 🦀 e\u{301}\"  # ü"),
+        "\u{feff}a = \"é 🦀 e\u{301}\"  # ü\n"
+    );
     let long = "x".repeat(100_000);
-    assert_eq!(formatted(&format!("k=\"{long}\"")), format!("k = \"{long}\"\n"));
+    assert_eq!(
+        formatted(&format!("k=\"{long}\"")),
+        format!("k = \"{long}\"\n")
+    );
     for blank in ["", "\n", " \r\n\t\r\n", "\u{feff}"] {
-        assert_eq!(formatted(blank), blank, "there is nothing to format: {blank:?}");
+        assert_eq!(
+            formatted(blank),
+            blank,
+            "there is nothing to format: {blank:?}"
+        );
     }
     assert_eq!(formatted("# only a comment"), "# only a comment\n");
 }
@@ -146,13 +193,25 @@ fn line_endings_the_byte_order_mark_and_every_kind_of_text_are_kept() {
 #[test]
 fn text_that_is_not_toml_is_refused_with_where_it_goes_wrong() {
     let why = format_toml("a = \"é\"\nb =\n", 4).unwrap_err();
-    assert!(why.starts_with("invalid TOML at line 2, column 4: "), "{why}");
+    assert!(
+        why.starts_with("invalid TOML at line 2, column 4: "),
+        "{why}"
+    );
     let why = format_toml("é = 1", 4).unwrap_err();
-    assert!(why.starts_with("invalid TOML at line 1, column 1: "), "{why}");
-    assert!(format_toml("a = 1\na = 2\n", 4).is_err(), "a key given twice");
+    assert!(
+        why.starts_with("invalid TOML at line 1, column 1: "),
+        "{why}"
+    );
+    assert!(
+        format_toml("a = 1\na = 2\n", 4).is_err(),
+        "a key given twice"
+    );
     assert!(format_toml("a=\"open", 4).is_err());
     let deep = format!("a={}{}\n", "[".repeat(100_000), "]".repeat(100_000));
-    assert!(format_toml(&deep, 4).is_err(), "an error, and not a stack that runs out");
+    assert!(
+        format_toml(&deep, 4).is_err(),
+        "an error, and not a stack that runs out"
+    );
 }
 
 #[test]
@@ -177,8 +236,14 @@ fn there_is_no_blank_line_between_the_keys_of_a_table_or_under_its_header() {
         ),
         "[package]\nname = \"mainbin\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncentral = { workspace = true }\n"
     );
-    assert_eq!(formatted("a = 1\r\n\r\nb = [\r\n    1,\r\n]\r\n\r\nc = 2"), "a = 1\r\nb = [\r\n    1,\r\n]\r\nc = 2\r\n");
-    assert_eq!(formatted("[a]\n\n# about b\nb = 1"), "[a]\n# about b\nb = 1\n");
+    assert_eq!(
+        formatted("a = 1\r\n\r\nb = [\r\n    1,\r\n]\r\n\r\nc = 2"),
+        "a = 1\r\nb = [\r\n    1,\r\n]\r\nc = 2\r\n"
+    );
+    assert_eq!(
+        formatted("[a]\n\n# about b\nb = 1"),
+        "[a]\n# about b\nb = 1\n"
+    );
 }
 
 #[test]

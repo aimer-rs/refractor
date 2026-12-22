@@ -8,8 +8,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::Workspace;
-use refractor_text::document::Document;
 use refractor_lsp::{CodeFix, Rename};
+use refractor_text::document::Document;
 
 /// What a rename did: how many places it changed, and in how many files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,11 @@ impl Workspace {
                 .map(|((from, to), new_text)| {
                     let start = self.lsp.byte_of_for(path, &text, *from);
                     (
-                        start..self.lsp.byte_of_for(path, &text, *to).max(start),
+                        start
+                            ..self
+                                .lsp
+                                .byte_of_for(path, &text, *to)
+                                .max(start),
                         new_text.clone(),
                     )
                 })

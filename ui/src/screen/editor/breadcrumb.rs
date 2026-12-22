@@ -8,12 +8,12 @@ use aimer::animation::{ImplicitAnimatedBuilder, curves};
 use aimer::input::ControllerListener;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::Theme;
+use aimer::text::Text;
 use aimer::time::Duration;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Container, FontStyle, Icons, Key, ProviderHandle, Row, SizedBox, State,
-    StateUpdater, StateView, StatefulWidget, Widget,
+    AnyWidget, BoxAlignment, BuildContext, Container, FontStyle, Icons, Key, ProviderHandle, Row,
+    SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget,
 };
-use aimer::text::Text;
 use refractor_lsp::ItemKind;
 use refractor_text::document::Document;
 use refractor_text::syntax::Symbol;

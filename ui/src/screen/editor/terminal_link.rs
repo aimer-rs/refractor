@@ -373,16 +373,31 @@ fn has_paren_location_suffix(text: &str) -> bool {
 
 fn parse_paren_numbers(inside: &str) -> Option<(usize, Option<usize>)> {
     if let Some((l, c)) = inside.split_once(',') {
-        let line = l.trim().parse::<usize>().ok().filter(|&n| n > 0)?;
-        let col = c.trim().parse::<usize>().ok().filter(|&n| n > 0)?;
+        let line = l
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > 0)?;
+        let col = c
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&n| n > 0)?;
         return Some((line, Some(col)));
     }
-    let line = inside.trim().parse::<usize>().ok().filter(|&n| n > 0)?;
+    let line = inside
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|&n| n > 0)?;
     Some((line, None))
 }
 
 fn parse_leading_positive_usize(s: &str) -> Option<(usize, usize)> {
-    let len = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let len = s
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
     if len == 0 {
         return None;
     }
@@ -405,7 +420,9 @@ fn resolve_existing_file(
     } else {
         None
     };
-    let candidate = expanded.as_deref().unwrap_or_else(|| Path::new(raw_path));
+    let candidate = expanded
+        .as_deref()
+        .unwrap_or_else(|| Path::new(raw_path));
 
     if candidate.is_absolute() {
         let normalized = normalize_lexical(candidate);

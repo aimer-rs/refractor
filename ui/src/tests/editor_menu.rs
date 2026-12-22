@@ -17,7 +17,13 @@ fn a_read_only_file_offers_everything_but_renaming() {
         ..facts(true, false)
     });
 
-    let enabled = |action| layout.after.iter().find(|row| row.action == action).map(|row| row.enabled);
+    let enabled = |action| {
+        layout
+            .after
+            .iter()
+            .find(|row| row.action == action)
+            .map(|row| row.enabled)
+    };
     assert_eq!(enabled(Action::Rename), Some(false));
     assert_eq!(enabled(Action::FindUsages), Some(true));
     assert_eq!(enabled(Action::GoToDefinition), Some(true));
@@ -172,7 +178,11 @@ fn a_rust_file_has_a_row_to_expand_a_macro_which_needs_one_there() {
             ..facts(true, false)
         };
         assert_eq!(
-            layout(&facts).after.iter().map(|row| (row.action, row.enabled)).collect::<Vec<_>>(),
+            layout(&facts)
+                .after
+                .iter()
+                .map(|row| (row.action, row.enabled))
+                .collect::<Vec<_>>(),
             [
                 (Action::FindUsages, true),
                 (Action::GoToDefinition, true),

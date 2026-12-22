@@ -246,7 +246,10 @@ impl State<ProgressBar> for ProgressBarState {
             None => (this.indeterminate.clone(), ProgressMode::Indeterminate),
             Some(_) => {
                 let (from, to) = this.fill.span();
-                (this.fill.controller(), ProgressMode::Determinate { from, to })
+                (
+                    this.fill.controller(),
+                    ProgressMode::Determinate { from, to },
+                )
             }
         };
 
@@ -382,38 +385,38 @@ mod tests {
             width: 100.0,
             height: 6.0,
         };
-        let empty = progress_presentation(
-            size,
-            ProgressMode::Determinate { from: 0.0, to: 0.0 },
-            1.0,
-        );
+        let empty =
+            progress_presentation(size, ProgressMode::Determinate { from: 0.0, to: 0.0 }, 1.0);
         assert_eq!(empty.opacity, 0.0);
         assert_eq!(empty.reveal, None);
 
-        let mid = progress_presentation(
-            size,
-            ProgressMode::Determinate { from: 0.2, to: 0.8 },
-            0.5,
-        );
+        let mid =
+            progress_presentation(size, ProgressMode::Determinate { from: 0.2, to: 0.8 }, 0.5);
         assert_eq!(mid.opacity, 1.0);
         assert_eq!(mid.corner_radius, 3.0);
         // The fill glides from where it was to what it was told, and is not halfway at the half of the time: see [`chase::glide`].
         let width = 100.0 * chase::glide(0.2, 0.8, 0.5);
-        assert!(width > 50.0 && width < 80.0, "ahead of the halfway, and short of the end: {width}");
-        assert_eq!(mid.reveal, Some(ElementBounds::new(0.0, 0.0, width, 6.0)));
-        let arrived = progress_presentation(
-            size,
-            ProgressMode::Determinate { from: 0.2, to: 0.8 },
-            1.0,
+        assert!(
+            width > 50.0 && width < 80.0,
+            "ahead of the halfway, and short of the end: {width}"
         );
+        assert_eq!(mid.reveal, Some(ElementBounds::new(0.0, 0.0, width, 6.0)));
+        let arrived =
+            progress_presentation(size, ProgressMode::Determinate { from: 0.2, to: 0.8 }, 1.0);
         let end = arrived.reveal.expect("a fill").width;
-        assert!((end - 80.0).abs() < 1e-3, "it ends exactly where it was told: {end}");
+        assert!(
+            (end - 80.0).abs() < 1e-3,
+            "it ends exactly where it was told: {end}"
+        );
 
         let sweep = progress_presentation(size, ProgressMode::Indeterminate, 0.25);
         let (left, width) = bar_geometry(100.0, 6.0, None, 0.25);
         assert_eq!(sweep.opacity, 1.0);
         assert_eq!(sweep.corner_radius, 3.0);
-        assert_eq!(sweep.reveal, Some(ElementBounds::new(left, 0.0, width, 6.0)));
+        assert_eq!(
+            sweep.reveal,
+            Some(ElementBounds::new(left, 0.0, width, 6.0))
+        );
     }
 
     #[test]

@@ -123,13 +123,17 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
             // First parent continues in `lane` with `color_idx` unless another active lane
             // already tracks it, in which case we route into that lane and free `lane`.
             let first_parent = visible_parents[0];
-            if let Some(existing) = active.iter().enumerate().find_map(|(idx, slot)| {
-                (idx != lane
-                    && slot
-                        .as_ref()
-                        .is_some_and(|l| l.expected_oid == *first_parent))
-                .then_some(idx)
-            }) {
+            if let Some(existing) = active
+                .iter()
+                .enumerate()
+                .find_map(|(idx, slot)| {
+                    (idx != lane
+                        && slot
+                            .as_ref()
+                            .is_some_and(|l| l.expected_oid == *first_parent))
+                    .then_some(idx)
+                })
+            {
                 edges_out.push(GraphEdge {
                     from_lane: lane,
                     to_lane: existing,
@@ -151,11 +155,14 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
             // Additional parents (merge commit): connect to existing lane or allocate a new lane.
             for parent_oid in visible_parents.iter().skip(1) {
                 if let Some((existing, existing_color)) =
-                    active.iter().enumerate().find_map(|(idx, slot)| {
-                        slot.as_ref().and_then(|l| {
-                            (l.expected_oid == **parent_oid).then_some((idx, l.color_idx))
+                    active
+                        .iter()
+                        .enumerate()
+                        .find_map(|(idx, slot)| {
+                            slot.as_ref().and_then(|l| {
+                                (l.expected_oid == **parent_oid).then_some((idx, l.color_idx))
+                            })
                         })
-                    })
                 {
                     edges_out.push(GraphEdge {
                         from_lane: lane,
@@ -230,7 +237,10 @@ mod tests {
         LogCommit {
             id: id.to_owned(),
             short_id: id[..id.len().min(8)].to_owned(),
-            parents: parents.iter().map(|s| (*s).to_owned()).collect(),
+            parents: parents
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             subject: id.to_owned(),
             body: String::new(),
             author_name: "Dev".to_owned(),
@@ -285,7 +295,13 @@ mod tests {
             commit("c3", &["c2"], false),
         ];
         let rows = compute_graph_layout(&commits);
-        assert!(rows.iter().all(|r| r.lane == 0 && r.lane_count == 1));
-        assert!(rows.iter().all(|r| r.pass_through.is_empty() && r.edges_out.is_empty()));
+        assert!(
+            rows.iter()
+                .all(|r| r.lane == 0 && r.lane_count == 1)
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r.pass_through.is_empty() && r.edges_out.is_empty())
+        );
     }
 }

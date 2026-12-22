@@ -101,7 +101,10 @@ pub struct FileProblems {
 impl FileProblems {
     /// The worst weight among this file's problems, if any.
     pub fn worst_weight(&self) -> Option<Weight> {
-        self.problems.iter().map(|problem| problem.weight).min()
+        self.problems
+            .iter()
+            .map(|problem| problem.weight)
+            .min()
     }
 }
 
@@ -329,24 +332,26 @@ mod tests {
     }
 
     #[test]
-    fn project_problems_sort_worst_first_then_position_and_file_groups_sort_worst_first_then_path() {
+    fn project_problems_sort_worst_first_then_position_and_file_groups_sort_worst_first_then_path()
+    {
         use crate::position::Position;
 
-        let make_reported = |line: u32, character: u32, severity: Severity, message: &str| Reported {
-            range: (
-                Position { line, character },
-                Position {
-                    line,
-                    character: character + 1,
-                },
-            ),
-            severity,
-            message: message.to_owned(),
-            code: None,
-            unused: false,
-            rendered: None,
-            related: Vec::new(),
-        };
+        let make_reported =
+            |line: u32, character: u32, severity: Severity, message: &str| Reported {
+                range: (
+                    Position { line, character },
+                    Position {
+                        line,
+                        character: character + 1,
+                    },
+                ),
+                severity,
+                message: message.to_owned(),
+                code: None,
+                unused: false,
+                rendered: None,
+                related: Vec::new(),
+            };
 
         let a_path = Path::new("/project/src/a.rs");
         let b_path = Path::new("/project/src/b.rs");
@@ -395,7 +400,10 @@ mod tests {
         ];
         sort_file_problems(&mut files);
         assert_eq!(
-            files.iter().map(|f| f.path.as_path()).collect::<Vec<_>>(),
+            files
+                .iter()
+                .map(|f| f.path.as_path())
+                .collect::<Vec<_>>(),
             vec![b_path, a_path],
             "file with errors sorts before file with only warnings"
         );

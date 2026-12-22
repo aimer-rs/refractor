@@ -37,7 +37,14 @@ impl StdDocs {
             if doc.iter().all(|line| line.trim().is_empty()) {
                 continue;
             }
-            cards.insert(word.to_owned(), format!("```rust\n{} {word}\n```\n\n{}", super::HEADING, markdown(&doc)));
+            cards.insert(
+                word.to_owned(),
+                format!(
+                    "```rust\n{} {word}\n```\n\n{}",
+                    super::HEADING,
+                    markdown(&doc)
+                ),
+            );
         }
         Self { cards }
     }
@@ -60,7 +67,9 @@ impl StdDocs {
 
 /// The keyword that the line `#[doc(keyword = "fn")]` is for.
 fn keyword_of(line: &str) -> Option<&str> {
-    line.trim().strip_prefix("#[doc(keyword = \"")?.strip_suffix("\")]")
+    line.trim()
+        .strip_prefix("#[doc(keyword = \"")?
+        .strip_suffix("\")]")
 }
 
 /// The lines of a doc comment as Markdown that stands alone.
@@ -74,7 +83,10 @@ fn markdown(doc: &[&str]) -> String {
             fenced = !fenced;
         }
         let trimmed = line.trim();
-        let name_only = !fenced && trimmed.starts_with('[') && !trimmed.starts_with("[^") && trimmed.ends_with("]:");
+        let name_only = !fenced
+            && trimmed.starts_with('[')
+            && !trimmed.starts_with("[^")
+            && trimmed.ends_with("]:");
         match lines.peek() {
             Some(place) if name_only && !place.trim().is_empty() => {
                 joined.push(format!("{trimmed} {}", place.trim()));
@@ -127,7 +139,10 @@ fn markdown(doc: &[&str]) -> String {
             out.push(format!("{indent}```{language}"));
         } else if definition(line).is_some() {
             // A link by name, which is told where it goes at the foot of the text.
-        } else if let Some(note) = trimmed.strip_prefix("[^").and_then(|rest| rest.split_once("]: ")) {
+        } else if let Some(note) = trimmed
+            .strip_prefix("[^")
+            .and_then(|rest| rest.split_once("]: "))
+        {
             prose.push(format!("*Note:* {}", note.1));
         } else {
             prose.push((*line).to_owned());
@@ -149,23 +164,43 @@ fn definition(line: &str) -> Option<(&str, &str)> {
 
 /// What a link is called, as it is matched: without the case, and with any run of white space, a line break among it, as one space.
 fn name_key(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// What a block of code is, given what follows its three backticks: a block of the library is Rust unless it says another language, and
 /// what it says besides, such as `compile_fail` or `edition2018`, is for the tests of the library.
 fn language_of(info: &str) -> &str {
-    let mut words = info.split([',', ' ']).filter(|word| !word.is_empty());
+    let mut words = info
+        .split([',', ' '])
+        .filter(|word| !word.is_empty());
     let Some(first) = words.next() else {
         return "rust";
     };
     let is_for_tests = |word: &str| {
-        matches!(word, "rust" | "ignore" | "no_run" | "compile_fail" | "should_panic" | "test_harness" | "standalone_crate")
-            || word.starts_with("ignore-")
+        matches!(
+            word,
+            "rust"
+                | "ignore"
+                | "no_run"
+                | "compile_fail"
+                | "should_panic"
+                | "test_harness"
+                | "standalone_crate"
+        ) || word.starts_with("ignore-")
             || word.starts_with("edition")
-            || (word.starts_with('E') && word[1..].bytes().all(|byte| byte.is_ascii_digit()))
+            || (word.starts_with('E')
+                && word[1..]
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit()))
     };
-    if is_for_tests(first) && words.all(is_for_tests) { "rust" } else { first }
+    if is_for_tests(first) && words.all(is_for_tests) {
+        "rust"
+    } else {
+        first
+    }
 }
 
 /// `text` with its links made ones that a card can follow: a link to the documentation of the library, which is a page of it, is the
@@ -202,11 +237,17 @@ fn links(text: &str, targets: &HashMap<String, &str>) -> String {
 /// The length of the code span that `text` begins with, which is as long as the backticks that close it are as many as the ones that
 /// open it. A run of backticks that is not closed is a span of its own length, and its words are not code.
 fn code_span(text: &str) -> Option<usize> {
-    let ticks = text.bytes().take_while(|byte| *byte == b'`').count();
+    let ticks = text
+        .bytes()
+        .take_while(|byte| *byte == b'`')
+        .count();
     let mut at = ticks;
     while at < text.len() {
         if text.as_bytes()[at] == b'`' {
-            let run = text[at..].bytes().take_while(|byte| *byte == b'`').count();
+            let run = text[at..]
+                .bytes()
+                .take_while(|byte| *byte == b'`')
+                .count();
             if run == ticks {
                 return Some(at + run);
             }
@@ -244,7 +285,10 @@ fn link(text: &str, targets: &HashMap<String, &str>) -> Option<(String, usize)> 
     if target.is_none() && !named && !label.starts_with('`') {
         return None;
     }
-    Some((target.map_or_else(|| label.to_owned(), |target| place_of(label, target)), used))
+    Some((
+        target.map_or_else(|| label.to_owned(), |target| place_of(label, target)),
+        used,
+    ))
 }
 
 /// The link with the words `label` that goes to `target`: to the web, it is a link; to a page of the documentation of Rust, which the
@@ -254,7 +298,10 @@ fn place_of(label: &str, target: &str) -> String {
     if target.starts_with("http") || target.starts_with('#') {
         format!("[{label}]({target})")
     } else if target.starts_with("../") {
-        format!("[{label}](https://doc.rust-lang.org/{})", target.trim_start_matches("../"))
+        format!(
+            "[{label}](https://doc.rust-lang.org/{})",
+            target.trim_start_matches("../")
+        )
     } else {
         label.to_owned()
     }

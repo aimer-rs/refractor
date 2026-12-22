@@ -8,10 +8,11 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Container, Icons, Key, ProviderHandle, Row, State, StateView, StatefulWidget, Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Container, Icons, Key, ProviderHandle, Row, State, StateView,
+    StatefulWidget, Widget,
+};
 use refractor_text::document::Document;
 use refractor_workspace::workspace::Workspace;
 
@@ -89,7 +90,9 @@ impl State<ReadOnlyButton> for ReadOnlyButtonState {
                                     .children([
                                         icon(Icons::LOCK, 12, theme.marker).boxed(),
                                         Text::new(ReadOnlyButton::LABEL)
-                                            .text_style(fonts::ui().font_size(12).color(theme.marker))
+                                            .text_style(
+                                                fonts::ui().font_size(12).color(theme.marker),
+                                            )
                                             .boxed(),
                                     ]),
                             ),

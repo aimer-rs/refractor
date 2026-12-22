@@ -15,8 +15,8 @@ use crate::screen::editor::diff_canvas::{
 };
 use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_paint::{
-    SelectionRow, append_colored_path, draw_line_number, draw_svg_paths, paint_code_line,
-    CodeMetrics, paint_inline_highlights, paint_selection_row, pt, sz, tpt,
+    CodeMetrics, SelectionRow, append_colored_path, draw_line_number, draw_svg_paths,
+    paint_code_line, paint_inline_highlights, paint_selection_row, pt, sz, tpt,
 };
 use crate::screen::editor::diff_selection::{DiffSelection, DiffSide};
 use crate::theme::CodeTheme;
@@ -246,7 +246,11 @@ pub fn gutter_actions_for(side: GutterSide, region: &MergeRegion) -> [Option<Gut
 /// `offset` logical pixels, rounded to a whole device pixel of a display of `scale` device pixels
 /// to a logical one, as a `Scrollable` draws its content scrolled. See [`PaneRows`].
 pub fn snap_to_device(offset: f32, scale: f32) -> f32 {
-    if scale.is_finite() && scale > 0.0 { (offset * scale).round() / scale } else { offset }
+    if scale.is_finite() && scale > 0.0 {
+        (offset * scale).round() / scale
+    } else {
+        offset
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,7 +263,10 @@ impl PaneRows {
     /// The rows of a pane scrolled to `scroll` logical pixels, on a display of `scale` device pixels
     /// to a logical one.
     pub fn new(scroll: f32, line_h: f32, scale: f32) -> Self {
-        Self { scroll: snap_to_device(scroll, scale), line_h }
+        Self {
+            scroll: snap_to_device(scroll, scale),
+            line_h,
+        }
     }
 
     /// The top of the row `line`.
@@ -309,8 +316,15 @@ impl MergeRows {
         let result = PaneRows::new(result_top * line_h, line_h, scale);
         // What the rounding moved the `Result` by.
         let nudge = result.scroll - result_top * line_h;
-        let side = |top: f32| PaneRows { scroll: top * line_h + nudge, line_h };
-        Self { ours: side(ours_top), result, theirs: side(theirs_top) }
+        let side = |top: f32| PaneRows {
+            scroll: top * line_h + nudge,
+            line_h,
+        };
+        Self {
+            ours: side(ours_top),
+            result,
+            theirs: side(theirs_top),
+        }
     }
 
     /// The rows of `Ours` (left) or `Theirs` (right).
@@ -340,9 +354,11 @@ fn pane_action_rects(
     if total_count == 0 {
         return Vec::new();
     }
-    let total_w = total_count as f32 * ACTION_BTN_W
-        + (total_count.saturating_sub(1)) as f32 * ACTION_BTN_GAP;
-    let start_x = (pane_width - total_w - ACTION_RIGHT_PAD).max(4.0).floor();
+    let total_w =
+        total_count as f32 * ACTION_BTN_W + (total_count.saturating_sub(1)) as f32 * ACTION_BTN_GAP;
+    let start_x = (pane_width - total_w - ACTION_RIGHT_PAD)
+        .max(4.0)
+        .floor();
     let mut out = Vec::with_capacity(total_count);
     let mut x = start_x;
     for action in actions.into_iter().flatten() {
@@ -436,7 +452,10 @@ impl CanvasPainter for MergeSidePanePainter {
         let code_family = fonts::code_family();
         let char_w = self.font_size * MONO_ADVANCE_RATIO;
         let code_x = CODE_PAD_LEFT
-            - snap_to_device(result_scroll_x(&self.scroll_x_live, self.scroll_x), self.scale.get());
+            - snap_to_device(
+                result_scroll_x(&self.scroll_x_live, self.scroll_x),
+                self.scale.get(),
+            );
         for region in &model.regions {
             let Some(bg) = self.colors.line_bg(region) else {
                 continue;
@@ -490,7 +509,10 @@ impl CanvasPainter for MergeSidePanePainter {
             GutterSide::Left => DiffSide::Left,
             GutterSide::Right => DiffSide::Right,
         };
-        if let Some(selection) = self.selection.filter(|selection| selection.side == side) {
+        if let Some(selection) = self
+            .selection
+            .filter(|selection| selection.side == side)
+        {
             let (start, end) = selection.ordered();
             for line_idx in start.row.max(first)..=end.row.min(last.saturating_sub(1)) {
                 let Some(line) = lines.get(line_idx) else {
@@ -505,7 +527,10 @@ impl CanvasPainter for MergeSidePanePainter {
                     SelectionRow {
                         row: line_idx,
                         line,
-                        prev: line_idx.checked_sub(1).and_then(|prev| lines.get(prev)).map(String::as_str),
+                        prev: line_idx
+                            .checked_sub(1)
+                            .and_then(|prev| lines.get(prev))
+                            .map(String::as_str),
                         next: lines.get(line_idx + 1).map(String::as_str),
                         base_x: code_x,
                         y: rows.y(line_idx),
@@ -533,7 +558,10 @@ impl CanvasPainter for MergeSidePanePainter {
                 code_x,
                 y,
                 self.font_size,
-                CodeMetrics { line_height: line_h, baseline: self.baseline },
+                CodeMetrics {
+                    line_height: line_h,
+                    baseline: self.baseline,
+                },
                 code_family.clone(),
                 char_w,
                 self.theme.code,
@@ -588,7 +616,7 @@ impl CanvasPainter for MergeSidePanePainter {
                     self.theme.text
                 };
                 let glyph = match (self.side, action) {
-                    (GutterSide::Left, GutterAction::Accept) => "\u{00BB}",  // »
+                    (GutterSide::Left, GutterAction::Accept) => "\u{00BB}", // »
                     (GutterSide::Right, GutterAction::Accept) => "\u{00AB}", // «
                     (_, GutterAction::AcceptBoth) => "+",
                     (_, GutterAction::Revert) => "\u{00D7}", // ×
@@ -905,27 +933,42 @@ mod tests {
 
     #[test]
     fn pane_action_hit_test_finds_floating_accept_and_append_glyphs() {
-        let model = MergeModel::compute(
-            Some("a\nbase\nc\n"),
-            "a\nours\nc\n",
-            "a\ntheirs\nc\n",
-        );
+        let model = MergeModel::compute(Some("a\nbase\nc\n"), "a\nours\nc\n", "a\ntheirs\nc\n");
         let conflict_id = model.conflict_region_ids()[0];
         let line_h = 20.0;
         let pane_w = 300.0;
         // Conflict starts at row 1 (y = 20..40). Floating glyphs sit at right edge:
         // total_w = 18 + 2 + 18 = 38, start_x = 300 - 38 - 6 = 256.
-        let hit_accept =
-            hit_test_pane_actions(&model, GutterSide::Left, pane_w, PaneRows::new(0.0, line_h, 1.0), 262.0, 28.0);
+        let hit_accept = hit_test_pane_actions(
+            &model,
+            GutterSide::Left,
+            pane_w,
+            PaneRows::new(0.0, line_h, 1.0),
+            262.0,
+            28.0,
+        );
         assert_eq!(hit_accept, Some((conflict_id, GutterAction::Accept)));
 
-        let hit_both =
-            hit_test_pane_actions(&model, GutterSide::Left, pane_w, PaneRows::new(0.0, line_h, 1.0), 282.0, 28.0);
+        let hit_both = hit_test_pane_actions(
+            &model,
+            GutterSide::Left,
+            pane_w,
+            PaneRows::new(0.0, line_h, 1.0),
+            282.0,
+            28.0,
+        );
         assert_eq!(hit_both, Some((conflict_id, GutterAction::AcceptBoth)));
 
         // Miss outside floating glyphs
         assert_eq!(
-            hit_test_pane_actions(&model, GutterSide::Left, pane_w, PaneRows::new(0.0, line_h, 1.0), 100.0, 28.0),
+            hit_test_pane_actions(
+                &model,
+                GutterSide::Left,
+                pane_w,
+                PaneRows::new(0.0, line_h, 1.0),
+                100.0,
+                28.0
+            ),
             None
         );
     }
@@ -936,27 +979,52 @@ mod tests {
         let (line_h, scale) = (12.2, 2.0);
         let gaps = |rows: PaneRows| {
             let top = |line: usize| (rows.y(line) * scale).round();
-            (3..12).map(|line| top(line + 1) - top(line)).collect::<Vec<_>>()
+            (3..12)
+                .map(|line| top(line + 1) - top(line))
+                .collect::<Vec<_>>()
         };
         let at_rest = gaps(PaneRows::new(0.0, line_h, scale));
         for step in 1..60 {
             let scroll = step as f32 * 0.07;
             let rows = PaneRows::new(scroll, line_h, scale);
-            assert_eq!(gaps(rows), at_rest, "at {scroll}, a row stepped out of line with the others");
+            assert_eq!(
+                gaps(rows),
+                at_rest,
+                "at {scroll}, a row stepped out of line with the others"
+            );
             // The `Result` text area draws at its scroll rounded to a whole device pixel.
             let result_scroll = (scroll * scale).round() / scale;
-            assert!((rows.y(7) - (7.0 * line_h - result_scroll)).abs() < 1e-4, "row 7 at {scroll}");
+            assert!(
+                (rows.y(7) - (7.0 * line_h - result_scroll)).abs() < 1e-4,
+                "row 7 at {scroll}"
+            );
             assert!((rows.top_row() - result_scroll / line_h).abs() < 1e-4);
         }
         let rows = PaneRows::new(40.3, line_h, scale);
         let scroll = 40.5;
         // A band's edges are where the `Result` paints its own: rounded in the text, then scrolled.
-        assert_eq!(rows.band(&(4..6)), ((4.0 * line_h).round() - scroll, (6.0 * line_h).round() - scroll));
+        assert_eq!(
+            rows.band(&(4..6)),
+            (
+                (4.0 * line_h).round() - scroll,
+                (6.0 * line_h).round() - scroll
+            )
+        );
         let (e0, e1) = rows.band(&(7..7));
-        assert_eq!((e0, e1), ((7.0 * line_h).round() - scroll, (7.0 * line_h).round() - scroll + 2.0));
+        assert_eq!(
+            (e0, e1),
+            (
+                (7.0 * line_h).round() - scroll,
+                (7.0 * line_h).round() - scroll + 2.0
+            )
+        );
         // The glyphs ride on the first row of their change.
         let model = MergeModel::compute(Some("a\nbase\nc\n"), "a\nours\nc\n", "a\ntheirs\nc\n");
-        let conflict = model.regions.iter().find(|r| r.is_unresolved_conflict()).expect("a conflict");
+        let conflict = model
+            .regions
+            .iter()
+            .find(|r| r.is_unresolved_conflict())
+            .expect("a conflict");
         for (_, rect) in pane_action_rects(GutterSide::Left, conflict, 300.0, rows) {
             assert_eq!(rect.y, rows.y(conflict.ours_range.start));
         }
@@ -973,11 +1041,21 @@ mod tests {
             let scroll = 40.0 + step as f32 * 0.13;
             let rows = MergeRows::new(&model, scroll, line_h, scale);
             // The `Result` is drawn at its scroll rounded to a whole device pixel, as its `Scrollable` draws it.
-            assert_eq!(rows.result.y(10), 10.0 * line_h - snap_to_device(scroll, scale));
+            assert_eq!(
+                rows.result.y(10),
+                10.0 * line_h - snap_to_device(scroll, scale)
+            );
             for line in 5..20 {
                 let result = rows.result.y(line + 2);
-                assert!((rows.ours.y(line + 2) - result).abs() < 1e-3, "Ours row {} at {scroll}", line + 2);
-                assert!((rows.theirs.y(line) - result).abs() < 1e-3, "Theirs row {line} at {scroll}");
+                assert!(
+                    (rows.ours.y(line + 2) - result).abs() < 1e-3,
+                    "Ours row {} at {scroll}",
+                    line + 2
+                );
+                assert!(
+                    (rows.theirs.y(line) - result).abs() < 1e-3,
+                    "Theirs row {line} at {scroll}"
+                );
             }
         }
     }
@@ -990,10 +1068,16 @@ mod tests {
         let channels = |color: Color| color.to_rgba();
         for region in &model.regions {
             let Some(line) = colors.line_bg(region) else {
-                assert_eq!(colors.chip_bg(region, theme.editor), None, "an unchanged run has no chip");
+                assert_eq!(
+                    colors.chip_bg(region, theme.editor),
+                    None,
+                    "an unchanged run has no chip"
+                );
                 continue;
             };
-            let chip = colors.chip_bg(region, theme.editor).expect("a change has a chip");
+            let chip = colors
+                .chip_bg(region, theme.editor)
+                .expect("a change has a chip");
             let (r, g, b, a) = channels(chip);
             assert_eq!(a, 255, "opaque, so the code under it does not show through");
             // The band as it is seen: its tint over the editor.
@@ -1010,31 +1094,61 @@ mod tests {
             );
         }
         // An open conflict is red: the chip keeps the band's hue.
-        let conflict = model.regions.iter().find(|r| r.is_unresolved_conflict()).expect("a conflict");
-        let (r, g, b, _) = channels(colors.chip_bg(conflict, theme.editor).expect("a chip"));
+        let conflict = model
+            .regions
+            .iter()
+            .find(|r| r.is_unresolved_conflict())
+            .expect("a conflict");
+        let (r, g, b, _) = channels(
+            colors
+                .chip_bg(conflict, theme.editor)
+                .expect("a chip"),
+        );
         assert!(r > g && r > b, "red, as its band: {r} {g} {b}");
     }
 
     #[test]
     fn each_glyph_says_what_it_takes_from_its_own_side() {
-        assert_eq!(GutterAction::Accept.tooltip(GutterSide::Left), "Accept Ours");
-        assert_eq!(GutterAction::Accept.tooltip(GutterSide::Right), "Accept Theirs");
-        assert_eq!(GutterAction::AcceptBoth.tooltip(GutterSide::Left), "Accept Both, Ours First");
-        assert_eq!(GutterAction::AcceptBoth.tooltip(GutterSide::Right), "Accept Both, Theirs First");
-        assert_eq!(GutterAction::Revert.tooltip(GutterSide::Right), "Revert to Base");
+        assert_eq!(
+            GutterAction::Accept.tooltip(GutterSide::Left),
+            "Accept Ours"
+        );
+        assert_eq!(
+            GutterAction::Accept.tooltip(GutterSide::Right),
+            "Accept Theirs"
+        );
+        assert_eq!(
+            GutterAction::AcceptBoth.tooltip(GutterSide::Left),
+            "Accept Both, Ours First"
+        );
+        assert_eq!(
+            GutterAction::AcceptBoth.tooltip(GutterSide::Right),
+            "Accept Both, Theirs First"
+        );
+        assert_eq!(
+            GutterAction::Revert.tooltip(GutterSide::Right),
+            "Revert to Base"
+        );
     }
 
     #[test]
     fn a_glyph_tooltip_sits_above_its_glyph_and_stays_inside_the_pane() {
         let glyph = Rect::new(256.0, 100.0, 18.0, 20.0);
         let above = GlyphTooltip::place(glyph, 120.0, 300.0);
-        assert_eq!((above.x, above.y), (154.0, 74.0), "right edge on the glyph's, 4 above it");
+        assert_eq!(
+            (above.x, above.y),
+            (154.0, 74.0),
+            "right edge on the glyph's, 4 above it"
+        );
         assert_eq!((above.width, above.height), (120.0, GlyphTooltip::HEIGHT));
 
         let at_top = GlyphTooltip::place(Rect::new(256.0, 10.0, 18.0, 20.0), 120.0, 300.0);
         assert_eq!(at_top.y, 34.0, "no room above the first line: below it");
 
         let narrow = GlyphTooltip::place(Rect::new(60.0, 100.0, 18.0, 20.0), 120.0, 100.0);
-        assert_eq!(narrow.x, 4.0, "wider than the room before the glyph: from the pane's left edge");
+        assert_eq!(
+            narrow.x, 4.0,
+            "wider than the room before the glyph: from the pane's left edge"
+        );
     }
 }

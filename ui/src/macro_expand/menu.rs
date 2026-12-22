@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
 use aimer::input::input::ContextMenuExtras;
-use aimer::{ContextMenuItem, Icons};
 use aimer::svg::StaticSvg;
+use aimer::{ContextMenuItem, Icons};
 
 use super::MacroExpander;
 use crate::components::marker::tinted;
@@ -27,19 +27,25 @@ pub(super) struct BlockHandle {
 impl BlockHandle {
     /// The rows of the menu, for `theme`. `go` goes to where the name that was clicked is defined, if one was.
     pub fn menu(&self, theme: CodeTheme, go: Option<Box<dyn Fn()>>) -> ContextMenuExtras {
-        let item = |label: &'static str, icon: &'static StaticSvg, enabled: bool, run: Box<dyn Fn()>| {
-            let color = if enabled { theme.text } else { theme.muted };
-            ContextMenuItem::new(label)
-                .enabled(enabled)
-                .icon(tinted(icon, color).scene().clone())
-                .on_select(move || run())
-        };
+        let item =
+            |label: &'static str, icon: &'static StaticSvg, enabled: bool, run: Box<dyn Fn()>| {
+                let color = if enabled { theme.text } else { theme.muted };
+                ContextMenuItem::new(label)
+                    .enabled(enabled)
+                    .icon(tinted(icon, color).scene().clone())
+                    .on_select(move || run())
+            };
         let code = Rc::clone(&self.code);
         let (replaced, replaced_at) = (self.host.clone(), Rc::clone(&self.anchor));
         let (collapsed, collapsed_at) = (self.host.clone(), Rc::clone(&self.anchor));
         let action = Action::GoToDefinition;
         let named = go.is_some();
-        let mut definition = item(action.label(), action.icon(), named, go.unwrap_or_else(|| Box::new(|| {})));
+        let mut definition = item(
+            action.label(),
+            action.icon(),
+            named,
+            go.unwrap_or_else(|| Box::new(|| {})),
+        );
         if let Some(hint) = action.hint(cfg!(any(target_os = "macos", target_os = "ios"))) {
             definition = definition.hint(hint);
         }
@@ -47,7 +53,13 @@ impl BlockHandle {
             before: Vec::new(),
             after: vec![
                 definition,
-                item("Copy All", Icons::COPY, true, Box::new(move || MacroExpander::copy(&code))).separated(),
+                item(
+                    "Copy All",
+                    Icons::COPY,
+                    true,
+                    Box::new(move || MacroExpander::copy(&code)),
+                )
+                .separated(),
                 item(
                     "Replace Macro with Expansion",
                     Icons::REPLACE,

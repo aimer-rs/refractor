@@ -6,18 +6,18 @@ use std::cell::RefCell;
 use aimer::input::button::Button;
 use aimer::modal::{Modal, ModalHandle, ModalScope};
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme};
-use aimer::{
-    Alignment, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded, FontWeight, Icons,
-    ProviderContext, ProviderHandle, Row, Shortcuts, State, StateUpdater, StateView, StatefulWidget, Widget,
-    ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    Alignment, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded, FontWeight,
+    Icons, ProviderContext, ProviderHandle, Row, Shortcuts, State, StateUpdater, StateView,
+    StatefulWidget, Widget, ZeroSizedBox,
+};
 
-use refractor_workspace::workspace::{PendingTerminalClose, Workspace};
 use crate::components::icon::icon;
 use crate::components::popup::Popup;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_workspace::workspace::{PendingTerminalClose, Workspace};
 
 /// Zero-sized host widget mounted in `EditorScreen` that presents or dismisses the terminal
 /// close-confirmation modal in sync with `Workspace::pending_terminal_close()`.
@@ -75,7 +75,9 @@ impl State<TerminalCloseCard> for TerminalCloseCardState {
             .active
             .borrow()
             .as_ref()
-            .is_some_and(|shown| shown.request_id == pending.request_id && shown.handle.is_showing());
+            .is_some_and(|shown| {
+                shown.request_id == pending.request_id && shown.handle.is_showing()
+            });
         if !already_showing {
             this.dismiss();
             let scope = ModalScope::capture(ctx);
@@ -237,7 +239,10 @@ impl State<TerminalCloseDialog> for TerminalCloseDialogState {
 
 /// Formats the confirmation detail line naming the active foreground process when known.
 fn confirmation_detail(process_name: Option<&str>) -> String {
-    match process_name.map(str::trim).filter(|name| !name.is_empty()) {
+    match process_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
         Some(name) => format!("“{name}” is still running in this tab and will be terminated."),
         None => "A process is still running in this tab and will be terminated.".to_owned(),
     }
@@ -260,7 +265,11 @@ fn close_button(theme: CodeTheme, on_press: impl Fn() + 'static) -> impl Widget 
             };
             Container::new()
                 .padding(LayoutSpacing::all(3))
-                .decoration(BoxDecoration::new().background_color(bg).border_radius(4))
+                .decoration(
+                    BoxDecoration::new()
+                        .background_color(bg)
+                        .border_radius(4),
+                )
                 .child(icon(Icons::X, 14, fg))
         })
 }
@@ -279,7 +288,9 @@ fn action_button(
         .on_press(on_press)
         .build(move |state| {
             let bg = if state.is_hovered { hover_fill } else { fill };
-            let mut decoration = BoxDecoration::new().background_color(bg).border_radius(5);
+            let mut decoration = BoxDecoration::new()
+                .background_color(bg)
+                .border_radius(5);
             if let Some(border_color) = border {
                 let edge = || {
                     BorderSlice::new()

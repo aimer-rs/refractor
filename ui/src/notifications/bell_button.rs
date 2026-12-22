@@ -7,11 +7,11 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Color, Container, Icons, Key, ProviderHandle, Row, State, StateView, StatefulWidget,
-    Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Color, Container, Icons, Key, ProviderHandle, Row, State,
+    StateView, StatefulWidget, Widget,
+};
 use refractor_workspace::workspace::Workspace;
 
 use crate::components::icon::icon;
@@ -72,9 +72,23 @@ impl State<BellButton> for BellButtonState {
         let (fg, bg) = if this.open {
             (theme.marker, theme.marker.with_alpha(0.16))
         } else if this.unread > 0 {
-            (theme.marker, if this.hovered { theme.hover.with_alpha(0.05) } else { Color::Transparent })
+            (
+                theme.marker,
+                if this.hovered {
+                    theme.hover.with_alpha(0.05)
+                } else {
+                    Color::Transparent
+                },
+            )
         } else {
-            (theme.muted, if this.hovered { theme.hover.with_alpha(0.05) } else { Color::Transparent })
+            (
+                theme.muted,
+                if this.hovered {
+                    theme.hover.with_alpha(0.05)
+                } else {
+                    Color::Transparent
+                },
+            )
         };
         let mut content = vec![icon(Icons::BELL, 13, fg).boxed()];
         if let Some(badge) = BellButton::badge(this.unread) {
@@ -119,7 +133,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_badge_is_the_count_of_what_was_not_seen_and_says_nothing_for_none_or_for_more_than_nine() {
+    fn the_badge_is_the_count_of_what_was_not_seen_and_says_nothing_for_none_or_for_more_than_nine()
+    {
         assert_eq!(BellButton::badge(0), None);
         assert_eq!(BellButton::badge(1).as_deref(), Some("1"));
         assert_eq!(BellButton::badge(9).as_deref(), Some("9"));

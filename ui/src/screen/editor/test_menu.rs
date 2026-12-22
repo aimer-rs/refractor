@@ -37,7 +37,11 @@ fn items(default: TestRunner, run: Run) -> Vec<ContextMenuItem> {
         .chain(TestRunner::ALL.into_iter().map(|runner| {
             let run = Rc::clone(&run);
             let item = ContextMenuItem::new(runner.label()).on_select(move || run(runner));
-            let item = if runner == default { item.hint("\u{21e7} click") } else { item };
+            let item = if runner == default {
+                item.hint("\u{21e7} click")
+            } else {
+                item
+            };
             item.separator_before(runner == TestRunner::ALL[0])
         }))
         .collect()
@@ -56,11 +60,20 @@ mod tests {
     }
 
     #[test]
-    fn a_press_with_shift_runs_with_the_runner_of_the_settings_and_one_without_it_runs_nothing_yet() {
+    fn a_press_with_shift_runs_with_the_runner_of_the_settings_and_one_without_it_runs_nothing_yet()
+    {
         for default in TestRunner::ALL {
             let (run, ran) = kept();
-            Modifiers::set_current(Modifiers { shift: true, ..Modifiers::default() });
-            press(CodeTheme::dark(), Vec2d::default(), default, Rc::clone(&run));
+            Modifiers::set_current(Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            });
+            press(
+                CodeTheme::dark(),
+                Vec2d::default(),
+                default,
+                Rc::clone(&run),
+            );
             Modifiers::set_current(Modifiers::default());
             assert_eq!(*ran.borrow(), [default]);
             press(CodeTheme::dark(), Vec2d::default(), default, run);
@@ -74,7 +87,14 @@ mod tests {
             let items = items(default, kept().0);
             let rows: Vec<_> = items
                 .iter()
-                .map(|item| (item.label(), item.is_enabled(), item.has_action(), item.hint_text()))
+                .map(|item| {
+                    (
+                        item.label(),
+                        item.is_enabled(),
+                        item.has_action(),
+                        item.hint_text(),
+                    )
+                })
                 .collect();
             let hint = |runner| (runner == default).then_some("\u{21e7} click");
             assert_eq!(

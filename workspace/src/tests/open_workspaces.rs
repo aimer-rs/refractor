@@ -17,7 +17,9 @@ fn two_workspaces() -> (Scratch, Workspace, Workspace) {
         let file = folder.join("a.txt");
         std::fs::write(&file, "text\n").expect("a file in the scratch folder");
         let mut space = Workspace::new(folder);
-        space.open(&file, notify()).expect("a text file opens");
+        space
+            .open(&file, notify())
+            .expect("a text file opens");
         space.new_terminal();
         space
     };
@@ -31,8 +33,14 @@ fn the_documents_and_terminals_of_two_workspaces_never_share_an_id() {
     let (_scratch, first, second) = two_workspaces();
     assert_ne!(first.documents[0].id, second.documents[0].id);
     assert_ne!(first.active_terminal_id(), second.active_terminal_id());
-    first.terminals().iter().for_each(|tab| tab.session.hang_up());
-    second.terminals().iter().for_each(|tab| tab.session.hang_up());
+    first
+        .terminals()
+        .iter()
+        .for_each(|tab| tab.session.hang_up());
+    second
+        .terminals()
+        .iter()
+        .for_each(|tab| tab.session.hang_up());
 }
 
 use std::path::{Path, PathBuf};
@@ -67,7 +75,9 @@ impl Window {
         let file = folder.join("a.txt");
         std::fs::write(&file, "text\n").expect("a file in the scratch folder");
         let mut space = Workspace::new(folder.clone());
-        space.open(&file, notify()).expect("a text file opens");
+        space
+            .open(&file, notify())
+            .expect("a text file opens");
         OpenWorkspaces::adopt(&self.handle(), folder, ProviderStore::new(space));
     }
 
@@ -87,10 +97,12 @@ impl Window {
     }
 
     fn shown_name(&self) -> Option<String> {
-        self.registry
-            .read()
-            .shown_root()
-            .map(|root| root.file_name().expect("a name").to_string_lossy().into_owned())
+        self.registry.read().shown_root().map(|root| {
+            root.file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned()
+        })
     }
 
     fn others(&self) -> Vec<String> {
@@ -98,16 +110,27 @@ impl Window {
             .read()
             .others()
             .iter()
-            .map(|root| root.file_name().expect("a name").to_string_lossy().into_owned())
+            .map(|root| {
+                root.file_name()
+                    .expect("a name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect()
     }
 
     fn type_in_shown(&self, text: &str) {
-        self.shown().read().documents[0].controller.set_text(text);
+        self.shown().read().documents[0]
+            .controller
+            .set_text(text);
     }
 
     fn text_of_shown(&self) -> String {
-        self.shown().read().documents[0].controller.value().text().into_owned()
+        self.shown().read().documents[0]
+            .controller
+            .value()
+            .text()
+            .into_owned()
     }
 
     fn file(&self, name: &str) -> String {
@@ -143,21 +166,40 @@ fn opening_another_keeps_the_first_with_its_unsaved_text_and_its_terminals() {
     assert_eq!(window.registry.read().other_count(), 1);
     assert_eq!(window.text_of_shown(), "text\n");
 
-    assert!(OpenWorkspaces::switch_to(&window.handle(), &window.folder("first")));
+    assert!(OpenWorkspaces::switch_to(
+        &window.handle(),
+        &window.folder("first")
+    ));
     assert_eq!(window.text_of_shown(), "unsaved");
     assert_eq!(window.shown().read().active_terminal_id(), terminal);
-    assert_eq!(window.file("first"), "text\n", "nothing was saved: that is not asked for");
+    assert_eq!(
+        window.file("first"),
+        "text\n",
+        "nothing was saved: that is not asked for"
+    );
     assert_eq!(window.others(), ["second"]);
-    first.read().terminals().iter().for_each(|tab| tab.session.hang_up());
+    first
+        .read()
+        .terminals()
+        .iter()
+        .for_each(|tab| tab.session.hang_up());
 }
 
 #[test]
 fn a_folder_that_is_open_is_switched_to_and_not_opened_again() {
     let window = Window::new("again", &["first", "second"]);
-    let first_again = OpenWorkspaces::open(&window.handle(), &Settings::default(), window.folder("first"))
-        .expect("an open folder");
+    let first_again = OpenWorkspaces::open(
+        &window.handle(),
+        &Settings::default(),
+        window.folder("first"),
+    )
+    .expect("an open folder");
     assert_eq!(window.shown_name().as_deref(), Some("first"));
-    assert_eq!(first_again.read().documents.len(), 1, "it is the workspace that was open");
+    assert_eq!(
+        first_again.read().documents.len(),
+        1,
+        "it is the workspace that was open"
+    );
     assert_eq!(window.registry.read().other_count(), 1);
 }
 
@@ -165,10 +207,16 @@ fn a_folder_that_is_open_is_switched_to_and_not_opened_again() {
 fn what_is_not_a_folder_is_not_opened_and_what_is_not_open_is_not_switched_to() {
     let window = Window::new("not-a-folder", &["first"]);
     let settings = Settings::default();
-    for path in [window.folder("first").join("a.txt"), window.folder("nothing")] {
+    for path in [
+        window.folder("first").join("a.txt"),
+        window.folder("nothing"),
+    ] {
         assert!(OpenWorkspaces::open(&window.handle(), &settings, path).is_none());
     }
-    assert!(!OpenWorkspaces::switch_to(&window.handle(), Path::new("/nothing")));
+    assert!(!OpenWorkspaces::switch_to(
+        &window.handle(),
+        Path::new("/nothing")
+    ));
     assert_eq!(window.shown_name().as_deref(), Some("first"));
     assert_eq!(window.registry.read().other_count(), 0);
 }
@@ -183,7 +231,9 @@ fn leaving_a_workspace_saves_its_file_when_files_are_saved_on_focus_lost() {
         (space.auto_save(), space.active)
     };
     auto_save.configure(AutoSave::FocusLost, aimer::time::Duration::from_secs(1));
-    auto_save.set_saver(Rc::new(|document| document.save().expect("the file is written")));
+    auto_save.set_saver(Rc::new(|document| {
+        document.save().expect("the file is written")
+    }));
     auto_save.switched(shown, first.read().documents.clone());
     window.type_in_shown("changed\n");
 
@@ -198,14 +248,25 @@ fn closing_ends_the_workspace_and_shows_the_one_that_was_shown_last() {
     OpenWorkspaces::switch_to(&window.handle(), &window.folder("a"));
     let closed = window.shown();
     closed.update(|space| space.new_terminal());
-    let session = closed.read().terminals().iter().next().map(|tab| std::sync::Arc::clone(&tab.session));
+    let session = closed
+        .read()
+        .terminals()
+        .iter()
+        .next()
+        .map(|tab| std::sync::Arc::clone(&tab.session));
     let session = session.expect("a terminal tab");
 
-    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
+    assert_eq!(
+        OpenWorkspaces::close_shown(&window.handle()),
+        Closed::Closed
+    );
 
     assert_eq!(window.shown_name().as_deref(), Some("c"));
     assert_eq!(window.others(), ["b"]);
-    assert!(!OpenWorkspaces::switch_to(&window.handle(), &window.folder("a")), "it is not open any more");
+    assert!(
+        !OpenWorkspaces::switch_to(&window.handle(), &window.folder("a")),
+        "it is not open any more"
+    );
     // What still holds its handle finds an empty workspace and not one that is gone.
     assert!(!closed.read().has_workspace);
     assert!(closed.read().documents.is_empty());
@@ -220,13 +281,20 @@ fn closing_ends_the_workspace_and_shows_the_one_that_was_shown_last() {
 fn closing_the_only_workspace_shows_the_welcome_screen_and_nothing_stays_open() {
     let window = Window::new("close-only", &["only"]);
 
-    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
+    assert_eq!(
+        OpenWorkspaces::close_shown(&window.handle()),
+        Closed::Closed
+    );
 
     assert_eq!(window.shown_name(), None);
     assert!(!window.shown().read().has_workspace);
     assert!(window.others().is_empty());
     assert_eq!(window.registry.read().other_count(), 0);
-    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Nothing, "the welcome screen is not closed");
+    assert_eq!(
+        OpenWorkspaces::close_shown(&window.handle()),
+        Closed::Nothing,
+        "the welcome screen is not closed"
+    );
 }
 
 #[test]
@@ -251,18 +319,34 @@ fn a_workspace_with_unsaved_text_is_closed_only_when_it_is_asked_twice() {
     assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Asked);
     assert_eq!(window.shown_name().as_deref(), Some("b"));
     assert_eq!(window.text_of_shown(), "unsaved");
-    let said = asked.read().notifications.items().last().cloned().expect("a warning");
+    let said = asked
+        .read()
+        .notifications
+        .items()
+        .last()
+        .cloned()
+        .expect("a warning");
     assert_eq!(said.level, Level::Warning);
-    assert_eq!(said.message, "b has 1 unsaved file. Close again to discard.");
+    assert_eq!(
+        said.message,
+        "b has 1 unsaved file. Close again to discard."
+    );
 
     // Leaving it and coming back is not asking twice in a row.
     OpenWorkspaces::switch_to(&window.handle(), &window.folder("a"));
     OpenWorkspaces::switch_to(&window.handle(), &window.folder("b"));
     assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Asked);
 
-    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
+    assert_eq!(
+        OpenWorkspaces::close_shown(&window.handle()),
+        Closed::Closed
+    );
     assert_eq!(window.shown_name().as_deref(), Some("a"));
-    assert_eq!(window.file("b"), "text\n", "what was not saved was let go, as was said");
+    assert_eq!(
+        window.file("b"),
+        "text\n",
+        "what was not saved was let go, as was said"
+    );
 }
 
 #[test]
@@ -271,7 +355,10 @@ fn the_only_workspace_with_unsaved_text_asks_before_it_is_closed() {
     window.type_in_shown("unsaved");
     assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Asked);
     assert_eq!(window.shown_name().as_deref(), Some("only"));
-    assert_eq!(OpenWorkspaces::close_shown(&window.handle()), Closed::Closed);
+    assert_eq!(
+        OpenWorkspaces::close_shown(&window.handle()),
+        Closed::Closed
+    );
     assert_eq!(window.shown_name(), None);
 }
 
@@ -279,6 +366,13 @@ fn the_only_workspace_with_unsaved_text_asks_before_it_is_closed() {
 #[test]
 fn what_is_said_before_closing_fits_a_toast() {
     let said = OpenWorkspaces::warning("refractor", 12, 3);
-    assert_eq!(said, "refractor has 12 unsaved files, 3 running commands. Close again to discard.");
-    assert!(said.chars().count() <= 80, "{} letters: {said}", said.chars().count());
+    assert_eq!(
+        said,
+        "refractor has 12 unsaved files, 3 running commands. Close again to discard."
+    );
+    assert!(
+        said.chars().count() <= 80,
+        "{} letters: {said}",
+        said.chars().count()
+    );
 }

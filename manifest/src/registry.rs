@@ -42,9 +42,21 @@ fn is_name(text: &str) -> bool {
 /// Searches crates.io with Cargo, which has the registry settings of the user.
 pub(super) fn cargo_search(query: &str) -> Option<String> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut command = Command::new(locate::resolve("cargo", std::env::var_os("PATH"), home.as_deref()));
+    let mut command = Command::new(locate::resolve(
+        "cargo",
+        std::env::var_os("PATH"),
+        home.as_deref(),
+    ));
     command
-        .args(["search", "--limit", SEARCHED_FOR, "--color", "never", "--", query])
+        .args([
+            "search",
+            "--limit",
+            SEARCHED_FOR,
+            "--color",
+            "never",
+            "--",
+            query,
+        ])
         .env("CARGO_HTTP_TIMEOUT", "10")
         .env("CARGO_NET_RETRY", "0")
         .stdin(Stdio::null());
@@ -115,7 +127,9 @@ fn best<'a>(
         if !has || !fits(name) {
             continue;
         }
-        let (kept, here) = versions.entry(name).or_insert((version, downloaded));
+        let (kept, here) = versions
+            .entry(name)
+            .or_insert((version, downloaded));
         *here |= downloaded;
         let newer = match (is_prerelease(version), is_prerelease(kept)) {
             (false, true) => true,
@@ -154,22 +168,41 @@ mod tests {
     use super::*;
 
     fn names(found: &[(String, String)]) -> Vec<&str> {
-        found.iter().map(|(name, _)| name.as_str()).collect()
+        found
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect()
     }
 
     #[test]
     fn a_name_is_found_among_many_that_come_before_it() {
-        let many: Vec<String> = (0..200).map(|n| format!("asset-{n:03}")).collect();
+        let many: Vec<String> = (0..200)
+            .map(|n| format!("asset-{n:03}"))
+            .collect();
         let crates = || {
             many.iter()
                 .map(|name| (name.as_str(), "1.0.0", true))
-                .chain([("serde_json", "1.0.0", true), ("erased-serde", "0.4.0", true), ("serde", "1.0.0", true)])
+                .chain([
+                    ("serde_json", "1.0.0", true),
+                    ("erased-serde", "0.4.0", true),
+                    ("serde", "1.0.0", true),
+                ])
         };
         let found = best(crates(), "s", |_| true, 60);
         assert_eq!(found.len(), 60);
-        assert_eq!(names(&found)[..2], ["serde", "serde_json"], "those that begin with it come first");
-        assert_eq!(names(&best(crates(), "Serde", |_| true, 60)), ["serde", "serde_json", "erased-serde"]);
-        assert_eq!(names(&best(crates(), "serde", |name| name != "serde", 1)), ["serde_json"]);
+        assert_eq!(
+            names(&found)[..2],
+            ["serde", "serde_json"],
+            "those that begin with it come first"
+        );
+        assert_eq!(
+            names(&best(crates(), "Serde", |_| true, 60)),
+            ["serde", "serde_json", "erased-serde"]
+        );
+        assert_eq!(
+            names(&best(crates(), "serde", |name| name != "serde", 1)),
+            ["serde_json"]
+        );
         assert!(best(crates(), "é", |_| true, 60).is_empty());
         assert!(best(std::iter::empty(), "serde", |_| true, 60).is_empty());
     }
@@ -182,7 +215,14 @@ mod tests {
             (["0.8.0", "0.9.0-rc1"], "0.8.0"),
             (["0.9.0-rc1", "0.8.0"], "0.8.0"),
         ] {
-            let found = best(versions.iter().map(|&version| ("a", version, true)), "a", |_| true, 9);
+            let found = best(
+                versions
+                    .iter()
+                    .map(|&version| ("a", version, true)),
+                "a",
+                |_| true,
+                9,
+            );
             assert_eq!(found, [("a".to_owned(), want.to_owned())], "{versions:?}");
         }
     }
@@ -197,18 +237,30 @@ mod tests {
         ];
         let found = best(crates.into_iter(), "serde", |_| true, 9);
         assert_eq!(names(&found), ["serde", "serde_json", "serde-aaa"]);
-        assert_eq!(found[1].1, "1.0.1", "downloaded, in the version the search found");
-        assert_eq!(names(&best(crates.into_iter(), "serde", |_| true, 2)), ["serde", "serde_json"]);
+        assert_eq!(
+            found[1].1, "1.0.1",
+            "downloaded, in the version the search found"
+        );
+        assert_eq!(
+            names(&best(crates.into_iter(), "serde", |_| true, 2)),
+            ["serde", "serde_json"]
+        );
     }
 
     #[test]
     fn what_a_search_writes_is_read_and_kept() {
         let output = "serde = \"1.0.229\"    # A framework = \"x\"\r\nserde_yml = \"0.0.13\"\n... and 27299 crates more (use --limit N to see more)\nnote: to learn more, run `cargo info <name>`\n";
-        assert_eq!(parse(output).collect::<Vec<_>>(), [("serde", "1.0.229"), ("serde_yml", "0.0.13")]);
+        assert_eq!(
+            parse(output).collect::<Vec<_>>(),
+            [("serde", "1.0.229"), ("serde_yml", "0.0.13")]
+        );
         assert!(!was_searched("zz-not-there"));
         remember("ZZ-not-there", "zz-not-there-yet = \"0.1.0\"\n");
         assert!(was_searched("zz-not-there"));
-        assert_eq!(names(&matching("zz-not-there", |_| true)), ["zz-not-there-yet"]);
+        assert_eq!(
+            names(&matching("zz-not-there", |_| true)),
+            ["zz-not-there-yet"]
+        );
     }
 
     #[test]

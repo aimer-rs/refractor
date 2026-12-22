@@ -221,7 +221,13 @@ impl Session {
     /// optional cargo `target` triple.
     #[cfg(test)]
     pub fn new_with_target(root: &Path, process_id: u32, target: Option<String>) -> Self {
-        Self::with_config(root, process_id, ServerConfig::rust_analyzer(), target, BTreeSet::new())
+        Self::with_config(
+            root,
+            process_id,
+            ServerConfig::rust_analyzer(),
+            target,
+            BTreeSet::new(),
+        )
     }
 
     /// A conversation that has asked the configured server to initialize for the folder `root`.
@@ -233,7 +239,10 @@ impl Session {
         features: BTreeSet<String>,
     ) -> Self {
         let initialization_options = if config.rust_analyzer {
-            Some(protocol::rust_analyzer_options_with(target.as_deref(), &features))
+            Some(protocol::rust_analyzer_options_with(
+                target.as_deref(),
+                &features,
+            ))
         } else {
             config.initialization_options.clone()
         };
@@ -317,7 +326,10 @@ impl Session {
                 self.target_reload_pending = true;
                 self.outgoing.push(transport::notification(
                     protocol::DID_CHANGE_CONFIGURATION,
-                    protocol::did_change_configuration_params(self.target.as_deref(), &self.features),
+                    protocol::did_change_configuration_params(
+                        self.target.as_deref(),
+                        &self.features,
+                    ),
                 ));
             }
             Status::Starting => {
@@ -404,7 +416,8 @@ impl Session {
             .filter(|published| published.version.is_none())
             .cloned()
         {
-            self.published.insert(path.to_path_buf(), published);
+            self.published
+                .insert(path.to_path_buf(), published);
             self.revision += 1;
         }
         if self.status == Status::Ready {
@@ -508,7 +521,12 @@ impl Session {
             let text = self
                 .capabilities
                 .is_some_and(|capabilities| capabilities.save_include_text)
-                .then(|| document.latest.slice(0..document.latest.len()).into_owned());
+                .then(|| {
+                    document
+                        .latest
+                        .slice(0..document.latest.len())
+                        .into_owned()
+                });
             self.outgoing.push(transport::notification(
                 protocol::DID_SAVE,
                 protocol::did_save_params(path, text.as_deref()),
@@ -604,7 +622,11 @@ impl Session {
                 if let Ok(published) = protocol::publish_diagnostics(&params) {
                     let mut changed = false;
                     if published.diagnostics.is_empty() {
-                        if self.workspace_published.remove(&published.path).is_some() {
+                        if self
+                            .workspace_published
+                            .remove(&published.path)
+                            .is_some()
+                        {
                             changed = true;
                         }
                     } else if self.workspace_published.get(&published.path) != Some(&published) {
@@ -667,7 +689,10 @@ impl Session {
                 if method == protocol::LOG_MESSAGE || method == protocol::SHOW_MESSAGE =>
             {
                 if let Some(message) = params.get("message").and_then(Value::as_str) {
-                    let level = params.get("type").and_then(Value::as_u64).unwrap_or(3);
+                    let level = params
+                        .get("type")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(3);
                     if level <= 2 {
                         aimer::console::warn!("[lsp:{}] {}", self.config.id, message);
                     } else {
@@ -911,24 +936,22 @@ impl Session {
             let start = position::byte_of(text, from, encoding);
             start..position::byte_of(text, to, encoding).max(start)
         };
-        said.map(|reported| {
-            Diagnostic {
-                range: bytes(reported.range),
-                related: reported
-                    .related
-                    .iter()
-                    .filter(|related| related.path == path)
-                    .map(|related| Link {
-                        range: bytes(related.range),
-                        message: related.message.clone(),
-                        aside: related.aside,
-                    })
-                    .collect(),
-                severity: reported.severity,
-                message: reported.message.clone(),
-                code: reported.code.clone(),
-                unused: reported.unused,
-            }
+        said.map(|reported| Diagnostic {
+            range: bytes(reported.range),
+            related: reported
+                .related
+                .iter()
+                .filter(|related| related.path == path)
+                .map(|related| Link {
+                    range: bytes(related.range),
+                    message: related.message.clone(),
+                    aside: related.aside,
+                })
+                .collect(),
+            severity: reported.severity,
+            message: reported.message.clone(),
+            code: reported.code.clone(),
+            unused: reported.unused,
         })
         .collect()
     }
@@ -1031,10 +1054,12 @@ impl Session {
         else {
             return (0, 0);
         };
-        said.fold((0, 0), |(errors, warnings), reported| match reported.severity {
-            Severity::Error => (errors + 1, warnings),
-            Severity::Warning => (errors, warnings + 1),
-            _ => (errors, warnings),
+        said.fold((0, 0), |(errors, warnings), reported| {
+            match reported.severity {
+                Severity::Error => (errors + 1, warnings),
+                Severity::Warning => (errors, warnings + 1),
+                _ => (errors, warnings),
+            }
         })
     }
 
@@ -1047,10 +1072,12 @@ impl Session {
         else {
             return (0, 0, 0);
         };
-        said.fold((0, 0, 0), |(e, w, weak), reported| match reported.severity {
-            Severity::Error => (e + 1, w, weak),
-            Severity::Warning => (e, w + 1, weak),
-            Severity::Information | Severity::Hint => (e, w, weak + 1),
+        said.fold((0, 0, 0), |(e, w, weak), reported| {
+            match reported.severity {
+                Severity::Error => (e + 1, w, weak),
+                Severity::Warning => (e, w + 1, weak),
+                Severity::Information | Severity::Hint => (e, w, weak + 1),
+            }
         })
     }
 
@@ -1143,10 +1170,11 @@ impl Session {
                     self.jobs.remove(existing);
                 }
                 if is_flycheck_job(&step.token, &title) {
-                    self.flycheck_events.push(FlycheckEvent::Progress {
-                        message: message.clone().or_else(|| Some(title.clone())),
-                        percentage,
-                    });
+                    self.flycheck_events
+                        .push(FlycheckEvent::Progress {
+                            message: message.clone().or_else(|| Some(title.clone())),
+                            percentage,
+                        });
                 }
                 self.jobs.push(Job {
                     token: step.token,
@@ -1167,21 +1195,24 @@ impl Session {
                 job.message = message.or(job.message.take());
                 job.percentage = percentage.or(job.percentage);
                 if is_flycheck_job(&job.token, &job.title) {
-                    self.flycheck_events.push(FlycheckEvent::Progress {
-                        message: job.message.clone(),
-                        percentage: job.percentage,
-                    });
+                    self.flycheck_events
+                        .push(FlycheckEvent::Progress {
+                            message: job.message.clone(),
+                            percentage: job.percentage,
+                        });
                 }
             }
             (ProgressUpdate::End, Some(at)) => {
                 let job = self.jobs.remove(at);
                 if is_flycheck_job(&job.token, &job.title) {
-                    self.flycheck_events.push(FlycheckEvent::Finished);
+                    self.flycheck_events
+                        .push(FlycheckEvent::Finished);
                 }
             }
             (ProgressUpdate::End, None) => {
                 if is_flycheck_job(&step.token, "") {
-                    self.flycheck_events.push(FlycheckEvent::Finished);
+                    self.flycheck_events
+                        .push(FlycheckEvent::Finished);
                 }
             }
             (ProgressUpdate::Report { .. }, None) => {}
@@ -1238,7 +1269,10 @@ impl Session {
                     self.target_reload_pending = true;
                     self.outgoing.push(transport::notification(
                         protocol::DID_CHANGE_CONFIGURATION,
-                        protocol::did_change_configuration_params(self.target.as_deref(), &self.features),
+                        protocol::did_change_configuration_params(
+                            self.target.as_deref(),
+                            &self.features,
+                        ),
                     ));
                 }
                 let mut paths: Vec<PathBuf> = self.documents.keys().cloned().collect();
@@ -1299,12 +1333,17 @@ impl Session {
         else {
             return;
         };
-        if self.pulls.values().any(|(asked, _)| asked == path) {
+        if self
+            .pulls
+            .values()
+            .any(|(asked, _)| asked == path)
+        {
             self.pull_again.insert(path.to_path_buf());
             return;
         }
         let id = self.take_id();
-        self.pulls.insert(id, (path.to_path_buf(), version));
+        self.pulls
+            .insert(id, (path.to_path_buf(), version));
         self.outgoing.push(transport::request(
             id,
             protocol::DIAGNOSTIC,
@@ -1320,9 +1359,16 @@ impl Session {
             .and_then(|value| protocol::diagnostic_result(value).ok())
             .flatten();
         if let (Some(found), true) = (found, self.documents.contains_key(&path)) {
-            let before = self.pulled.get(&path).map(|said| said.diagnostics.as_slice());
+            let before = self
+                .pulled
+                .get(&path)
+                .map(|said| said.diagnostics.as_slice());
             if before != Some(found.as_slice())
-                || self.pulled.get(&path).and_then(|said| said.version) != Some(version)
+                || self
+                    .pulled
+                    .get(&path)
+                    .and_then(|said| said.version)
+                    != Some(version)
             {
                 self.revision += 1;
             }
@@ -1385,11 +1431,17 @@ impl Session {
                             .map(|item| {
                                 let section = item.get("section").and_then(Value::as_str);
                                 if self.config.rust_analyzer && section == Some("rust-analyzer") {
-                                    protocol::rust_analyzer_options_with(self.target.as_deref(), &self.features)
+                                    protocol::rust_analyzer_options_with(
+                                        self.target.as_deref(),
+                                        &self.features,
+                                    )
                                 } else if section.is_some()
                                     && section == self.config.settings_section.as_deref()
                                 {
-                                    self.config.settings.clone().unwrap_or(Value::Null)
+                                    self.config
+                                        .settings
+                                        .clone()
+                                        .unwrap_or(Value::Null)
                                 } else {
                                     Value::Null
                                 }
@@ -1598,7 +1650,9 @@ mod tests {
         ]);
         let told = sent(&mut session);
         assert_eq!(methods(&told), [protocol::DID_CHANGE_WATCHED_FILES]);
-        let changes = told[0].1["changes"].as_array().expect("changes array");
+        let changes = told[0].1["changes"]
+            .as_array()
+            .expect("changes array");
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0]["type"], 1);
         assert_eq!(changes[1]["type"], 3);
@@ -2390,7 +2444,11 @@ mod tests {
         session.receive(publish(Some(1), json!([said])));
         assert_eq!(
             session.diagnostics(path(), &text)[0].related,
-            vec![Link { range: 0..2, message: "here".into(), aside: false }]
+            vec![Link {
+                range: 0..2,
+                message: "here".into(),
+                aside: false
+            }]
         );
     }
 
@@ -2695,11 +2753,19 @@ mod tests {
             value["percentage"] = json!(percentage);
         }
         session.receive(progress(json!(token), value));
-        session.jobs.iter().find(|job| job.token == token).expect("the job began").began
+        session
+            .jobs
+            .iter()
+            .find(|job| job.token == token)
+            .expect("the job began")
+            .began
     }
 
     fn report(session: &mut Session, token: &str, percentage: u32) {
-        session.receive(progress(json!(token), json!({"kind": "report", "percentage": percentage})));
+        session.receive(progress(
+            json!(token),
+            json!({"kind": "report", "percentage": percentage}),
+        ));
     }
 
     #[test]
@@ -2707,16 +2773,28 @@ mod tests {
         let mut session = ready(incremental_utf8());
         let began = begin(&mut session, "roots", "Roots Scanned", Some(0));
         report(&mut session, "roots", 17);
-        let early = session.shown_progress(began + FILL_AFTER / 2).expect("busy");
+        let early = session
+            .shown_progress(began + FILL_AFTER / 2)
+            .expect("busy");
         assert_eq!(
             early,
-            Shown { label: "Roots Scanned".to_owned(), percentage: None, fill_pending: true },
+            Shown {
+                label: "Roots Scanned".to_owned(),
+                percentage: None,
+                fill_pending: true
+            },
             "named, and not yet a number: it may be over before it is worth showing"
         );
-        let later = session.shown_progress(began + FILL_AFTER).expect("busy");
+        let later = session
+            .shown_progress(began + FILL_AFTER)
+            .expect("busy");
         assert_eq!(
             later,
-            Shown { label: "Roots Scanned 17%".to_owned(), percentage: Some(17), fill_pending: false }
+            Shown {
+                label: "Roots Scanned 17%".to_owned(),
+                percentage: Some(17),
+                fill_pending: false
+            }
         );
     }
 
@@ -2726,7 +2804,11 @@ mod tests {
         let began = begin(&mut session, "roots", "Roots Scanned", Some(0));
         report(&mut session, "roots", 60);
         report(&mut session, "roots", 100);
-        assert_eq!(session.shown_progress(began + FILL_AFTER / 4), None, "done, and nothing else is going on");
+        assert_eq!(
+            session.shown_progress(began + FILL_AFTER / 4),
+            None,
+            "done, and nothing else is going on"
+        );
     }
 
     #[test]
@@ -2738,13 +2820,21 @@ mod tests {
         let now = began.max(check) + FILL_AFTER;
         assert_eq!(
             session.shown_progress(now),
-            Some(Shown { label: "Indexing 40%".to_owned(), percentage: Some(40), fill_pending: false }),
+            Some(Shown {
+                label: "Indexing 40%".to_owned(),
+                percentage: Some(40),
+                fill_pending: false
+            }),
             "the check does not turn the bar back into a sweep"
         );
         session.receive(progress(json!("index"), json!({"kind": "end"})));
         assert_eq!(
             session.shown_progress(now),
-            Some(Shown { label: "cargo check".to_owned(), percentage: None, fill_pending: false }),
+            Some(Shown {
+                label: "cargo check".to_owned(),
+                percentage: None,
+                fill_pending: false
+            }),
             "and when it is over the check is what there is"
         );
     }
@@ -2756,8 +2846,14 @@ mod tests {
         report(&mut session, "index", 50);
         let second = begin(&mut session, "later", "Scanning", Some(0));
         let now = first.max(second) + FILL_AFTER / 4;
-        let early = session.shown_progress(now.max(first + FILL_AFTER)).expect("busy");
-        assert_eq!(early.percentage, Some(50), "the one that is a fill is shown still: {early:?}");
+        let early = session
+            .shown_progress(now.max(first + FILL_AFTER))
+            .expect("busy");
+        assert_eq!(
+            early.percentage,
+            Some(50),
+            "the one that is a fill is shown still: {early:?}"
+        );
         assert_eq!(early.label, "Indexing 50%");
     }
 
@@ -2765,10 +2861,17 @@ mod tests {
     fn what_is_named_while_no_fill_is_shown_is_the_latest_job_without_the_numbers_that_change() {
         let mut session = ready(incremental_utf8());
         let began = begin(&mut session, "fetch", "Fetching", None);
-        session.receive(progress(json!("fetch"), json!({"kind": "report", "message": "cargo metadata: started"})));
+        session.receive(progress(
+            json!("fetch"),
+            json!({"kind": "report", "message": "cargo metadata: started"}),
+        ));
         assert_eq!(
             session.shown_progress(began),
-            Some(Shown { label: "Fetching: cargo metadata: started".to_owned(), percentage: None, fill_pending: false })
+            Some(Shown {
+                label: "Fetching: cargo metadata: started".to_owned(),
+                percentage: None,
+                fill_pending: false
+            })
         );
         let roots = begin(&mut session, "roots", "Roots Scanned", Some(0));
         session.receive(progress(
@@ -2776,7 +2879,10 @@ mod tests {
             json!({"kind": "report", "percentage": 17, "message": "66/379: /home/x/.cargo/registry/src/a"}),
         ));
         let shown = session.shown_progress(roots).expect("busy");
-        assert_eq!(shown.label, "Roots Scanned", "no number, and not the path it is on");
+        assert_eq!(
+            shown.label, "Roots Scanned",
+            "no number, and not the path it is on"
+        );
         assert!(shown.fill_pending);
     }
 
@@ -2788,7 +2894,11 @@ mod tests {
         session.receive(server_status(false, Some("Loading")));
         assert_eq!(
             session.shown_progress(now),
-            Some(Shown { label: "Loading".to_owned(), percentage: None, fill_pending: false })
+            Some(Shown {
+                label: "Loading".to_owned(),
+                percentage: None,
+                fill_pending: false
+            })
         );
         session.receive(server_status(true, None));
         assert_eq!(session.shown_progress(now), None);
@@ -3222,10 +3332,21 @@ mod tests {
         });
         let found = session.diagnostics(path(), &text);
         assert_eq!(found.len(), 2, "what was published and what was asked for");
-        let grayed: Vec<_> = found.iter().filter(|found| found.unused).collect();
+        let grayed: Vec<_> = found
+            .iter()
+            .filter(|found| found.unused)
+            .collect();
         assert_eq!(grayed.len(), 1);
-        assert_eq!(grayed[0].range, 0..19, "the attribute and the item it switches off");
-        assert_eq!(session.counts_of(path()), (1, 0), "a hint is not a problem to count");
+        assert_eq!(
+            grayed[0].range,
+            0..19,
+            "the attribute and the item it switches off"
+        );
+        assert_eq!(
+            session.counts_of(path()),
+            (1, 0),
+            "a hint is not a problem to count"
+        );
         assert!(
             sent(&mut session).is_empty(),
             "an answer that is the one wanted is not asked for again"
@@ -3233,7 +3354,8 @@ mod tests {
     }
 
     #[test]
-    fn what_was_said_of_a_text_that_has_changed_since_is_not_given_and_the_file_is_asked_for_again() {
+    fn what_was_said_of_a_text_that_has_changed_since_is_not_given_and_the_file_is_asked_for_again()
+    {
         let mut session = ready(pulling_utf8());
         let text = snapshot("fn a() {}\n");
         session.open(path(), &text);
@@ -3262,7 +3384,9 @@ mod tests {
             id: second,
             result: full_report(json!([inactive((1, 0), (1, 9))])),
         });
-        let (found, of) = session.current_diagnostics(path()).expect("current again");
+        let (found, of) = session
+            .current_diagnostics(path())
+            .expect("current again");
         assert_eq!((found[0].range.clone(), of.len()), (5..14, edited.len()));
     }
 
@@ -3328,7 +3452,10 @@ mod tests {
             id: first,
             result: full_report(json!([inactive((0, 0), (0, 9))])),
         });
-        assert!(session.diagnostics(path(), &text).is_empty(), "a file that is not open");
+        assert!(
+            session.diagnostics(path(), &text).is_empty(),
+            "a file that is not open"
+        );
     }
 
     #[test]
@@ -3363,7 +3490,11 @@ mod tests {
         assert!(session.set_target(None));
         let told = sent(&mut session);
         assert_eq!(methods(&told), [protocol::DID_CHANGE_CONFIGURATION]);
-        assert!(told[0].1["settings"]["cargo"].get("target").is_none());
+        assert!(
+            told[0].1["settings"]["cargo"]
+                .get("target")
+                .is_none()
+        );
         assert_eq!(told[0].1["settings"]["cargo"]["targetDir"], json!(true));
     }
 
@@ -3372,23 +3503,41 @@ mod tests {
         let ticked: BTreeSet<String> = ["a/x".to_owned(), "b/é".to_owned()].into();
         let mut session = ready(pulling_utf8());
         assert!(session.set_features(ticked.clone()));
-        assert!(!session.set_features(ticked.clone()), "setting the same again does nothing");
+        assert!(
+            !session.set_features(ticked.clone()),
+            "setting the same again does nothing"
+        );
         let told = sent(&mut session);
         assert_eq!(methods(&told), [protocol::DID_CHANGE_CONFIGURATION]);
-        assert_eq!(told[0].1["settings"]["cargo"]["features"], json!(["a/x", "b/é"]));
+        assert_eq!(
+            told[0].1["settings"]["cargo"]["features"],
+            json!(["a/x", "b/é"])
+        );
         assert!(session.set_target(Some("x86_64-pc-windows-msvc".into())));
         let told = sent(&mut session);
-        assert_eq!(told[0].1["settings"]["cargo"]["features"], json!(["a/x", "b/é"]), "both are kept");
+        assert_eq!(
+            told[0].1["settings"]["cargo"]["features"],
+            json!(["a/x", "b/é"]),
+            "both are kept"
+        );
         session.receive(Incoming::Request {
             id: json!(9),
             method: "workspace/configuration".into(),
             params: json!({"items": [{"section": "rust-analyzer"}]}),
         });
         let reply: Value = serde_json::from_slice(&session.take_outgoing()[0]).expect("valid json");
-        assert_eq!(reply["result"][0]["cargo"]["features"], json!(["a/x", "b/é"]));
+        assert_eq!(
+            reply["result"][0]["cargo"]["features"],
+            json!(["a/x", "b/é"])
+        );
         assert!(session.set_features(BTreeSet::new()));
         let told = sent(&mut session);
-        assert!(told[0].1["settings"]["cargo"].get("features").is_none(), "none ticked is the default");
+        assert!(
+            told[0].1["settings"]["cargo"]
+                .get("features")
+                .is_none(),
+            "none ticked is the default"
+        );
     }
 
     #[test]
@@ -3400,7 +3549,10 @@ mod tests {
             None,
             ["a/x".to_owned()].into(),
         );
-        assert_eq!(sent(&mut session)[0].1["initializationOptions"]["cargo"]["features"], json!(["a/x"]));
+        assert_eq!(
+            sent(&mut session)[0].1["initializationOptions"]["cargo"]["features"],
+            json!(["a/x"])
+        );
     }
 
     #[test]
@@ -3443,11 +3595,15 @@ mod tests {
         // Changing target clears stale diagnostics for every open file immediately.
         assert!(session.set_target(Some("x86_64-pc-windows-msvc".into())));
         assert!(
-            session.diagnostics(first_path, &text).is_empty(),
+            session
+                .diagnostics(first_path, &text)
+                .is_empty(),
             "stale diagnostics from the old target are cleared in a.rs"
         );
         assert!(
-            session.diagnostics(second_path, &text).is_empty(),
+            session
+                .diagnostics(second_path, &text)
+                .is_empty(),
             "stale diagnostics from the old target are cleared in b.rs"
         );
         let _ = sent(&mut session);
@@ -3542,7 +3698,10 @@ mod tests {
         assert_eq!(files[0].path, closed_file);
         assert_eq!(files[0].problems.len(), 2);
         assert_eq!(files[0].problems[0].message, "closed error");
-        assert_eq!((files[0].problems[0].line, files[0].problems[0].column), (4, 5));
+        assert_eq!(
+            (files[0].problems[0].line, files[0].problems[0].column),
+            (4, 5)
+        );
         assert_eq!(files[1].path, open_file);
         assert_eq!(files[1].problems[0].message, "open warning");
 

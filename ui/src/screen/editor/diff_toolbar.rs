@@ -8,21 +8,21 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, Positioned,
-    ProviderHandle, Row, SizedBox, Widget, list,
-};
 use aimer::svg::StaticSvg;
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight,
+    Icons, Positioned, ProviderHandle, Row, SizedBox, Widget, list,
+};
 
-use refractor_workspace::workspace::Workspace;
-use refractor_workspace::workspace::diff::DiffViewMode;
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::rule;
 use crate::fonts;
 use crate::screen::editor::diff_canvas::SIDE_GUTTER_WIDTH;
 use crate::theme::CodeTheme;
+use refractor_workspace::workspace::Workspace;
+use refractor_workspace::workspace::diff::DiffViewMode;
 
 pub const TOOLBAR_HEIGHT: u32 = 36;
 pub const SUBHEADER_HEIGHT: u32 = 28;
@@ -155,36 +155,50 @@ pub fn tooltip_pill_width(label: &str, hint: &str) -> u32 {
 /// The pill a toolbar's tooltip is drawn in: `label`, then the shortcut `hint` (if any) in a quieter
 /// color, on the bar's color with a divider-colored edge. Shared by the diff view's and the conflict
 /// resolver's toolbars, and the Git panel's stash rows.
-pub fn tooltip_pill(label: &'static str, hint: &'static str, theme: CodeTheme) -> impl Widget + use<> {
+pub fn tooltip_pill(
+    label: &'static str,
+    hint: &'static str,
+    theme: CodeTheme,
+) -> impl Widget + use<> {
     let width = tooltip_pill_width(label, hint);
-    let mut parts: Vec<AnyWidget> =
-        vec![Text::new(label).text_style(fonts::ui().font_size(11).color(theme.text)).boxed()];
+    let mut parts: Vec<AnyWidget> = vec![
+        Text::new(label)
+            .text_style(fonts::ui().font_size(11).color(theme.text))
+            .boxed(),
+    ];
     if !hint.is_empty() {
-        parts.push(Text::new(hint).text_style(fonts::ui().font_size(11).color(theme.muted)).boxed());
+        parts.push(
+            Text::new(hint)
+                .text_style(fonts::ui().font_size(11).color(theme.muted))
+                .boxed(),
+        );
     }
-    SizedBox::new().width(width).height(TOOLTIP_PILL_HEIGHT).box_child(
-        Container::new()
-            .width(Dimension::Percent(100.0))
-            .height(Dimension::Percent(100.0))
-            .padding(pad(0, 8, 0, 8))
-            .decoration(
-                BoxDecoration::new()
-                    .background_color(theme.bar)
-                    .border_radius(6.0)
-                    .border(BoxBorder::all(
-                        BorderSlice::new()
-                            .color(theme.divider)
-                            .style(BorderStyle::Solid)
-                            .stroke(1.0),
-                    )),
-            )
-            .child(
-                Row::new()
-                    .vertical_alignment(BoxAlignment::Center)
-                    .gaps(LayoutSpacing::all(8))
-                    .children(parts),
-            ),
-    )
+    SizedBox::new()
+        .width(width)
+        .height(TOOLTIP_PILL_HEIGHT)
+        .box_child(
+            Container::new()
+                .width(Dimension::Percent(100.0))
+                .height(Dimension::Percent(100.0))
+                .padding(pad(0, 8, 0, 8))
+                .decoration(
+                    BoxDecoration::new()
+                        .background_color(theme.bar)
+                        .border_radius(6.0)
+                        .border(BoxBorder::all(
+                            BorderSlice::new()
+                                .color(theme.divider)
+                                .style(BorderStyle::Solid)
+                                .stroke(1.0),
+                        )),
+                )
+                .child(
+                    Row::new()
+                        .vertical_alignment(BoxAlignment::Center)
+                        .gaps(LayoutSpacing::all(8))
+                        .children(parts),
+                ),
+        )
 }
 
 /// Builds the floating hover tooltip pill (matching [`super::lsp_badge`]'s tooltip style) anchored
@@ -194,11 +208,23 @@ pub fn diff_toolbar_tooltip(
     collapse_active: bool,
     theme: CodeTheme,
 ) -> AnyWidget {
-    let pill = tooltip_pill(button.tooltip(collapse_active), button.shortcut_hint(), theme);
+    let pill = tooltip_pill(
+        button.tooltip(collapse_active),
+        button.shortcut_hint(),
+        theme,
+    );
     let top = (TOOLBAR_HEIGHT + 4) as f32;
     match button.anchor() {
-        TooltipAnchor::Left(left) => Positioned::new().top(top).left(left).child(pill).boxed(),
-        TooltipAnchor::Right(right) => Positioned::new().top(top).right(right).child(pill).boxed(),
+        TooltipAnchor::Left(left) => Positioned::new()
+            .top(top)
+            .left(left)
+            .child(pill)
+            .boxed(),
+        TooltipAnchor::Right(right) => Positioned::new()
+            .top(top)
+            .right(right)
+            .child(pill)
+            .boxed(),
     }
 }
 
@@ -327,28 +353,26 @@ pub fn diff_toolbar(
         )
     };
 
-    let mode_group = SizedBox::new()
-        .height(BTN_HEIGHT)
-        .box_child(
-            Container::new()
-                .height(Dimension::Percent(100.0))
-                .decoration(
-                    BoxDecoration::new()
-                        .background_color(theme.editor)
-                        .border_radius(BorderRadius::all(5))
-                        .border(BoxBorder::all(
-                            BorderSlice::new()
-                                .style(BorderStyle::Solid)
-                                .stroke(1)
-                                .color(theme.divider),
-                        )),
-                )
-                .child(
-                    Row::new()
-                        .vertical_alignment(BoxAlignment::Center)
-                        .children(list![side_btn, unified_btn]),
-                ),
-        );
+    let mode_group = SizedBox::new().height(BTN_HEIGHT).box_child(
+        Container::new()
+            .height(Dimension::Percent(100.0))
+            .decoration(
+                BoxDecoration::new()
+                    .background_color(theme.editor)
+                    .border_radius(BorderRadius::all(5))
+                    .border(BoxBorder::all(
+                        BorderSlice::new()
+                            .style(BorderStyle::Solid)
+                            .stroke(1)
+                            .color(theme.divider),
+                    )),
+            )
+            .child(
+                Row::new()
+                    .vertical_alignment(BoxAlignment::Center)
+                    .children(list![side_btn, unified_btn]),
+            ),
+    );
 
     let bar = SizedBox::new()
         .width(Dimension::Percent(100.0))
@@ -378,9 +402,8 @@ pub fn diff_toolbar(
                             SizedBox::new().width(4),
                             collapse_btn,
                             Expanded::new().child(SizedBox::new().width(1)),
-                            Text::new(diff_label).text_style(
-                                fonts::ui().font_size(12).color(theme.text),
-                            ),
+                            Text::new(diff_label)
+                                .text_style(fonts::ui().font_size(12).color(theme.text),),
                             SizedBox::new().width(8),
                             mode_group,
                         ]),
@@ -404,11 +427,7 @@ pub fn diff_subheader(
         DiffViewMode::SideBySide => Row::new()
             .vertical_alignment(BoxAlignment::Center)
             .children(list![
-                Expanded::new().child(revision_cell(
-                    theme,
-                    left_label,
-                    Some(&path_str),
-                )),
+                Expanded::new().child(revision_cell(theme, left_label, Some(&path_str),)),
                 SizedBox::new().width(SIDE_GUTTER_WIDTH as u32),
                 Expanded::new().child(revision_cell(theme, right_label, None)),
             ])
@@ -504,17 +523,20 @@ fn toolbar_icon_btn(
                     } else {
                         theme.muted.with_alpha(0.45)
                     };
-                    SizedBox::new().width(26).height(BTN_HEIGHT).box_child(
-                        Container::new()
-                            .width(Dimension::Percent(100.0))
-                            .height(Dimension::Percent(100.0))
-                            .decoration(
-                                BoxDecoration::new()
-                                    .background_color(bg)
-                                    .border_radius(BorderRadius::all(4)),
-                            )
-                            .child(Center::new().child(icon(glyph, 14, fg))),
-                    )
+                    SizedBox::new()
+                        .width(26)
+                        .height(BTN_HEIGHT)
+                        .box_child(
+                            Container::new()
+                                .width(Dimension::Percent(100.0))
+                                .height(Dimension::Percent(100.0))
+                                .decoration(
+                                    BoxDecoration::new()
+                                        .background_color(bg)
+                                        .border_radius(BorderRadius::all(4)),
+                                )
+                                .child(Center::new().child(icon(glyph, 14, fg))),
+                        )
                 }),
         )
 }
@@ -532,27 +554,35 @@ fn mode_toggle_btn(
     MouseRegion::new()
         .on_hover_enter(move || enter(Some(id)))
         .on_hover_exit(move || exit(None))
-        .child(Button::new().no_decor().on_press(on_press).build(move |state| {
-            let bg = if active {
-                theme.marker.with_alpha(0.22)
-            } else if state.is_hovered {
-                theme.hover
-            } else {
-                Color::Transparent
-            };
-            let fg = if active { theme.marker } else { theme.muted };
-            SizedBox::new().width(32).height(BTN_HEIGHT - 2).box_child(
-                Container::new()
-                    .width(Dimension::Percent(100.0))
-                    .height(Dimension::Percent(100.0))
-                    .decoration(
-                        BoxDecoration::new()
-                            .background_color(bg)
-                            .border_radius(BorderRadius::all(4)),
-                    )
-                    .child(Center::new().child(icon(glyph, 14, fg))),
-            )
-        }))
+        .child(
+            Button::new()
+                .no_decor()
+                .on_press(on_press)
+                .build(move |state| {
+                    let bg = if active {
+                        theme.marker.with_alpha(0.22)
+                    } else if state.is_hovered {
+                        theme.hover
+                    } else {
+                        Color::Transparent
+                    };
+                    let fg = if active { theme.marker } else { theme.muted };
+                    SizedBox::new()
+                        .width(32)
+                        .height(BTN_HEIGHT - 2)
+                        .box_child(
+                            Container::new()
+                                .width(Dimension::Percent(100.0))
+                                .height(Dimension::Percent(100.0))
+                                .decoration(
+                                    BoxDecoration::new()
+                                        .background_color(bg)
+                                        .border_radius(BorderRadius::all(4)),
+                                )
+                                .child(Center::new().child(icon(glyph, 14, fg))),
+                        )
+                }),
+        )
 }
 
 #[cfg(test)]

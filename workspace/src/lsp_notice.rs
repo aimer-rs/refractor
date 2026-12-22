@@ -43,7 +43,12 @@ impl LspNotice {
 
     /// Brings the notification to what `summary` says of the server at `now`, which is `None` when there is nothing to say (no
     /// server is asked for the file that is shown).
-    pub fn step(&mut self, notifications: &mut Notifications, now: Instant, summary: Option<&Summary>) {
+    pub fn step(
+        &mut self,
+        notifications: &mut Notifications,
+        now: Instant,
+        summary: Option<&Summary>,
+    ) {
         let Some(summary) = summary else {
             return;
         };
@@ -65,7 +70,9 @@ impl LspNotice {
                     // glides there, which is what keeps the number from jumping with each report the server makes. The server's label often
                     // has it in already ("Indexing 95%"), and is shortened to what the job is.
                     let title = match summary.progress_percentage {
-                        Some(percent) => progress.strip_suffix(&format!(" {percent}%")).unwrap_or(progress),
+                        Some(percent) => progress
+                            .strip_suffix(&format!(" {percent}%"))
+                            .unwrap_or(progress),
                         None => progress,
                     };
                     // As the status bar did: no percentage yet (or 0) is not known, which is shown as a bar that sweeps.
@@ -101,8 +108,15 @@ impl LspNotice {
         *self = Self::default();
     }
 
-    fn working(&mut self, notifications: &mut Notifications, message: String, progress: Option<f32>) {
-        let id = *self.id.get_or_insert_with(|| notifications.begin(message.clone()));
+    fn working(
+        &mut self,
+        notifications: &mut Notifications,
+        message: String,
+        progress: Option<f32>,
+    ) {
+        let id = *self
+            .id
+            .get_or_insert_with(|| notifications.begin(message.clone()));
         notifications.update(id, message);
         notifications.set_progress(id, progress);
     }
@@ -138,7 +152,9 @@ mod tests {
     }
 
     fn latest(notifications: &Notifications) -> (String, Level, bool) {
-        let item = notifications.latest().expect("something was told");
+        let item = notifications
+            .latest()
+            .expect("something was told");
         (item.message.clone(), item.level, item.loading)
     }
 
@@ -167,12 +183,24 @@ mod tests {
     const NOW: Duration = Duration::ZERO;
 
     #[test]
-    fn the_start_is_told_going_on_with_what_it_loads_and_ends_when_the_server_has_been_at_rest_for_a_while() {
+    fn the_start_is_told_going_on_with_what_it_loads_and_ends_when_the_server_has_been_at_rest_for_a_while()
+     {
         let mut run = Run::new();
         run.says(NOW, &summary(Status::Starting, None, None));
-        assert_eq!(latest(&run.notifications), ("rust-analyzer starting\u{2026}".to_owned(), Level::Info, true));
+        assert_eq!(
+            latest(&run.notifications),
+            (
+                "rust-analyzer starting\u{2026}".to_owned(),
+                Level::Info,
+                true
+            )
+        );
         run.says(NOW, &summary(Status::Starting, None, None));
-        assert_eq!(run.notifications.items().len(), 1, "told once, whatever the number of times it is looked at");
+        assert_eq!(
+            run.notifications.items().len(),
+            1,
+            "told once, whatever the number of times it is looked at"
+        );
 
         run.says(NOW, &summary(Status::Ready, Some("Indexing"), Some(45)));
         assert_eq!(
@@ -180,42 +208,105 @@ mod tests {
             ("rust-analyzer: Indexing".to_owned(), Level::Info, true),
             "the number is not in the message: whatever shows the notification says it, gliding"
         );
-        assert_eq!(run.notifications.latest().expect("told").progress, Some(0.45), "how far it is is the percentage");
+        assert_eq!(
+            run.notifications
+                .latest()
+                .expect("told")
+                .progress,
+            Some(0.45),
+            "how far it is is the percentage"
+        );
         run.says(NOW, &summary(Status::Ready, Some("Fetching"), None));
         assert_eq!(latest(&run.notifications).0, "rust-analyzer: Fetching");
-        assert_eq!(run.notifications.latest().expect("told").progress, None, "no percentage: not known");
+        assert_eq!(
+            run.notifications
+                .latest()
+                .expect("told")
+                .progress,
+            None,
+            "no percentage: not known"
+        );
         run.says(NOW, &summary(Status::Ready, Some("Fetching"), Some(0)));
-        assert_eq!(run.notifications.latest().expect("told").progress, None, "0% is not known either, as in the status bar");
+        assert_eq!(
+            run.notifications
+                .latest()
+                .expect("told")
+                .progress,
+            None,
+            "0% is not known either, as in the status bar"
+        );
         run.says(NOW, &summary(Status::Ready, Some("Indexing 95%"), Some(95)));
-        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Indexing", "the server's own percentage is not left in it");
-        assert_eq!(run.notifications.latest().expect("told").progress, Some(0.95));
+        assert_eq!(
+            latest(&run.notifications).0,
+            "rust-analyzer: Indexing",
+            "the server's own percentage is not left in it"
+        );
+        assert_eq!(
+            run.notifications
+                .latest()
+                .expect("told")
+                .progress,
+            Some(0.95)
+        );
         run.says(NOW, &summary(Status::Ready, Some("Fetching 0%"), Some(0)));
-        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Fetching", "nor is a 0%, which is not known");
-        run.says(NOW, &summary(Status::Ready, Some("Roots: 12% done"), Some(12)));
-        assert_eq!(latest(&run.notifications).0, "rust-analyzer: Roots: 12% done", "only the percentage that ends it is the server's own");
+        assert_eq!(
+            latest(&run.notifications).0,
+            "rust-analyzer: Fetching",
+            "nor is a 0%, which is not known"
+        );
+        run.says(
+            NOW,
+            &summary(Status::Ready, Some("Roots: 12% done"), Some(12)),
+        );
+        assert_eq!(
+            latest(&run.notifications).0,
+            "rust-analyzer: Roots: 12% done",
+            "only the percentage that ends it is the server's own"
+        );
 
         run.says(NOW, &summary(Status::Ready, None, None));
-        assert_eq!(latest(&run.notifications).2, true, "at rest, but not for long enough: it may be about to load the project");
+        assert_eq!(
+            latest(&run.notifications).2,
+            true,
+            "at rest, but not for long enough: it may be about to load the project"
+        );
         assert!(run.notice.is_settling());
         run.says(LspNotice::SETTLE, &summary(Status::Ready, None, None));
-        assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
-        assert_eq!(run.notifications.items().len(), 1, "the same notification ended");
+        assert_eq!(
+            latest(&run.notifications),
+            ("rust-analyzer ready".to_owned(), Level::Success, false)
+        );
+        assert_eq!(
+            run.notifications.items().len(),
+            1,
+            "the same notification ended"
+        );
         assert!(!run.notice.is_settling());
     }
 
     #[test]
-    fn a_server_that_says_it_is_ready_and_then_loads_the_project_is_not_told_ready_until_that_is_over() {
+    fn a_server_that_says_it_is_ready_and_then_loads_the_project_is_not_told_ready_until_that_is_over()
+     {
         let mut run = Run::new();
         let step = LspNotice::SETTLE / 3;
         run.says(NOW, &summary(Status::Starting, None, None));
         run.says(step, &summary(Status::Ready, None, None));
-        run.says(step * 2, &summary(Status::Ready, Some("Roots Scanned"), Some(10)));
-        assert!(!run.notice.is_settling(), "it is working: it is not at rest");
+        run.says(
+            step * 2,
+            &summary(Status::Ready, Some("Roots Scanned"), Some(10)),
+        );
+        assert!(
+            !run.notice.is_settling(),
+            "it is working: it is not at rest"
+        );
         // Long after it first was at rest, it is at rest again: the time it was at rest before does not count.
         run.says(LspNotice::SETTLE * 2, &summary(Status::Ready, None, None));
         assert_eq!(latest(&run.notifications).2, true, "the rest begins now");
         run.says(LspNotice::SETTLE * 3, &summary(Status::Ready, None, None));
-        assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
+        assert_eq!(
+            latest(&run.notifications),
+            ("rust-analyzer ready".to_owned(), Level::Success, false)
+        );
     }
 
     #[test]
@@ -224,23 +315,54 @@ mod tests {
         let tenth = LspNotice::SETTLE / 15;
         run.says(NOW, &summary(Status::Starting, None, None));
         run.says(NOW, &summary(Status::Ready, Some("cargo check"), None));
-        assert_eq!(run.notice.settles_in(run.start), None, "working: nothing to wait for");
+        assert_eq!(
+            run.notice.settles_in(run.start),
+            None,
+            "working: nothing to wait for"
+        );
         run.says(tenth, &summary(Status::Ready, None, None));
-        assert_eq!(run.notice.settles_in(run.start + tenth), Some(LspNotice::SETTLE));
+        assert_eq!(
+            run.notice.settles_in(run.start + tenth),
+            Some(LspNotice::SETTLE)
+        );
         // It is checked again before the rest was long enough, and is at rest again after that.
-        run.says(tenth * 5, &summary(Status::Ready, Some("cargo check"), None));
+        run.says(
+            tenth * 5,
+            &summary(Status::Ready, Some("cargo check"), None),
+        );
         run.says(tenth * 10, &summary(Status::Ready, None, None));
         // The look that was waiting for the first rest finds the second one too short, and has to say when to look next.
         let at = run.start + LspNotice::SETTLE + tenth;
-        run.notice.step(&mut run.notifications, at, Some(&summary(Status::Ready, None, None)));
-        assert_eq!(latest(&run.notifications).2, true, "not at rest for long enough yet");
-        let wait = run.notice.settles_in(at).expect("still at rest, and the start is not over: look again");
+        run.notice.step(
+            &mut run.notifications,
+            at,
+            Some(&summary(Status::Ready, None, None)),
+        );
+        assert_eq!(
+            latest(&run.notifications).2,
+            true,
+            "not at rest for long enough yet"
+        );
+        let wait = run
+            .notice
+            .settles_in(at)
+            .expect("still at rest, and the start is not over: look again");
         // The second rest began at 10 tenths and has to last SETTLE (15); the look is at 16.
         assert_eq!(wait, tenth * 9);
-        run.notice
-            .step(&mut run.notifications, at + wait, Some(&summary(Status::Ready, None, None)));
-        assert_eq!(latest(&run.notifications), ("rust-analyzer ready".to_owned(), Level::Success, false));
-        assert_eq!(run.notice.settles_in(at + wait), None, "over: nothing to wait for");
+        run.notice.step(
+            &mut run.notifications,
+            at + wait,
+            Some(&summary(Status::Ready, None, None)),
+        );
+        assert_eq!(
+            latest(&run.notifications),
+            ("rust-analyzer ready".to_owned(), Level::Success, false)
+        );
+        assert_eq!(
+            run.notice.settles_in(at + wait),
+            None,
+            "over: nothing to wait for"
+        );
     }
 
     #[test]
@@ -249,7 +371,10 @@ mod tests {
         run.says(NOW, &summary(Status::Starting, None, None));
         run.says(NOW, &summary(Status::Ready, None, None));
         run.says(LspNotice::SETTLE, &summary(Status::Ready, None, None));
-        run.says(LspNotice::SETTLE, &summary(Status::Ready, Some("cargo check"), Some(10)));
+        run.says(
+            LspNotice::SETTLE,
+            &summary(Status::Ready, Some("cargo check"), Some(10)),
+        );
         run.says(LspNotice::SETTLE * 3, &summary(Status::Ready, None, None));
         assert_eq!(run.notifications.items().len(), 1);
         assert_eq!(latest(&run.notifications).0, "rust-analyzer ready");
@@ -263,17 +388,37 @@ mod tests {
         run.says(LspNotice::SETTLE, &summary(Status::Ready, None, None));
         run.says(LspNotice::SETTLE, &summary(Status::Starting, None, None));
         assert_eq!(run.notifications.items().len(), 2);
-        assert_eq!(latest(&run.notifications), ("rust-analyzer starting\u{2026}".to_owned(), Level::Info, true));
+        assert_eq!(
+            latest(&run.notifications),
+            (
+                "rust-analyzer starting\u{2026}".to_owned(),
+                Level::Info,
+                true
+            )
+        );
     }
 
     #[test]
     fn a_server_that_failed_is_told_as_an_error_with_why_whether_or_not_it_was_seen_starting() {
         let mut run = Run::new();
         run.says(NOW, &summary(Status::Starting, None, None));
-        run.says(NOW, &summary(Status::Failed("no such file".to_owned()), None, None));
-        assert_eq!(latest(&run.notifications), ("rust-analyzer failed: no such file".to_owned(), Level::Error, false));
+        run.says(
+            NOW,
+            &summary(Status::Failed("no such file".to_owned()), None, None),
+        );
+        assert_eq!(
+            latest(&run.notifications),
+            (
+                "rust-analyzer failed: no such file".to_owned(),
+                Level::Error,
+                false
+            )
+        );
         assert_eq!(run.notifications.items().len(), 1);
-        run.says(NOW, &summary(Status::Failed("no such file".to_owned()), None, None));
+        run.says(
+            NOW,
+            &summary(Status::Failed("no such file".to_owned()), None, None),
+        );
         assert_eq!(run.notifications.items().len(), 1, "told once");
 
         let mut unseen = Run::new();
@@ -282,12 +427,17 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_was_ready_before_it_was_looked_at_says_nothing_and_nothing_to_say_changes_nothing() {
+    fn a_server_that_was_ready_before_it_was_looked_at_says_nothing_and_nothing_to_say_changes_nothing()
+     {
         let mut run = Run::new();
-        run.notice.step(&mut run.notifications, run.start, None);
+        run.notice
+            .step(&mut run.notifications, run.start, None);
         run.says(NOW, &summary(Status::Ready, None, None));
         run.says(LspNotice::SETTLE, &summary(Status::Stopped, None, None));
-        assert!(run.notifications.is_empty(), "no start was seen, so none ended");
+        assert!(
+            run.notifications.is_empty(),
+            "no start was seen, so none ended"
+        );
         assert!(!run.notice.is_settling());
     }
 
@@ -301,7 +451,11 @@ mod tests {
         assert!(run.notifications.is_empty());
         assert!(!run.notice.is_settling());
         run.says(NOW, &summary(Status::Starting, None, None));
-        assert_eq!(run.notifications.items().len(), 1, "and the next folder is told as the first was");
+        assert_eq!(
+            run.notifications.items().len(),
+            1,
+            "and the next folder is told as the first was"
+        );
     }
 
     #[test]

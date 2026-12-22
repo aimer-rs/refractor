@@ -1,26 +1,26 @@
-use super::folder_key::folder_key;
 use super::context_menu::show_tree_menu;
 use super::file_row::{FileRow, HEIGHT as ROW_HEIGHT};
+use super::folder_key::folder_key;
 use super::tree_drag::{DraggedEntries, accept_drop, accept_files};
-use refractor_base::tree::Row;
-use refractor_workspace::workspace::{Workspace, notifier, run_tree_action};
-use refractor_workspace::tree_ops;
 use crate::components::pad::pad;
 use crate::fonts;
 use crate::theme::CodeTheme;
-use refractor_workspace::tree_menu::Action as TreeAction;
 use aimer::decoration::Decoration;
 use aimer::dnd::{DragTarget, DragTargetState, DropZone};
 use aimer::events::pointer::PointerButton;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::style::{BorderRadius, TextAlign, Theme};
-use aimer::{
-    BuildContext, ChildBuilder, Color, Column, Container, Dimension, Expanded, FocusNode, Focusable, NumberExt,
-    ProviderContext, ProviderHandle, ScrollBehavior, ScrollController, Scrollable, Shortcuts, SizedBox, Stack, State,
-    StateView, StatefulWidget, Vec2d, Widget, list,
-};
 use aimer::text::Text;
+use aimer::{
+    BuildContext, ChildBuilder, Color, Column, Container, Dimension, Expanded, FocusNode,
+    Focusable, NumberExt, ProviderContext, ProviderHandle, ScrollBehavior, ScrollController,
+    Scrollable, Shortcuts, SizedBox, Stack, State, StateView, StatefulWidget, Vec2d, Widget, list,
+};
+use refractor_base::tree::Row;
+use refractor_workspace::tree_menu::Action as TreeAction;
+use refractor_workspace::tree_ops;
+use refractor_workspace::workspace::{Workspace, notifier, run_tree_action};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -116,18 +116,14 @@ impl State<FileTree> for FileTreeState {
         let blank_focus = focus.clone();
         let blank = GestureDetector::new()
             .on_gesture(move |event: GestureEvent| match event {
-                GestureEvent::TapDown { pointer }
-                    if pointer.button == PointerButton::Secondary =>
-                {
+                GestureEvent::TapDown { pointer } if pointer.button == PointerButton::Secondary => {
                     request_tree_focus(&blank_focus);
                     if !blank_store.read().selected_entries.is_empty() {
                         blank_store.update(|space| space.clear_selection());
                     }
                     show_tree_menu(theme, pointer.pos, None, blank_store);
                 }
-                GestureEvent::Tap { pointer }
-                    if pointer.button != PointerButton::Secondary =>
-                {
+                GestureEvent::Tap { pointer } if pointer.button != PointerButton::Secondary => {
                     request_tree_focus(&blank_focus);
                     if !blank_store.read().selected_entries.is_empty() {
                         blank_store.update(|space| space.clear_selection());
@@ -152,14 +148,17 @@ impl State<FileTree> for FileTreeState {
                 accept_drop(dragged, &root, &drop_store);
             })
             .child(move |drop_state: DragTargetState| {
-                let (child, zone_store, zone_root) = (child.clone(), import_store, import_root.clone());
+                let (child, zone_store, zone_root) =
+                    (child.clone(), import_store, import_root.clone());
                 // Files dragged in from another application are copied into the workspace folder when they land here, outside any row.
                 DropZone::new()
                     .on_drop(move |paths: Vec<PathBuf>| {
                         accept_files(paths, &zone_root, &zone_store)
                     })
                     .child(move |zone: DragTargetState| {
-                        let indicator = if (drop_state.is_hovered && drop_state.will_accept) || zone.is_hovered {
+                        let indicator = if (drop_state.is_hovered && drop_state.will_accept)
+                            || zone.is_hovered
+                        {
                             theme.marker
                         } else {
                             Color::Transparent
@@ -173,10 +172,7 @@ impl State<FileTree> for FileTreeState {
                         Container::new()
                             .width(Dimension::Percent(100.0))
                             .padding(pad(top_pad, 0, BOTTOM_PAD, 0))
-                            .child(Column::new().children(list![
-                                child.clone(),
-                                drop_line
-                            ]))
+                            .child(Column::new().children(list![child.clone(), drop_line]))
                     })
             });
 
@@ -190,19 +186,15 @@ impl State<FileTree> for FileTreeState {
             .on_drop(move |paths: Vec<PathBuf>| accept_files(paths, &outer_root, &outer_store))
             .child(move |_zone: DragTargetState| blank.clone());
         let focus_anchor = Focusable::new().node(focus).child(blank);
-        let below_header = Column::new().children(list![
-            Expanded::new().child(focus_anchor),
-        ]);
-        let tree_body = Stack::new()
-            .add_child(below_header)
-            .add_child(
-                Scrollable::new()
-                    .key(scroll_key.clone())
-                    .controller(this.scroll.clone())
-                    .vertical_scroll_bar(None)
-                    .scroll_behavior(ScrollBehavior::no_bounce())
-                    .child(scrollable_content),
-            );
+        let below_header = Column::new().children(list![Expanded::new().child(focus_anchor),]);
+        let tree_body = Stack::new().add_child(below_header).add_child(
+            Scrollable::new()
+                .key(scroll_key.clone())
+                .controller(this.scroll.clone())
+                .vertical_scroll_bar(None)
+                .scroll_behavior(ScrollBehavior::no_bounce())
+                .child(scrollable_content),
+        );
 
         let step = |delta: isize, extend: bool| {
             let (store, scroll) = (store, this.scroll.clone());
@@ -327,10 +319,10 @@ mod bench {
     use super::*;
     use aimer::modal::ModalHost;
     use aimer::quiver::winit::dpi::PhysicalSize;
+    use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
     use aimer::style::AnimatedTheme;
     use aimer::time::{Duration, Instant};
     use aimer::{AimerApp, AnyWidget, Provider, StatelessWidget};
-    use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
     use refractor_base::scratch::Scratch;
     use refractor_base::settings::Settings;
     use std::cell::RefCell;

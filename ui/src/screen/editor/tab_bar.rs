@@ -4,9 +4,9 @@ use crate::components::rule;
 #[cfg(target_os = "windows")]
 use crate::components::window_caption_buttons::WindowCaptionButtons;
 use crate::theme::CodeTheme;
-use aimer::style::Theme;
 #[cfg(target_os = "windows")]
 use aimer::Expanded;
+use aimer::style::Theme;
 use aimer::{
     AnyWidget, BuildContext, Column, Dimension, ProviderContext, Row, ScrollBehavior,
     ScrollController, Scrollable, SizedBox, State, StateView, StatefulWidget, Widget,
@@ -63,9 +63,7 @@ impl State<TabBar> for TabBarState {
         });
         // The game of Sudoku, when it is open: `Some` of whether it is shown.
         let sudoku = ctx.select::<Workspace, Option<bool>>(|space| {
-            space
-                .sudoku_open
-                .then(|| space.sudoku_active())
+            space.sudoku_open.then(|| space.sudoku_active())
         });
         // The settings are the last tab, when they are open: `Some` of whether they are shown.
         let settings = ctx.select::<Workspace, Option<bool>>(|space| {
@@ -97,11 +95,7 @@ impl State<TabBar> for TabBarState {
                                 )
                                 .boxed()
                             })
-                            .chain(
-                                diff_tab.map(|(title, active)| {
-                                    Tab::diff(title, active).boxed()
-                                }),
-                            )
+                            .chain(diff_tab.map(|(title, active)| Tab::diff(title, active).boxed()))
                             .chain(sudoku.map(|active| Tab::sudoku(active).boxed()))
                             .chain(settings.map(|active| Tab::settings(active).boxed()))
                             .collect::<Vec<_>>(),

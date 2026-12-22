@@ -62,14 +62,21 @@ pub struct Choices {
 impl Choices {
     /// The choices where `others` are open besides `shown`, and `recent` were opened before, open or not. An open
     /// folder is written as `recent` writes it.
-    pub fn of(others: Vec<PathBuf>, shown: Option<&Path>, mut recent: Vec<(PathBuf, String)>) -> Self {
+    pub fn of(
+        others: Vec<PathBuf>,
+        shown: Option<&Path>,
+        mut recent: Vec<(PathBuf, String)>,
+    ) -> Self {
         let others: Vec<(PathBuf, String)> = others
             .into_iter()
             .map(|path| {
                 let written = recent
                     .iter()
                     .find(|(known, _)| *known == path)
-                    .map_or_else(|| path.display().to_string(), |(_, written)| written.clone());
+                    .map_or_else(
+                        || path.display().to_string(),
+                        |(_, written)| written.clone(),
+                    );
                 (path, written)
             })
             .collect();
@@ -258,8 +265,11 @@ impl Action {
 
     /// What is typed after `title` and a space, however its letters are cased, or `None` if it is not that.
     fn argument_of<'a>(typed: &'a str, title: &str) -> Option<&'a str> {
-        let (head, rest) = typed.trim_start().split_at_checked(title.len())?;
-        (head.eq_ignore_ascii_case(title) && rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+        let (head, rest) = typed
+            .trim_start()
+            .split_at_checked(title.len())?;
+        (head.eq_ignore_ascii_case(title) && rest.starts_with(char::is_whitespace))
+            .then(|| rest.trim())
     }
 
     /// The rows of the switcher that `wanted` fits, by name first and then by path, the open workspaces before the
@@ -348,7 +358,9 @@ impl Action {
     pub fn completion(&self) -> String {
         match (self.id, &self.target) {
             // The space after the title is what lists the folders.
-            (ActionId::OpenWorkspace | ActionId::SwitchWorkspace, None) => format!("{} ", self.title),
+            (ActionId::OpenWorkspace | ActionId::SwitchWorkspace, None) => {
+                format!("{} ", self.title)
+            }
             (ActionId::OpenWorkspace | ActionId::SwitchWorkspace, Some(_)) => {
                 format!("{} {}", Self::SWITCH_WORKSPACE, self.written_path())
             }
@@ -460,7 +472,10 @@ fn shell_script_report(
         Ok(dir) => {
             let shown = home
                 .and_then(|home| dir.strip_prefix(home).ok())
-                .map_or_else(|| dir.display().to_string(), |rest| format!("~/{}", rest.display()));
+                .map_or_else(
+                    || dir.display().to_string(),
+                    |rest| format!("~/{}", rest.display()),
+                );
             (
                 Level::Success,
                 format!(
@@ -468,7 +483,10 @@ fn shell_script_report(
                 ),
             )
         }
-        Err(error) => (Level::Error, format!("Could not install the shell script: {error}")),
+        Err(error) => (
+            Level::Error,
+            format!("Could not install the shell script: {error}"),
+        ),
     }
 }
 
@@ -478,7 +496,10 @@ mod tests {
     use refractor_base::scratch::Scratch;
 
     fn ids(found: &[(Action, Match)]) -> Vec<ActionId> {
-        found.iter().map(|(action, _)| action.id).collect()
+        found
+            .iter()
+            .map(|(action, _)| action.id)
+            .collect()
     }
 
     #[test]
@@ -494,17 +515,58 @@ mod tests {
     #[test]
     fn the_game_is_listed_only_when_its_whole_title_is_typed_and_never_in_what_completes() {
         let sudoku = |found: &[(Action, Match)]| ids(found).contains(&ActionId::OpenSudoku);
-        for typed in ["", " ", "o", "open", "Open S", "Open Su", "sudoku", "Sudok", "Open Sudok", "Open Sudoku x", "OpenSudoku", "su"] {
+        for typed in [
+            "",
+            " ",
+            "o",
+            "open",
+            "Open S",
+            "Open Su",
+            "sudoku",
+            "Sudok",
+            "Open Sudok",
+            "Open Sudoku x",
+            "OpenSudoku",
+            "su",
+        ] {
             assert!(!sudoku(&Action::list(typed)), "{typed:?} lists it");
-            assert!(!sudoku(&Action::list_with(typed, &Choices::default())), "{typed:?} lists it");
+            assert!(
+                !sudoku(&Action::list_with(typed, &Choices::default())),
+                "{typed:?} lists it"
+            );
         }
-        assert!(!Action::ALL.iter().any(|action| action.id == ActionId::OpenSudoku), "it is no action of the list");
-        for typed in ["Open Sudoku", "open sudoku", "OPEN SUDOKU", "  Open Sudoku  "] {
+        assert!(
+            !Action::ALL
+                .iter()
+                .any(|action| action.id == ActionId::OpenSudoku),
+            "it is no action of the list"
+        );
+        for typed in [
+            "Open Sudoku",
+            "open sudoku",
+            "OPEN SUDOKU",
+            "  Open Sudoku  ",
+        ] {
             let found = Action::list(typed);
-            assert_eq!(ids(&found).iter().filter(|id| **id == ActionId::OpenSudoku).count(), 1, "{typed:?}");
-            assert_eq!(found[0].0.id, ActionId::OpenSudoku, "the first, whatever else fits");
+            assert_eq!(
+                ids(&found)
+                    .iter()
+                    .filter(|id| **id == ActionId::OpenSudoku)
+                    .count(),
+                1,
+                "{typed:?}"
+            );
+            assert_eq!(
+                found[0].0.id,
+                ActionId::OpenSudoku,
+                "the first, whatever else fits"
+            );
             assert_eq!(found[0].0.title, "Open Sudoku");
-            assert_eq!(found[0].1.ranges, [0..4, 5..11], "both words are marked, as the letters that were typed");
+            assert_eq!(
+                found[0].1.ranges,
+                [0..4, 5..11],
+                "both words are marked, as the letters that were typed"
+            );
         }
         assert_eq!(Action::list("Open Sudoku")[0].0.completion(), "Open Sudoku");
     }
@@ -523,10 +585,20 @@ mod tests {
         assert_eq!(all.len(), Action::ALL.len());
         assert_eq!(
             ids(&all),
-            Action::ALL.iter().map(|action| action.id).collect::<Vec<_>>()
+            Action::ALL
+                .iter()
+                .map(|action| action.id)
+                .collect::<Vec<_>>()
         );
-        assert!(all.iter().all(|(_, found)| found.ranges.is_empty()));
-        assert_eq!(ids(&Action::list("   ")), ids(&all), "spaces are not letters");
+        assert!(
+            all.iter()
+                .all(|(_, found)| found.ranges.is_empty())
+        );
+        assert_eq!(
+            ids(&Action::list("   ")),
+            ids(&all),
+            "spaces are not letters"
+        );
         assert!(Action::list("zzzz").is_empty());
     }
 
@@ -550,7 +622,11 @@ mod tests {
         assert_eq!(Action::query("::x"), Some(":x"));
         assert_eq!(Action::query("cargo test"), None);
         assert_eq!(Action::query(""), None);
-        assert_eq!(Action::query(" :x"), None, "the prefix is the first letter typed");
+        assert_eq!(
+            Action::query(" :x"),
+            None,
+            "the prefix is the first letter typed"
+        );
     }
 
     #[test]
@@ -558,7 +634,11 @@ mod tests {
         let found = Action::list(Action::query(":Close Workspace").expect("a prefix"));
         assert_eq!(found[0].0.id, ActionId::CloseWorkspace);
         let found = Action::list(Action::query(": close").expect("a prefix"));
-        assert_eq!(found[0].0.id, ActionId::CloseWorkspace, "a space after the prefix is no letter");
+        assert_eq!(
+            found[0].0.id,
+            ActionId::CloseWorkspace,
+            "a space after the prefix is no letter"
+        );
     }
 
     fn choices(others: &[&str], recent: &[(&str, &str)]) -> Choices {
@@ -580,7 +660,9 @@ mod tests {
             .map(|(action, _)| {
                 (
                     action.title.into_owned(),
-                    action.target.map(|path| path.display().to_string()),
+                    action
+                        .target
+                        .map(|path| path.display().to_string()),
                 )
             })
             .collect()
@@ -592,7 +674,11 @@ mod tests {
 
     #[test]
     fn switch_workspace_is_one_row_however_many_are_open() {
-        for open in [&[][..], &["/home/me/ureq"][..], &["/home/me/ureq", "/home/me/aimer"][..]] {
+        for open in [
+            &[][..],
+            &["/home/me/ureq"][..],
+            &["/home/me/ureq", "/home/me/aimer"][..],
+        ] {
             let choices = choices(open, &[]);
             assert_eq!(rows("switch", &choices), [row("Switch Workspace", None)]);
             assert_eq!(Action::list_with("", &choices).len(), Action::ALL.len());
@@ -601,7 +687,10 @@ mod tests {
 
     #[test]
     fn the_switcher_lists_the_open_workspaces_then_the_picker_then_the_recent_folders() {
-        let made = choices(&["/home/me/ureq", "/home/me/aimer"], &[("/home/me/saltty", "~/saltty")]);
+        let made = choices(
+            &["/home/me/ureq", "/home/me/aimer"],
+            &[("/home/me/saltty", "~/saltty")],
+        );
         let listed = Action::list_with("switch workspace ", &made);
         let found: Vec<_> = listed
             .iter()
@@ -633,7 +722,11 @@ mod tests {
         for (action, _) in Action::list_with("switch workspace ", &made) {
             if action.target.is_some() {
                 let completed = action.completion();
-                assert_eq!(Action::list_with(&completed, &made)[0].0.target, action.target, "{completed}");
+                assert_eq!(
+                    Action::list_with(&completed, &made)[0].0.target,
+                    action.target,
+                    "{completed}"
+                );
             }
         }
     }
@@ -644,7 +737,11 @@ mod tests {
         assert!(switch.opens_list());
         assert_eq!(switch.completion(), "Switch Workspace ");
         let made = choices(&["/home/me/ureq"], &[]);
-        assert!(!Action::list_with("switch workspace ", &made)[0].0.opens_list());
+        assert!(
+            !Action::list_with("switch workspace ", &made)[0]
+                .0
+                .opens_list()
+        );
     }
 
     #[test]
@@ -653,7 +750,10 @@ mod tests {
         assert_eq!(found[0].0.id, ActionId::OpenFolderInNewWindow);
         let dir = Scratch::new("run-new-window");
         let mut space = Workspace::new(dir.0.clone());
-        assert_eq!(ActionId::OpenFolderInNewWindow.run(&mut space), Later::OpenFolderInNewWindow);
+        assert_eq!(
+            ActionId::OpenFolderInNewWindow.run(&mut space),
+            Later::OpenFolderInNewWindow
+        );
     }
 
     /// The title of each row and what is written dimmed at its end.
@@ -670,23 +770,59 @@ mod tests {
 
     #[test]
     fn open_workspace_lists_no_folder_until_a_space_asks_for_one() {
-        let recent = choices(&[], &[("/home/me/ureq", "~/ureq"), ("/home/me/code/aimer", "~/code/aimer")]);
-        assert_eq!(rows("open workspace", &recent), [row("Open Workspace", None)]);
-        assert!(rows("aimer", &recent).is_empty(), "a folder is not found by itself");
-        assert!(rows("workspace", &recent).iter().all(|(_, target)| target.is_none()));
+        let recent = choices(
+            &[],
+            &[
+                ("/home/me/ureq", "~/ureq"),
+                ("/home/me/code/aimer", "~/code/aimer"),
+            ],
+        );
+        assert_eq!(
+            rows("open workspace", &recent),
+            [row("Open Workspace", None)]
+        );
+        assert!(
+            rows("aimer", &recent).is_empty(),
+            "a folder is not found by itself"
+        );
+        assert!(
+            rows("workspace", &recent)
+                .iter()
+                .all(|(_, target)| target.is_none())
+        );
         assert_eq!(
             written("Open Workspace ", &recent),
-            [said("Open Workspace", "File"), said("ureq", "~"), said("aimer", "~/code")],
+            [
+                said("Open Workspace", "File"),
+                said("ureq", "~"),
+                said("aimer", "~/code")
+            ],
             "a folder by its name, and where it is beside it"
         );
-        assert_eq!(rows("open workspace ", &recent)[0], row("Open Workspace", None), "Return is still the picker");
+        assert_eq!(
+            rows("open workspace ", &recent)[0],
+            row("Open Workspace", None),
+            "Return is still the picker"
+        );
     }
 
     #[test]
     fn what_follows_open_workspace_is_looked_for_in_the_names_and_then_in_the_paths() {
-        let recent = choices(&[], &[("/home/me/code/ureq", "~/code/ureq"), ("/home/me/aimer", "~/aimer")]);
-        assert_eq!(rows("open workspace aim", &recent), [row("aimer", Some("/home/me/aimer"))]);
-        assert_eq!(rows("open workspace code/ur", &recent), [row("ureq", Some("/home/me/code/ureq"))]);
+        let recent = choices(
+            &[],
+            &[
+                ("/home/me/code/ureq", "~/code/ureq"),
+                ("/home/me/aimer", "~/aimer"),
+            ],
+        );
+        assert_eq!(
+            rows("open workspace aim", &recent),
+            [row("aimer", Some("/home/me/aimer"))]
+        );
+        assert_eq!(
+            rows("open workspace code/ur", &recent),
+            [row("ureq", Some("/home/me/code/ureq"))]
+        );
         assert!(rows("open workspace zzzz", &recent).is_empty());
         let (_, found) = &Action::list_with("open workspace aim", &recent)[0];
         assert_eq!(found.ranges, [0..3], "the letters of the name are marked");
@@ -704,10 +840,20 @@ mod tests {
             ],
         );
         let listed = Action::list_with("open workspace ", &recent);
-        assert_eq!(listed[0].0.completion(), "Open Workspace ", "the picker row lists the folders again");
+        assert_eq!(
+            listed[0].0.completion(),
+            "Open Workspace ",
+            "the picker row lists the folders again"
+        );
         for (action, _) in &listed[1..] {
             let completed = action.completion();
-            assert_eq!(Action::list_with(&completed, &recent)[0].0.target, action.target, "{completed}");
+            assert_eq!(
+                Action::list_with(&completed, &recent)[0]
+                    .0
+                    .target,
+                action.target,
+                "{completed}"
+            );
         }
     }
 
@@ -716,14 +862,28 @@ mod tests {
         // `recent` of the choices is what is not open: see `Choices::of`.
         let open = [std::path::PathBuf::from("/home/me/ureq")];
         let recent = vec![
-            (std::path::PathBuf::from("/home/me/shown"), "~/shown".to_owned()),
+            (
+                std::path::PathBuf::from("/home/me/shown"),
+                "~/shown".to_owned(),
+            ),
             (open[0].clone(), "~/ureq".to_owned()),
-            (std::path::PathBuf::from("/home/me/aimer"), "~/aimer".to_owned()),
+            (
+                std::path::PathBuf::from("/home/me/aimer"),
+                "~/aimer".to_owned(),
+            ),
         ];
-        let made = Choices::of(open.to_vec(), Some(std::path::Path::new("/home/me/shown")), recent);
+        let made = Choices::of(
+            open.to_vec(),
+            Some(std::path::Path::new("/home/me/shown")),
+            recent,
+        );
         assert_eq!(
             written("switch workspace ", &made),
-            [said("ureq", "~"), said("Open Workspace", "File"), said("aimer", "~")],
+            [
+                said("ureq", "~"),
+                said("Open Workspace", "File"),
+                said("aimer", "~")
+            ],
             "an open folder is written as a recent one is"
         );
     }
@@ -765,7 +925,10 @@ mod tests {
         let found = Action::list(Action::query(":install shell").expect("a prefix"));
         assert_eq!(found[0].0.id, ActionId::InstallShellScript);
         assert_eq!(found[0].0.title, "Install Shell Script");
-        assert_eq!(ids(&Action::list("script"))[0], ActionId::InstallShellScript);
+        assert_eq!(
+            ids(&Action::list("script"))[0],
+            ActionId::InstallShellScript
+        );
     }
 
     #[test]
@@ -787,19 +950,30 @@ mod tests {
     fn memory_usage_is_an_action_that_says_what_is_tracked() {
         let found = Action::list(Action::query(":memory").expect("a prefix"));
         assert_eq!(found[0].0.id, ActionId::MemoryUsage);
-        assert_eq!((found[0].0.title.as_ref(), found[0].0.detail.as_ref()), ("Memory Usage", "Editor"));
+        assert_eq!(
+            (found[0].0.title.as_ref(), found[0].0.detail.as_ref()),
+            ("Memory Usage", "Editor")
+        );
 
         let dir = Scratch::new("run-memory-usage");
         let mut space = Workspace::new(dir.0.clone());
         assert_eq!(ActionId::MemoryUsage.run(&mut space), Later::Nothing);
-        let said = space.notifications.items().last().expect("a notification");
+        let said = space
+            .notifications
+            .items()
+            .last()
+            .expect("a notification");
         assert_eq!(said.level, Level::Info);
         assert!(said.message.starts_with("Tracked "), "{}", said.message);
     }
 
     #[test]
     fn the_memory_report_gives_each_used_tag_as_now_over_peak_in_the_unit_of_the_peak() {
-        let usage = |bytes, peak_bytes| Usage { bytes, blocks: 1, peak_bytes };
+        let usage = |bytes, peak_bytes| Usage {
+            bytes,
+            blocks: 1,
+            peak_bytes,
+        };
         assert_eq!(
             memory_report(&[
                 ("text layout", usage(45_298_483, 52_533_658)),
@@ -811,35 +985,66 @@ mod tests {
         );
         // The edges of the units, and a tag that holds nothing now but did.
         assert_eq!(
-            memory_report(&[("a", usage(0, 1023)), ("b", usage(512, 1024)), ("c", usage(1_048_575, 1_048_575))]),
+            memory_report(&[
+                ("a", usage(0, 1023)),
+                ("b", usage(512, 1024)),
+                ("c", usage(1_048_575, 1_048_575))
+            ]),
             "Tracked now/peak: a 0/1023 B, b 0.5/1.0 KB, c 1024.0/1024.0 KB"
         );
-        assert_eq!(memory_report(&[("arena", Usage::default())]), "Tracked memory: nothing yet");
+        assert_eq!(
+            memory_report(&[("arena", Usage::default())]),
+            "Tracked memory: nothing yet"
+        );
         assert_eq!(memory_report(&[]), "Tracked memory: nothing yet");
     }
 
     /// A toast shows two lines of about forty letters: more is cut off.
     #[test]
     fn the_memory_report_of_the_two_text_tags_fits_a_toast() {
-        let large = Usage { bytes: 150_000_000, blocks: 1, peak_bytes: 900_000_000 };
+        let large = Usage {
+            bytes: 150_000_000,
+            blocks: 1,
+            peak_bytes: 900_000_000,
+        };
         let said = memory_report(&[("text layout", large), ("text shaping", large)]);
-        assert!(said.chars().count() <= 80, "{} letters: {said}", said.chars().count());
+        assert!(
+            said.chars().count() <= 80,
+            "{} letters: {said}",
+            said.chars().count()
+        );
     }
 
     #[test]
     fn how_the_install_went_is_said_with_the_folder_and_what_to_run() {
         use std::path::{Path, PathBuf};
-        let (level, said) = shell_script_report(Ok(PathBuf::from("/Users/me/.local/bin")), Some(Path::new("/Users/me")));
+        let (level, said) = shell_script_report(
+            Ok(PathBuf::from("/Users/me/.local/bin")),
+            Some(Path::new("/Users/me")),
+        );
         assert_eq!(level, Level::Success);
         assert!(said.contains("in ~/.local/bin"), "{said}");
-        assert!(said.contains("`refractor`") && said.contains("`refrac .`"), "{said}");
-        let (_, said) = shell_script_report(Ok(PathBuf::from("/opt/bin")), Some(Path::new("/Users/me")));
-        assert!(said.contains("in /opt/bin"), "outside the home folder it is written whole: {said}");
+        assert!(
+            said.contains("`refractor`") && said.contains("`refrac .`"),
+            "{said}"
+        );
+        let (_, said) =
+            shell_script_report(Ok(PathBuf::from("/opt/bin")), Some(Path::new("/Users/me")));
+        assert!(
+            said.contains("in /opt/bin"),
+            "outside the home folder it is written whole: {said}"
+        );
         let (_, said) = shell_script_report(Ok(PathBuf::from("/opt/bin")), None);
         assert!(said.contains("in /opt/bin"), "{said}");
-        let failed = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "/x/refrac exists and was not installed by Refractor");
+        let failed = std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "/x/refrac exists and was not installed by Refractor",
+        );
         let (level, said) = shell_script_report(Err(failed), None);
         assert_eq!(level, Level::Error);
-        assert_eq!(said, "Could not install the shell script: /x/refrac exists and was not installed by Refractor");
+        assert_eq!(
+            said,
+            "Could not install the shell script: /x/refrac exists and was not installed by Refractor"
+        );
     }
 }

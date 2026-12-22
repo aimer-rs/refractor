@@ -9,12 +9,12 @@
 mod scheme;
 
 use crate::pane_answers::Kept;
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::TextEditingController;
@@ -22,8 +22,8 @@ use aimer::input::input::{SpanStyle, StyledRange, TextSnapshot};
 
 pub use self::scheme::{Look, Rule, Scheme};
 use refractor_base::redraw::Redraw;
-use refractor_lsp::{Lsp, SemanticTokens, Status};
 use refractor_base::settings::ThemeMode;
+use refractor_lsp::{Lsp, SemanticTokens, Status};
 
 /// A token that a rule is for: its bytes, and which of the styles of the model it is drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,22 +352,27 @@ impl Semantic {
             }
             None => (range.start, range.end),
         };
-        let first = found.tokens.partition_point(|token| token.range.start < start);
+        let first = found
+            .tokens
+            .partition_point(|token| token.range.start < start);
         Some(
             found.tokens[first..]
                 .iter()
                 .take_while(|token| token.range.end <= end)
                 // A token that was typed in says nothing.
                 .filter(|token| {
-                    edit.as_ref()
-                        .is_none_or(|(old, _)| token.range.end <= old.start || token.range.start >= old.end)
+                    edit.as_ref().is_none_or(|(old, _)| {
+                        token.range.end <= old.start || token.range.start >= old.end
+                    })
                 })
                 .any(|token| {
-                    matches!(found.legend.type_name(token.kind), Some("decorator" | "derive"))
-                        && !found
-                            .legend
-                            .modifier_names(token.modifiers)
-                            .any(|modifier| modifier == "defaultLibrary")
+                    matches!(
+                        found.legend.type_name(token.kind),
+                        Some("decorator" | "derive")
+                    ) && !found
+                        .legend
+                        .modifier_names(token.modifiers)
+                        .any(|modifier| modifier == "defaultLibrary")
                 }),
         )
     }

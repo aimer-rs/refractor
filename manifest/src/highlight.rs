@@ -183,17 +183,17 @@ fn dependency_crate_index(names: &[&str]) -> Option<usize> {
 }
 
 fn is_quoted_segment(src: &str, span: &Range<usize>) -> bool {
-    span.start > 0
-        && matches!(
-            src.as_bytes().get(span.start - 1),
-            Some(b'"' | b'\'')
-        )
+    span.start > 0 && matches!(src.as_bytes().get(span.start - 1), Some(b'"' | b'\''))
 }
 
 fn classify_entries(src: &str, entries: &[Entry]) -> Vec<TomlSpan> {
     let mut out = Vec::new();
     for entry in entries {
-        let names: Vec<&str> = entry.segments.iter().map(|s| s.name.as_str()).collect();
+        let names: Vec<&str> = entry
+            .segments
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
         let crate_idx = dependency_crate_index(&names);
         let is_features_section = names.first() == Some(&"features");
 
@@ -215,7 +215,12 @@ fn classify_entries(src: &str, entries: &[Entry]) -> Vec<TomlSpan> {
                 }
             }
             EntryKind::Key => {
-                for (idx, seg) in entry.segments.iter().enumerate().skip(entry.section_len) {
+                for (idx, seg) in entry
+                    .segments
+                    .iter()
+                    .enumerate()
+                    .skip(entry.section_len)
+                {
                     let Some(span) = seg.span.clone() else {
                         continue;
                     };
@@ -256,12 +261,7 @@ fn classify_entries(src: &str, entries: &[Entry]) -> Vec<TomlSpan> {
     deduped
 }
 
-fn emit_value_tokens(
-    value: &Value,
-    is_version: bool,
-    is_feature: bool,
-    out: &mut Vec<TomlSpan>,
-) {
+fn emit_value_tokens(value: &Value, is_version: bool, is_feature: bool, out: &mut Vec<TomlSpan>) {
     match &value.kind {
         Kind::String => {
             if is_version {

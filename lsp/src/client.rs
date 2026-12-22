@@ -6,12 +6,12 @@
 //! It works on the thread of the interface, through the framework's runtime, and does nothing where
 //! there is none.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::{ControllerListener, TextEditingController};
@@ -168,12 +168,13 @@ impl Lsp {
         let named = std::env::var("REFRACTOR_LSP").ok();
         let rust_override = named.filter(|program| !program.is_empty() && program != "off");
         let root = self.shared.root.borrow().clone();
-        let new_slots: Vec<ServerSlot> = build_configured_servers(settings, rust_override.as_deref())
-            .into_iter()
-            .map(|(config, starter)| {
-                ServerSlot::new(Core::new_with_config(root.clone(), config, starter))
-            })
-            .collect();
+        let new_slots: Vec<ServerSlot> =
+            build_configured_servers(settings, rust_override.as_deref())
+                .into_iter()
+                .map(|(config, starter)| {
+                    ServerSlot::new(Core::new_with_config(root.clone(), config, starter))
+                })
+                .collect();
 
         let mut waiting = Vec::new();
         let mut defining = Vec::new();
@@ -231,11 +232,7 @@ impl Lsp {
     }
 
     /// Language servers configured by `servers`, each with its own [`ServerConfig`] and [`Starter`].
-    pub fn with_servers(
-        root: PathBuf,
-        servers: Vec<(ServerConfig, Starter)>,
-        off: bool,
-    ) -> Self {
+    pub fn with_servers(root: PathBuf, servers: Vec<(ServerConfig, Starter)>, off: bool) -> Self {
         let slots = servers
             .into_iter()
             .map(|(config, starter)| {
@@ -456,8 +453,16 @@ impl Lsp {
         {
             return;
         }
-        if let Some(idx) = self.shared.open_server.borrow().get(path).copied() {
-            self.shared.servers.borrow_mut()[idx].core.saved(path);
+        if let Some(idx) = self
+            .shared
+            .open_server
+            .borrow()
+            .get(path)
+            .copied()
+        {
+            self.shared.servers.borrow_mut()[idx]
+                .core
+                .saved(path);
         }
     }
 
@@ -472,8 +477,15 @@ impl Lsp {
         {
             return;
         }
-        if let Some(idx) = self.shared.open_server.borrow_mut().remove(path) {
-            self.shared.servers.borrow_mut()[idx].core.untrack(path);
+        if let Some(idx) = self
+            .shared
+            .open_server
+            .borrow_mut()
+            .remove(path)
+        {
+            self.shared.servers.borrow_mut()[idx]
+                .core
+                .untrack(path);
         }
     }
 
@@ -575,7 +587,9 @@ impl Lsp {
         at: Position,
     ) -> usize {
         if let Some(idx) = self.shared.server_index(path) {
-            return self.shared.servers.borrow()[idx].core.byte_of(text, at);
+            return self.shared.servers.borrow()[idx]
+                .core
+                .byte_of(text, at);
         }
         position::byte_of(text, at, position::Encoding::Utf16)
     }
@@ -685,7 +699,10 @@ impl Lsp {
     pub(crate) fn register_fanout(&self, ids: Vec<i64>) -> i64 {
         let token = self.shared.next_fanout.get();
         self.shared.next_fanout.set(token - 1);
-        self.shared.fanouts.borrow_mut().insert(token, ids);
+        self.shared
+            .fanouts
+            .borrow_mut()
+            .insert(token, ids);
         token
     }
 
@@ -770,14 +787,22 @@ impl Lsp {
     pub(crate) fn can_hint_for(&self, path: &Path) -> bool {
         self.shared
             .server_index(path)
-            .is_some_and(|idx| self.shared.servers.borrow()[idx].core.can_hint())
+            .is_some_and(|idx| {
+                self.shared.servers.borrow()[idx]
+                    .core
+                    .can_hint()
+            })
     }
 
     /// Whether the server for `path` is ready and provides signature help.
     pub(crate) fn can_signature_help_for(&self, path: &Path) -> bool {
         self.shared
             .server_index(path)
-            .is_some_and(|idx| self.shared.servers.borrow()[idx].core.can_signature_help())
+            .is_some_and(|idx| {
+                self.shared.servers.borrow()[idx]
+                    .core
+                    .can_signature_help()
+            })
     }
 
     /// The position encoding negotiated with the server for `path`.
@@ -785,7 +810,9 @@ impl Lsp {
         self.shared
             .server_index(path)
             .map_or(position::Encoding::Utf16, |idx| {
-                self.shared.servers.borrow()[idx].core.encoding()
+                self.shared.servers.borrow()[idx]
+                    .core
+                    .encoding()
             })
     }
 
@@ -812,7 +839,9 @@ impl Lsp {
     /// The text of the file `path` as the app has it, if it is open.
     pub fn snapshot(&self, path: &Path) -> Option<aimer::input::input::TextSnapshot> {
         let idx = self.shared.server_index(path)?;
-        self.shared.servers.borrow()[idx].core.snapshot(path)
+        self.shared.servers.borrow()[idx]
+            .core
+            .snapshot(path)
     }
 
     /// The problems the server has found in the file `path`, worst first.
@@ -820,7 +849,9 @@ impl Lsp {
         let Some(idx) = self.shared.server_index(path) else {
             return Vec::new();
         };
-        self.shared.servers.borrow()[idx].core.problems(path)
+        self.shared.servers.borrow()[idx]
+            .core
+            .problems(path)
     }
 
     /// `(errors, warnings, weak)` for the open file `path` without allocating.
@@ -828,7 +859,9 @@ impl Lsp {
         let Some(idx) = self.shared.server_index(path) else {
             return (0, 0, 0);
         };
-        self.shared.servers.borrow()[idx].core.problem_counts(path)
+        self.shared.servers.borrow()[idx]
+            .core
+            .problem_counts(path)
     }
 
     /// All problems found across the workspace by every configured language server, grouped by file,
@@ -918,7 +951,9 @@ impl Lsp {
                 warnings: 0,
             };
         };
-        self.shared.servers.borrow()[idx].core.summary(path)
+        self.shared.servers.borrow()[idx]
+            .core
+            .summary(path)
     }
 
     /// The cargo target triple overridden for this workspace, or `None` for the host default.
@@ -1108,7 +1143,10 @@ impl Shared {
             std::future::poll_fn(|cx| mailbox.poll_ready(cx)).await;
             // A server that was let go for another folder: what it said is of no use, and nothing would ever take it from
             // its mailbox, so this would be woken for it again and again.
-            if !this.servers.borrow()[idx].core.listens_to(&mailbox) {
+            if !this.servers.borrow()[idx]
+                .core
+                .listens_to(&mailbox)
+            {
                 return;
             }
             let (changed, answers, resolved, places, hovers, replies, refreshes, flycheck_events) = {
@@ -1131,7 +1169,9 @@ impl Shared {
             }
             for (id, reply) in replies {
                 // Not while anything is borrowed: what is called may ask again.
-                let done = this.servers.borrow_mut()[idx].asking.remove(&id);
+                let done = this.servers.borrow_mut()[idx]
+                    .asking
+                    .remove(&id);
                 if let Some(done) = done {
                     done(reply);
                 }
@@ -1260,11 +1300,11 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
     use super::*;
     use crate::protocol;
     use crate::transport::Incoming;
     use serde_json::{Value, json};
+    use std::cell::Cell;
 
     const FILE: &str = "/project/src/main.rs";
 
@@ -1554,15 +1594,19 @@ mod tests {
         let told = new.methods();
         assert_eq!(told[0].0, "initialize");
         assert_eq!(told[0].1["rootUri"], json!("file:///project"));
-        new.mailbox.push(Event::Message(Incoming::Response {
-            id: 1,
-            result: Ok(json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}})),
-        }));
+        new.mailbox
+            .push(Event::Message(Incoming::Response {
+                id: 1,
+                result: Ok(
+                    json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+                ),
+            }));
         settle(&venus);
         let told = new.methods();
         assert!(
-            told.iter().any(|(method, params)| method == "textDocument/didOpen"
-                && params["textDocument"]["text"] == json!("fn main() {}")),
+            told.iter()
+                .any(|(method, params)| method == "textDocument/didOpen"
+                    && params["textDocument"]["text"] == json!("fn main() {}")),
             "the new server is told of the file that is open: {told:?}"
         );
         let _ = Venus::uninstall();
@@ -1585,13 +1629,24 @@ mod tests {
         controller.select_bytes(10, 10);
         let got: Rc<RefCell<Vec<Option<usize>>>> = Rc::default();
         let into = Rc::clone(&got);
-        lsp.complete(Path::new(FILE), move |answer| into.borrow_mut().push(answer.map(|a| a.items.len())));
+        lsp.complete(Path::new(FILE), move |answer| {
+            into.borrow_mut()
+                .push(answer.map(|a| a.items.len()))
+        });
 
         lsp.restart();
         settle(&venus);
 
-        assert_eq!(*got.borrow(), vec![None], "the old server's answer is not coming");
-        assert_eq!(lsp.target().as_deref(), Some("aarch64-apple-ios"), "the target is the user's choice, not the server's");
+        assert_eq!(
+            *got.borrow(),
+            vec![None],
+            "the old server's answer is not coming"
+        );
+        assert_eq!(
+            lsp.target().as_deref(),
+            Some("aarch64-apple-ios"),
+            "the target is the user's choice, not the server's"
+        );
         let _ = Venus::uninstall();
     }
 
@@ -1602,7 +1657,10 @@ mod tests {
         let (lsp, roots) = lsp_on_each_root(vec![only, extra], "/project");
         lsp.restart();
         settle(&venus);
-        assert!(roots.borrow().is_empty(), "a server is run for a file, and there is none");
+        assert!(
+            roots.borrow().is_empty(),
+            "a server is run for a file, and there is none"
+        );
         let _ = Venus::uninstall();
     }
 
@@ -1611,14 +1669,20 @@ mod tests {
         use refractor_base::scratch::Scratch;
         let venus = installed();
         let project = Scratch::new("lsp-eager-project");
-        std::fs::write(project.0.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("a manifest");
+        std::fs::write(project.0.join("Cargo.toml"), "[package]\nname = \"x\"\n")
+            .expect("a manifest");
         let plain = Scratch::new("lsp-eager-plain");
 
         let (fake, spare) = (Fake::new(), Fake::new());
-        let (lsp, roots) = lsp_on_each_root(vec![fake.clone(), spare], &project.0.to_string_lossy());
+        let (lsp, roots) =
+            lsp_on_each_root(vec![fake.clone(), spare], &project.0.to_string_lossy());
         lsp.start();
         settle(&venus);
-        assert_eq!(*roots.borrow(), [project.0.clone()], "run on entering the folder, for no file");
+        assert_eq!(
+            *roots.borrow(),
+            [project.0.clone()],
+            "run on entering the folder, for no file"
+        );
         assert_eq!(fake.methods()[0].0, "initialize");
         lsp.start();
         settle(&venus);
@@ -1628,7 +1692,10 @@ mod tests {
         let (lsp, roots) = lsp_on_each_root(vec![fake, spare], &plain.0.to_string_lossy());
         lsp.start();
         settle(&venus);
-        assert!(roots.borrow().is_empty(), "a folder that is no project has nothing to serve");
+        assert!(
+            roots.borrow().is_empty(),
+            "a folder that is no project has nothing to serve"
+        );
         let _ = Venus::uninstall();
     }
 
@@ -1637,12 +1704,16 @@ mod tests {
         use refractor_base::scratch::Scratch;
         let venus = installed();
         let project = Scratch::new("lsp-eager-root");
-        std::fs::write(project.0.join("Cargo.toml"), "[package]\nname = \"x\"\n").expect("a manifest");
+        std::fs::write(project.0.join("Cargo.toml"), "[package]\nname = \"x\"\n")
+            .expect("a manifest");
         let (fake, spare) = (Fake::new(), Fake::new());
         let (lsp, roots) = lsp_on_each_root(vec![fake, spare], "");
         lsp.start();
         settle(&venus);
-        assert!(roots.borrow().is_empty(), "no folder is open, and the working folder is not it");
+        assert!(
+            roots.borrow().is_empty(),
+            "no folder is open, and the working folder is not it"
+        );
         lsp.set_root(project.0.clone());
         settle(&venus);
         assert_eq!(*roots.borrow(), [project.0.clone()]);
@@ -2202,12 +2273,13 @@ mod tests {
             true
         }));
         settle(&venus);
-        fake.mailbox.push(Event::Message(Incoming::Response {
-            id: 1,
-            result: Ok(
-                json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
-            ),
-        }));
+        fake.mailbox
+            .push(Event::Message(Incoming::Response {
+                id: 1,
+                result: Ok(
+                    json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+                ),
+            }));
         settle(&venus);
         let (ui_before, diag_before, sem_before) =
             (ui_notifies.get(), diag_notifies.get(), sem_notifies.get());
@@ -2241,8 +2313,17 @@ mod tests {
             let fake = py_fake.clone();
             Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>))
         };
-        let py_config = ServerConfig::new("pyright", "pyright-langserver", &["--stdio"], &["py"], "python")
-            .with_settings("python", Some(json!({"analysis": {"typeCheckingMode": "basic"}})));
+        let py_config = ServerConfig::new(
+            "pyright",
+            "pyright-langserver",
+            &["--stdio"],
+            &["py"],
+            "python",
+        )
+        .with_settings(
+            "python",
+            Some(json!({"analysis": {"typeCheckingMode": "basic"}})),
+        );
 
         let lsp = Lsp::with_servers(
             PathBuf::from("/project"),
@@ -2264,12 +2345,24 @@ mod tests {
         let py_ctrl = TextEditingController::with_text("let \u{1f600} = 1\n");
         lsp.open(py_path, &py_ctrl, Rc::new(|| {}));
         settle(&venus);
-        assert!(rust_fake.methods().is_empty(), "rust-analyzer not started yet");
+        assert!(
+            rust_fake.methods().is_empty(),
+            "rust-analyzer not started yet"
+        );
         let py_init = py_fake.methods();
         assert_eq!(py_init.len(), 1);
         assert_eq!(py_init[0].0, "initialize");
-        assert!(py_init[0].1.get("initializationOptions").is_none_or(Value::is_null));
-        assert!(py_init[0].1["capabilities"].get("experimental").is_none_or(Value::is_null));
+        assert!(
+            py_init[0]
+                .1
+                .get("initializationOptions")
+                .is_none_or(Value::is_null)
+        );
+        assert!(
+            py_init[0].1["capabilities"]
+                .get("experimental")
+                .is_none_or(Value::is_null)
+        );
 
         // Python server negotiates UTF-16 (default); Rust server negotiates UTF-8.
         py_fake.answer(1, json!({"capabilities": {"textDocumentSync": 2}}));
@@ -2298,12 +2391,26 @@ mod tests {
         // "let 😀 = 1" -> 😀 is 4 bytes in UTF-8 (offset 4..8) and 2 units in UTF-16 (col 4..6).
         let text = rs_ctrl.snapshot();
         assert_eq!(
-            lsp.byte_of_for(rs_path, &text, Position { line: 0, character: 8 }),
+            lsp.byte_of_for(
+                rs_path,
+                &text,
+                Position {
+                    line: 0,
+                    character: 8
+                }
+            ),
             8,
             "rust server uses UTF-8 bytes"
         );
         assert_eq!(
-            lsp.byte_of_for(py_path, &text, Position { line: 0, character: 6 }),
+            lsp.byte_of_for(
+                py_path,
+                &text,
+                Position {
+                    line: 0,
+                    character: 6
+                }
+            ),
             8,
             "python server uses UTF-16 code units"
         );
@@ -2328,7 +2435,10 @@ mod tests {
 
         // `reload_workspace` and `set_target` only affect rust-analyzer, never pyright.
         lsp.reload_workspace();
-        assert!(py_fake.methods().is_empty(), "pyright ignores reload_workspace");
+        assert!(
+            py_fake.methods().is_empty(),
+            "pyright ignores reload_workspace"
+        );
         assert_eq!(
             rust_fake
                 .methods()
@@ -2355,8 +2465,13 @@ mod tests {
             let fake = py_fake.clone();
             Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>))
         };
-        let py_config =
-            ServerConfig::new("pyright", "pyright-langserver", &["--stdio"], &["py"], "python");
+        let py_config = ServerConfig::new(
+            "pyright",
+            "pyright-langserver",
+            &["--stdio"],
+            &["py"],
+            "python",
+        );
 
         let lsp = Lsp::with_servers(
             PathBuf::from("/project"),

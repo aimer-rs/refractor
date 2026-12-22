@@ -34,6 +34,8 @@ impl StatelessWidget for AppShell {
             .data(CodeTheme::for_mode(mode))
             .duration(Duration::from_millis(300))
             .curve(curves::EASE_IN_OUT)
-            .child(FileOpener::new(WorkspaceHost::new(|| WorkspaceScreen.boxed())))
+            .child(FileOpener::new(WorkspaceHost::new(|| {
+                WorkspaceScreen.boxed()
+            })))
     }
 }

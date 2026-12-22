@@ -1,18 +1,18 @@
 use crate::components::popup::{Anchor, Popup};
 use crate::fonts;
-use refractor_lsp::Lsp;
 use crate::rename::{Asking, RenamePrompt, Verdict, judge};
 use crate::theme::CodeTheme;
-use refractor_workspace::workspace::{Workspace, notifier};
 use aimer::FocusNode;
 use aimer::events::element::NamedKey;
 use aimer::input::input::TextField;
 use aimer::style::{LayoutSpacing, Theme};
-use aimer::{
-    BuildContext, Column, Container, NumberExt, Positioned, ProviderHandle, SizedBox, Stack, State, StateUpdater,
-    StateView, StatefulWidget, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    BuildContext, Column, Container, NumberExt, Positioned, ProviderHandle, SizedBox, Stack, State,
+    StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
+};
+use refractor_lsp::Lsp;
+use refractor_workspace::workspace::{Workspace, notifier};
 use std::path::PathBuf;
 use std::rc::Rc;
 

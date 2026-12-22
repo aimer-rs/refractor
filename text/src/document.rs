@@ -14,9 +14,9 @@ use aimer::input::{ControllerListener, TextEditingController, TextEditingValue};
 
 use aimer::markdown::MarkdownLivePreview;
 
+use crate::syntax::{SyntaxHighlighter, SyntaxPalette};
 use refractor_base::language::Language;
 use refractor_base::settings::ThemeMode;
-use crate::syntax::{SyntaxHighlighter, SyntaxPalette};
 
 /// What the file on disk is, compared with what the document last saw of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +165,10 @@ impl Document {
     ///
     /// Panics if it is asked for as another type than the first time: a document has one kind of view.
     pub fn kept_by_view<T: Default + 'static>(&self) -> Rc<T> {
-        let kept = Rc::clone(self.kept_by_view.get_or_init(|| Rc::new(T::default())));
+        let kept = Rc::clone(
+            self.kept_by_view
+                .get_or_init(|| Rc::new(T::default())),
+        );
         kept.downcast()
             .expect("a document is asked for what one kind of view keeps")
     }
@@ -384,8 +387,10 @@ impl Document {
             syntax.set_doc_theme(refractor_docs::markdown::doc_theme(mode));
         }
         if self.markdown.borrow().is_some() {
-            *self.markdown.borrow_mut() =
-                Some(refractor_docs::markdown::preview_in(mode, self.path.parent()));
+            *self.markdown.borrow_mut() = Some(refractor_docs::markdown::preview_in(
+                mode,
+                self.path.parent(),
+            ));
         }
     }
 
@@ -442,7 +447,10 @@ impl Document {
             // Not even the text as it was read: what is on disk may be newer. A change that got in is not dropped
             // without a word.
             return if self.is_dirty() {
-                Err(io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only"))
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "the file is read-only",
+                ))
             } else {
                 Ok(())
             };
@@ -542,8 +550,8 @@ mod tests {
 
     #[test]
     fn a_document_takes_the_colors_of_the_theme_it_is_shown_in() {
-        use refractor_base::settings::ThemeMode;
         use aimer::input::input::{HighlightContext, TextSnapshot};
+        use refractor_base::settings::ThemeMode;
         let scratch = Scratch::new("theme");
         let rust_text = "fn a() {}\n";
         let rust = Document::open(1, &scratch.file("a.rs", rust_text), counter().1).expect("opens");
@@ -757,14 +765,8 @@ mod tests {
             Language::of_path(Path::new("notes.txt")),
             Language::PlainText
         );
-        assert_eq!(
-            Language::of_path(Path::new("Makefile")),
-            Language::Make
-        );
-        assert_eq!(
-            Language::of_path(Path::new("LICENSE")),
-            Language::PlainText
-        );
+        assert_eq!(Language::of_path(Path::new("Makefile")), Language::Make);
+        assert_eq!(Language::of_path(Path::new("LICENSE")), Language::PlainText);
         assert_eq!(
             Language::of_path(Path::new("rs")),
             Language::PlainText,
@@ -845,7 +847,10 @@ mod tests {
         assert_eq!(document.controller.value().text(), "");
         assert!(!document.is_dirty());
         assert_eq!(changes.get(), 0);
-        assert!(Document::open(4, &path, counter().1).is_err(), "it is not text");
+        assert!(
+            Document::open(4, &path, counter().1).is_err(),
+            "it is not text"
+        );
         assert!(
             Document::open_image(5, &scratch.0.join("missing.png"), counter().1).is_err(),
             "a file that is not there does not open"
@@ -859,7 +864,9 @@ mod tests {
         let bytes = [0x89, b'P', 0xff, 0x00, 0x10];
         std::fs::write(&path, bytes).unwrap();
         let document = Document::open_image(1, &path, counter().1).unwrap();
-        document.save().expect("saving a picture is nothing to do");
+        document
+            .save()
+            .expect("saving a picture is nothing to do");
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         assert_eq!(document.reload().unwrap(), Reloaded::Unchanged);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -883,7 +890,11 @@ mod tests {
         assert_eq!((moved.id, moved.name.as_str()), (2, "b.png"));
         let text = Document::open(3, &scratch.file("a.rs", "fn a() {}\n"), counter().1).unwrap();
         assert!(!text.is_image());
-        assert!(!text.relocated(4, &scratch.0.join("c.rs"), counter().1).is_image());
+        assert!(
+            !text
+                .relocated(4, &scratch.0.join("c.rs"), counter().1)
+                .is_image()
+        );
     }
 
     #[test]
@@ -1114,7 +1125,9 @@ mod tests {
 
         // Something else writes the file: a save of what has no changes must not put the old text back.
         std::fs::write(&path, "fn newer() {}\n").expect("written");
-        document.save().expect("there is nothing to write");
+        document
+            .save()
+            .expect("there is nothing to write");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn newer() {}\n");
 
         assert_eq!(document.reload().expect("reloads"), Reloaded::Replaced);

@@ -118,13 +118,12 @@ impl Workspace {
 
     /// Title of the Diff tab, if open.
     pub fn diff_tab_title(&self) -> Option<String> {
-        self.diff_open
-            .then(|| {
-                self.diff_session
-                    .as_ref()
-                    .map(DiffSession::tab_title)
-                    .unwrap_or_else(|| "Diff".to_string())
-            })
+        self.diff_open.then(|| {
+            self.diff_session
+                .as_ref()
+                .map(DiffSession::tab_title)
+                .unwrap_or_else(|| "Diff".to_string())
+        })
     }
 
     /// Opens (or updates) the Diff tab comparing `HEAD` vs the working tree, focused on
@@ -271,7 +270,11 @@ impl Workspace {
         {
             return false;
         }
-        match self.documents.iter().find(|document| document.path == path) {
+        match self
+            .documents
+            .iter()
+            .find(|document| document.path == path)
+        {
             Some(document) => snapshot_has_conflict_markers(&document.controller.snapshot()),
             None => std::fs::read_to_string(path).is_ok_and(|text| has_conflict_markers(&text)),
         }
@@ -285,9 +288,15 @@ impl Workspace {
         abs_path: &Path,
         resolved_text: &str,
     ) -> Result<(), String> {
-        std::fs::write(abs_path, resolved_text).map_err(|e| format!("Failed to write file: {e}"))?;
+        std::fs::write(abs_path, resolved_text)
+            .map_err(|e| format!("Failed to write file: {e}"))?;
 
-        if let Some(doc) = self.documents.iter().find(|d| d.path == abs_path).cloned() {
+        if let Some(doc) = self
+            .documents
+            .iter()
+            .find(|d| d.path == abs_path)
+            .cloned()
+        {
             let _ = doc.reload();
         }
 
@@ -301,7 +310,11 @@ impl Workspace {
         }
 
         if let Some(session) = self.diff_session.as_mut() {
-            if let Some(entry) = session.files.iter_mut().find(|f| f.path == rel_path) {
+            if let Some(entry) = session
+                .files
+                .iter_mut()
+                .find(|f| f.path == rel_path)
+            {
                 entry.change = Change::Modified;
                 entry.staged = true;
             }
@@ -336,7 +349,9 @@ impl Workspace {
                 .find(|doc| doc.path == entry.absolute_path)
                 .map(|doc| doc.controller.snapshot().to_string());
 
-            let has_markers = live.as_deref().is_some_and(has_conflict_markers)
+            let has_markers = live
+                .as_deref()
+                .is_some_and(has_conflict_markers)
                 || (live.is_none()
                     && std::fs::read_to_string(&entry.absolute_path)
                         .ok()
@@ -576,7 +591,9 @@ mod tests {
         if space.diff_active() {
             return None;
         }
-        space.active_document().map(|document| document.path.clone())
+        space
+            .active_document()
+            .map(|document| document.path.clone())
     }
 
     #[test]
@@ -585,17 +602,30 @@ mod tests {
         let root = scratch.0.clone();
         let mut space = Workspace::new(root.clone());
         let root = space.root.clone();
-        space.set_status(&root, refractor_git::status_of(&root).expect("a repository"));
+        space.set_status(
+            &root,
+            refractor_git::status_of(&root).expect("a repository"),
+        );
         let (app, other) = (root.join("app.rs"), root.join("other.txt"));
 
         // Conflicted, with git's markers: the resolver, and no tab of its text.
-        space.open_or_resolve(&app, notify()).expect("opens");
-        assert!(space.diff_active(), "app.rs conflicts: it opens in the resolver");
+        space
+            .open_or_resolve(&app, notify())
+            .expect("opens");
+        assert!(
+            space.diff_active(),
+            "app.rs conflicts: it opens in the resolver"
+        );
         assert_eq!(space.diff_tab_title().as_deref(), Some("Merge: app.rs"));
-        assert!(space.documents.is_empty(), "the text is not opened beside it");
+        assert!(
+            space.documents.is_empty(),
+            "the text is not opened beside it"
+        );
 
         // Merged cleanly: its text.
-        space.open_or_resolve(&other, notify()).expect("opens");
+        space
+            .open_or_resolve(&other, notify())
+            .expect("opens");
         assert_eq!(shown_path(&space), Some(other.clone()));
 
         // Edit as Text opens the text itself, markers and all.
@@ -604,11 +634,24 @@ mod tests {
 
         // Resolved by hand and not yet saved: git still says it conflicts, but the resolver would start
         // again from git's sides and drop the edit, so its text is shown.
-        let document = space.active_document().cloned().expect("app.rs is open");
-        document.controller.set_text("a\nours and theirs\nc\n");
-        space.open_or_resolve(&other, notify()).expect("opens");
-        space.open_or_resolve(&app, notify()).expect("opens");
-        assert_eq!(shown_path(&space), Some(app.clone()), "the hand edit is shown, not the resolver");
+        let document = space
+            .active_document()
+            .cloned()
+            .expect("app.rs is open");
+        document
+            .controller
+            .set_text("a\nours and theirs\nc\n");
+        space
+            .open_or_resolve(&other, notify())
+            .expect("opens");
+        space
+            .open_or_resolve(&app, notify())
+            .expect("opens");
+        assert_eq!(
+            shown_path(&space),
+            Some(app.clone()),
+            "the hand edit is shown, not the resolver"
+        );
     }
 
     #[test]
@@ -619,13 +662,28 @@ mod tests {
         let (app, fixture) = (root.join("app.rs"), root.join("fixture.txt"));
         std::fs::write(&app, "a\nours and theirs\nc\n").expect("resolve by hand");
         std::fs::write(&fixture, "<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n").expect("write fixture");
-        space.set_status(&root, refractor_git::status_of(&root).expect("a repository"));
-        assert_eq!(space.change_of(&app), Some(Change::Conflict), "git still says it conflicts");
+        space.set_status(
+            &root,
+            refractor_git::status_of(&root).expect("a repository"),
+        );
+        assert_eq!(
+            space.change_of(&app),
+            Some(Change::Conflict),
+            "git still says it conflicts"
+        );
 
-        space.open_or_resolve(&app, notify()).expect("opens");
+        space
+            .open_or_resolve(&app, notify())
+            .expect("opens");
         assert_eq!(shown_path(&space), Some(app));
-        space.open_or_resolve(&fixture, notify()).expect("opens");
-        assert_eq!(shown_path(&space), Some(fixture), "markers alone are text: git has no sides for them");
+        space
+            .open_or_resolve(&fixture, notify())
+            .expect("opens");
+        assert_eq!(
+            shown_path(&space),
+            Some(fixture),
+            "markers alone are text: git has no sides for them"
+        );
     }
 
     fn has_markers(text: &str) -> bool {
@@ -634,8 +692,12 @@ mod tests {
 
     #[test]
     fn markers_are_found_in_a_block_with_lf_and_crlf_line_endings() {
-        assert!(has_markers("a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> topic\nb\n"));
-        assert!(has_markers("<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> topic"));
+        assert!(has_markers(
+            "a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> topic\nb\n"
+        ));
+        assert!(has_markers(
+            "<<<<<<< HEAD\r\nx\r\n=======\r\ny\r\n>>>>>>> topic"
+        ));
     }
 
     #[test]
@@ -643,7 +705,9 @@ mod tests {
         assert!(!has_markers(""));
         assert!(!has_markers("<<<<<<< HEAD\nx\n=======\n"));
         assert!(!has_markers("=======\n>>>>>>> topic\n"));
-        assert!(!has_markers("<<<<<<< HEAD\nx\n======= not a divider\ny\n>>>>>>> topic\n"));
+        assert!(!has_markers(
+            "<<<<<<< HEAD\nx\n======= not a divider\ny\n>>>>>>> topic\n"
+        ));
         assert!(!has_markers("<<<<<<"));
     }
 
@@ -658,13 +722,17 @@ mod tests {
         assert!(!has_markers("ééé─é\n"));
         assert!(!has_markers("😀😀😀\n"));
         // The same lines inside a real block, and a block after them, are still seen.
-        assert!(has_markers("// ──── Tests\n<<<<<<< HEAD\n─ééé─é\n=======\n😀😀😀\n>>>>>>> topic\n"));
+        assert!(has_markers(
+            "// ──── Tests\n<<<<<<< HEAD\n─ééé─é\n=======\n😀😀😀\n>>>>>>> topic\n"
+        ));
     }
 
     #[test]
     fn a_very_long_line_is_read_by_its_start_only() {
         let long = "─".repeat(100_000);
         assert!(!has_markers(&format!("{long}\n")));
-        assert!(has_markers(&format!("<<<<<<< {long}\n=======\n>>>>>>> {long}")));
+        assert!(has_markers(&format!(
+            "<<<<<<< {long}\n=======\n>>>>>>> {long}"
+        )));
     }
 }

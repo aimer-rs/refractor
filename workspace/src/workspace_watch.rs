@@ -44,7 +44,10 @@ pub fn should_ignore_path(root: &Path, path: &Path, gitignore: Option<&Gitignore
     }
     if let Some(gi) = gitignore {
         let is_dir = path.is_dir();
-        if gi.matched_path_or_any_parents(path, is_dir).is_ignore() {
+        if gi
+            .matched_path_or_any_parents(path, is_dir)
+            .is_ignore()
+        {
             return true;
         }
     }
@@ -217,7 +220,10 @@ impl WorkspaceWatch {
                 let current_root = root_fn();
                 if current_root != last_root {
                     last_root = current_root.clone();
-                    if ctrl_tx.send(Control::SetRoot(current_root)).is_err() {
+                    if ctrl_tx
+                        .send(Control::SetRoot(current_root))
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -258,7 +264,9 @@ fn run_watcher_thread(
                     first_pending = None;
                     last_pending = None;
                     watched_root = new_root;
-                    gitignore = watched_root.as_deref().and_then(build_gitignore);
+                    gitignore = watched_root
+                        .as_deref()
+                        .and_then(build_gitignore);
                     if let Some(ref root) = watched_root
                         && root.is_dir()
                     {
@@ -323,10 +331,10 @@ fn run_watcher_thread(
         // 3. Flush once the debounce quiet window or max wait elapses.
         if !pending.is_empty() {
             let now = StdInstant::now();
-            let quiet_elapsed = last_pending
-                .is_some_and(|last| now.duration_since(last) >= DEBOUNCE_WINDOW);
-            let max_elapsed = first_pending
-                .is_some_and(|first| now.duration_since(first) >= MAX_DEBOUNCE_WAIT);
+            let quiet_elapsed =
+                last_pending.is_some_and(|last| now.duration_since(last) >= DEBOUNCE_WINDOW);
+            let max_elapsed =
+                first_pending.is_some_and(|first| now.duration_since(first) >= MAX_DEBOUNCE_WAIT);
             if quiet_elapsed || max_elapsed {
                 let batch: Vec<(PathBuf, WatchEventKind)> = pending.drain().collect();
                 first_pending = None;

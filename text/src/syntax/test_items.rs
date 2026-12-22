@@ -28,7 +28,11 @@ impl TestItems {
     const TEST_ATTRIBUTES: [&str; 4] = ["test", "rstest", "test_case", "test_matrix"];
 
     /// The test item whose name starts in `bytes`, the bytes of a line.
-    pub(super) fn named_in(tree: &Tree, text: &TextSnapshot, bytes: Range<usize>) -> Option<TestItem> {
+    pub(super) fn named_in(
+        tree: &Tree,
+        text: &TextSnapshot,
+        bytes: Range<usize>,
+    ) -> Option<TestItem> {
         if bytes.is_empty() {
             return None;
         }
@@ -54,7 +58,10 @@ impl TestItems {
                 TestKind::Module => Self::is_test_module(node, text),
             };
             if is_test {
-                return Some(TestItem { kind, name: name.byte_range() });
+                return Some(TestItem {
+                    kind,
+                    name: name.byte_range(),
+                });
             }
         }
         let mut cursor = node.walk();
@@ -77,7 +84,9 @@ impl TestItems {
     fn attributes<'tree>(item: Node<'tree>) -> impl Iterator<Item = Node<'tree>> {
         item.child_by_field_name("attributes")
             .into_iter()
-            .flat_map(|list| (0..list.named_child_count() as u32).filter_map(move |at| list.named_child(at)))
+            .flat_map(|list| {
+                (0..list.named_child_count() as u32).filter_map(move |at| list.named_child(at))
+            })
             .filter(|node| node.kind() == "attribute_item")
             .filter_map(|node| node.named_child(0))
     }
@@ -105,16 +114,20 @@ impl TestItems {
     /// Whether `body`, the list of the items of a module, has a test function, or a module of tests.
     fn holds_a_test(body: Node<'_>, text: &TextSnapshot) -> bool {
         let mut cursor = body.walk();
-        body.named_children(&mut cursor).any(|child| match child.kind() {
-            "function_item" => Self::is_test_function(child, text),
-            "mod_item" => Self::is_test_module(child, text),
-            _ => false,
-        })
+        body.named_children(&mut cursor)
+            .any(|child| match child.kind() {
+                "function_item" => Self::is_test_function(child, text),
+                "mod_item" => Self::is_test_module(child, text),
+                _ => false,
+            })
     }
 
     /// `#[cfg(test)]`, or `#[cfg(all(test, ..))]`: not `not(test)`, and not a feature that is named `test`.
     fn is_cfg_test(attribute: Node<'_>, text: &TextSnapshot) -> bool {
-        let (Some(path), Some(arguments)) = (attribute.named_child(0), attribute.child_by_field_name("arguments")) else {
+        let (Some(path), Some(arguments)) = (
+            attribute.named_child(0),
+            attribute.child_by_field_name("arguments"),
+        ) else {
             return false;
         };
         if !Self::is_word(text, path, "cfg") {

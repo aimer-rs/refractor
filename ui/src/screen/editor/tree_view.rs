@@ -77,7 +77,6 @@ pub(super) fn guide_colors_for_depth(depth: usize, theme: &CodeTheme) -> Vec<Col
         .collect()
 }
 
-
 /// The rotating disclosure chevron for a tree folder row.
 pub(super) fn chevron(controller: AnimationController, theme: &CodeTheme) -> AnyWidget {
     Container::new().width(14).height(14).box_child(
@@ -101,7 +100,7 @@ pub(super) fn row_shell<T: Widget + 'static>(
     Container::new()
         .height(ROW_HEIGHT)
         .width(Dimension::Percent(100.0))
-        .padding(pad(0, 14, 0, 8 + (ROW_HEIGHT * depth as u32) ))
+        .padding(pad(0, 14, 0, 8 + (ROW_HEIGHT * depth as u32)))
         .decoration([BorderRadius::all(4.px()).notype(), background.notype()])
         .child(content)
 }

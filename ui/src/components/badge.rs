@@ -2,10 +2,10 @@
 //! of it. The menu of completions and the search draw the same, so that a function is the same green mark in both.
 
 use crate::fonts;
-use refractor_lsp::ItemKind;
 use aimer::style::{BorderSlice, BorderStyle, BoxBorder, BoxDecoration, TextAlign, TextStyle};
-use aimer::{BuildContext, Center, Color, Container, StatelessWidget, Widget};
 use aimer::text::Text;
+use aimer::{BuildContext, Center, Color, Container, StatelessWidget, Widget};
+use refractor_lsp::ItemKind;
 
 /// The colors the badges of the kinds of items are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

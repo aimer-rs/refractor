@@ -125,7 +125,11 @@ impl TerminalStore {
             self.active = self
                 .tabs
                 .get(index)
-                .or_else(|| index.checked_sub(1).and_then(|prev| self.tabs.get(prev)))
+                .or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|prev| self.tabs.get(prev))
+                })
                 .map(|tab| tab.id);
         }
         true
@@ -194,7 +198,9 @@ mod tests {
             format!("echo $$ > {}; exec sleep 30", file.display()),
         ];
         let mut store = TerminalStore::new();
-        let id = store.spawn_with_config(cfg).expect("spawn a shell");
+        let id = store
+            .spawn_with_config(cfg)
+            .expect("spawn a shell");
         let alive = |pid: &str| {
             Command::new("kill")
                 .args(["-0", pid])

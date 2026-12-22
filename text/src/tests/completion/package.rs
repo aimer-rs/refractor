@@ -16,7 +16,10 @@ fn written_at(scratch: &Scratch, file: &str, seconds: u64) {
 #[test]
 fn the_package_is_that_of_the_nearest_manifest_with_one() {
     let scratch = Scratch::new("package");
-    scratch.file("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n[workspace.package]\nname = \"no\"\n");
+    scratch.file(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\"]\n[workspace.package]\nname = \"no\"\n",
+    );
     scratch.file(
         "app/Cargo.toml",
         "[package] # the app\r\nedition = \"2024\"\r\nname = 'my-app'\r\n[lib]\r\nname = \"other\"\r\n",
@@ -24,13 +27,23 @@ fn the_package_is_that_of_the_nearest_manifest_with_one() {
     scratch.file("app/src/deep/a.rs", "");
     assert_eq!(
         Package::of(&scratch.0.join("app/src/deep/a.rs")),
-        Some(Package { folder: scratch.0.join("app"), name: "my-app".to_owned() })
+        Some(Package {
+            folder: scratch.0.join("app"),
+            name: "my-app".to_owned()
+        })
     );
-    assert_eq!(Package::of(&scratch.0.join("loose.rs")), None, "a workspace is no package");
+    assert_eq!(
+        Package::of(&scratch.0.join("loose.rs")),
+        None,
+        "a workspace is no package"
+    );
 }
 
 fn package(scratch: &Scratch) -> Package {
-    Package { folder: scratch.0.join("app"), name: "my-app".to_owned() }
+    Package {
+        folder: scratch.0.join("app"),
+        name: "my-app".to_owned(),
+    }
 }
 
 #[test]
@@ -49,11 +62,23 @@ fn the_output_folder_is_that_of_the_run_that_was_last() {
         scratch.file(file, "");
     }
     written_at(&scratch, "target/debug/build/my-app/bbbb/run/stdout", 1);
-    written_at(&scratch, "target/aarch64-apple-darwin/release/build/my-app/cccc/run/stdout", 2);
-    written_at(&scratch, "target/debug/build/my-app-extra/dddd/run/stdout", 3);
+    written_at(
+        &scratch,
+        "target/aarch64-apple-darwin/release/build/my-app/cccc/run/stdout",
+        2,
+    );
+    written_at(
+        &scratch,
+        "target/debug/build/my-app-extra/dddd/run/stdout",
+        3,
+    );
     assert_eq!(
         package(&scratch).out_dir(None),
-        Some(scratch.0.join("target/aarch64-apple-darwin/release/build/my-app/cccc/out"))
+        Some(
+            scratch
+                .0
+                .join("target/aarch64-apple-darwin/release/build/my-app/cccc/out")
+        )
     );
 }
 
@@ -71,10 +96,22 @@ fn the_layout_of_an_older_cargo_and_a_target_folder_that_is_given_are_read() {
     ] {
         scratch.file(file, "");
     }
-    written_at(&scratch, "elsewhere/debug/build/my-app-extra-0123456789abcdef/output", 9);
+    written_at(
+        &scratch,
+        "elsewhere/debug/build/my-app-extra-0123456789abcdef/output",
+        9,
+    );
     assert_eq!(
         package(&scratch).out_dir(Some(&scratch.0.join("elsewhere"))),
-        Some(scratch.0.join("elsewhere/debug/build/my-app-0123456789abcdef/out"))
+        Some(
+            scratch
+                .0
+                .join("elsewhere/debug/build/my-app-0123456789abcdef/out")
+        )
     );
-    assert_eq!(package(&scratch).out_dir(None), None, "it has not been built");
+    assert_eq!(
+        package(&scratch).out_dir(None),
+        None,
+        "it has not been built"
+    );
 }

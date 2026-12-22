@@ -5,13 +5,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use aimer::input::button::{Button, ButtonVisualState};
-use aimer::style::Theme;
-use aimer::{
-    AnyElement, AnyWidget, BuildContext, Center, Color, Container, Drawable, Element, EventElement, LayoutElement,
-    Rebuildable, ResolvedSize, Row, Size, State, StateView, StatefulWidget, VisitorElement, Widget,
-};
 use aimer::quiver::WindowId;
+use aimer::style::Theme;
 use aimer::svg::{Svg, SvgDocument, SvgStyle};
+use aimer::{
+    AnyElement, AnyWidget, BuildContext, Center, Color, Container, Drawable, Element, EventElement,
+    LayoutElement, Rebuildable, ResolvedSize, Row, Size, State, StateView, StatefulWidget,
+    VisitorElement, Widget,
+};
 
 use crate::theme::CodeTheme;
 
@@ -345,13 +346,13 @@ impl Rebuildable for RawMaximizeSync {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::windows::host::{Request, WindowCommand, drain, mark_maximized, mark_open};
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
     use aimer::time::Duration;
     use aimer::{AimerApp, SizedBox};
-    use aimer::quiver::HeadlessOptions;
 
     #[test]
     fn all_caption_button_svgs_parse_cleanly() {

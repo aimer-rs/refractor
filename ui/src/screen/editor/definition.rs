@@ -1,9 +1,9 @@
 //! Going to where a name is defined: a force click on a name in a Rust file asks the language server where it is, and goes
 //! there.
 
-use refractor_lsp::{Lsp, Place};
 use crate::usages::Usages;
 use aimer::input::input::{FieldSpot, TextSnapshot};
+use refractor_lsp::{Lsp, Place};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -147,11 +147,11 @@ mod tests {
 
     #[test]
     fn clicking_a_variable_or_associated_const_definition_lists_its_usages_instead_of_jumping() {
-        use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
-        use refractor_base::settings::ThemeMode;
         use crate::usages::LinkColors;
         use aimer::Color;
         use aimer::input::TextEditingController;
+        use refractor_base::settings::ThemeMode;
+        use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
         use serde_json::json;
 
         const FILE: &str = "/project/src/main.rs";
@@ -279,8 +279,8 @@ mod tests {
 
     #[test]
     fn clicking_a_use_of_a_name_goes_to_its_definition() {
-        use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
         use aimer::input::TextEditingController;
+        use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
         use serde_json::json;
 
         const FILE: &str = "/project/src/main.rs";

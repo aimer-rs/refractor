@@ -142,7 +142,11 @@ impl MergeModel {
         } else {
             base.unwrap_or("")
         };
-        let line_ending = if sample.contains("\r\n") { "\r\n" } else { "\n" };
+        let line_ending = if sample.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         // The final line break is merged like a line: `theirs` decides it when `ours` left it as in `base`.
         let trailing_newline = match base {
             Some(base) if base.ends_with('\n') == ours.ends_with('\n') => theirs.ends_with('\n'),
@@ -160,12 +164,7 @@ impl MergeModel {
                 line_ending,
                 trailing_newline,
             ),
-            None => Self::compute_two_way(
-                ours_lines,
-                theirs_lines,
-                line_ending,
-                trailing_newline,
-            ),
+            None => Self::compute_two_way(ours_lines, theirs_lines, line_ending, trailing_newline),
         }
     }
 
@@ -522,7 +521,8 @@ impl MergeModel {
         let Some(region) = self.regions.get(region_id) else {
             return false;
         };
-        let mut replacement = Vec::with_capacity(region.ours_range.len() + region.theirs_range.len());
+        let mut replacement =
+            Vec::with_capacity(region.ours_range.len() + region.theirs_range.len());
         if left_first {
             replacement.extend_from_slice(&self.ours_lines[region.ours_range.clone()]);
             replacement.extend_from_slice(&self.theirs_lines[region.theirs_range.clone()]);
@@ -776,7 +776,8 @@ impl MergeModel {
         let new_len = replacement.len();
         let delta = new_len as isize - old_len as isize;
 
-        self.result_lines.splice(old_range.clone(), replacement);
+        self.result_lines
+            .splice(old_range.clone(), replacement);
         self.regions[region_id].result_range = old_range.start..old_range.start + new_len;
         self.regions[region_id].state = next_state;
 
@@ -834,7 +835,11 @@ fn split_lines(text: &str) -> Vec<String> {
     let trimmed = text.strip_suffix('\n').unwrap_or(text);
     trimmed
         .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .map(|line| {
+            line.strip_suffix('\r')
+                .unwrap_or(line)
+                .to_string()
+        })
         .collect()
 }
 
@@ -864,7 +869,10 @@ mod tests {
         let mut m_right = model.clone();
         assert!(m_right.accept_right(conflict_id));
         assert_eq!(m_right.unresolved_conflict_count(), 0);
-        assert_eq!(m_right.result_text(), "a\nb_ours\nc\nd_theirs\nx\ne_theirs\n");
+        assert_eq!(
+            m_right.result_text(),
+            "a\nb_ours\nc\nd_theirs\nx\ne_theirs\n"
+        );
 
         let mut m_both = model.clone();
         assert!(m_both.accept_both(conflict_id, true));
@@ -900,7 +908,10 @@ mod tests {
         let id = model.conflict_region_ids()[0];
         model.accept_both(id, false);
         assert_eq!(model.unresolved_conflict_count(), 0);
-        assert_eq!(model.result_text(), "top\nright_1\nleft_1\nleft_2\nbottom\n");
+        assert_eq!(
+            model.result_text(),
+            "top\nright_1\nleft_1\nleft_2\nbottom\n"
+        );
     }
 
     #[test]
@@ -982,7 +993,11 @@ mod tests {
                 "h\nc1_L\nx\ny\nmid\nc2_L\nend\n",
                 "h\nc1_R\nmid\nend\n",
             ),
-            (None, "top\nleft_1\nleft_2\nbottom\n", "top\nright_1\nbottom\n"),
+            (
+                None,
+                "top\nleft_1\nleft_2\nbottom\n",
+                "top\nright_1\nbottom\n",
+            ),
         ];
         for (base, ours, theirs) in cases {
             let mut model = MergeModel::compute(base, ours, theirs);
@@ -1017,7 +1032,17 @@ mod tests {
     #[test]
     fn regions_cover_each_side_exactly_for_every_line_break_shape() {
         let texts = [
-            "", "\n", "a", "a\n", "a\n\n", "a\r\n", "a\nb", "a\nb\n", "b\n", "a\nc\nb\n", "é\n🚀",
+            "",
+            "\n",
+            "a",
+            "a\n",
+            "a\n\n",
+            "a\r\n",
+            "a\nb",
+            "a\nb\n",
+            "b\n",
+            "a\nc\nb\n",
+            "é\n🚀",
         ];
         for base in texts.map(Some).into_iter().chain([None]) {
             for ours in texts {
@@ -1053,10 +1078,22 @@ mod tests {
             model.accept_all_left();
             model.result_text()
         };
-        assert_eq!(merged("a\nb", "x\nb", "a\nb\n"), "x\nb\n", "theirs added it");
-        assert_eq!(merged("a\nb\n", "x\nb\n", "a\nb"), "x\nb", "theirs removed it");
+        assert_eq!(
+            merged("a\nb", "x\nb", "a\nb\n"),
+            "x\nb\n",
+            "theirs added it"
+        );
+        assert_eq!(
+            merged("a\nb\n", "x\nb\n", "a\nb"),
+            "x\nb",
+            "theirs removed it"
+        );
         assert_eq!(merged("a\nb", "a\nb\n", "x\nb"), "x\nb\n", "ours added it");
-        assert_eq!(merged("a\nb\n", "a\nb", "x\nb\n"), "x\nb", "ours removed it");
+        assert_eq!(
+            merged("a\nb\n", "a\nb", "x\nb\n"),
+            "x\nb",
+            "ours removed it"
+        );
     }
 
     #[test]
@@ -1081,7 +1118,11 @@ mod tests {
     fn sync_reports_the_lines_that_changed() {
         let mut model = MergeModel::compute(Some("a\nb\nc\n"), "a\nb\nc\n", "a\nb\nc\n");
         assert_eq!(model.sync_result_text("a\nb\nc\n"), None);
-        let lines = |model: &mut MergeModel, text: &str| model.sync_result_text(text).map(|edit| edit.lines);
+        let lines = |model: &mut MergeModel, text: &str| {
+            model
+                .sync_result_text(text)
+                .map(|edit| edit.lines)
+        };
         assert_eq!(lines(&mut model, "a\nbX\nc\n"), Some(1..2));
         // A line break splits one line into two: both are new.
         assert_eq!(lines(&mut model, "a\nb\nX\nc\n"), Some(1..3));
@@ -1103,7 +1144,9 @@ mod tests {
     fn a_key_in_a_line_no_conflict_waits_on_leaves_the_layout_alone() {
         let mut model = conflict_at_line_one();
         let before = model.regions.clone();
-        let edit = model.sync_result_text("a\nb\nc\ndX\ne\n").expect("a change");
+        let edit = model
+            .sync_result_text("a\nb\nc\ndX\ne\n")
+            .expect("a change");
         assert_eq!(edit.lines, 3..4);
         assert!(!edit.layout_changed);
         assert_eq!(model.regions, before);
@@ -1113,10 +1156,17 @@ mod tests {
     fn a_key_in_a_conflict_resolves_it_and_then_leaves_the_layout_alone() {
         let mut model = conflict_at_line_one();
         assert_eq!(model.unresolved_conflict_count(), 1);
-        let edit = model.sync_result_text("a\nbX\nc\nd\ne\n").expect("a change");
-        assert!(edit.layout_changed, "the band of the region is another color now");
+        let edit = model
+            .sync_result_text("a\nbX\nc\nd\ne\n")
+            .expect("a change");
+        assert!(
+            edit.layout_changed,
+            "the band of the region is another color now"
+        );
         assert_eq!(model.unresolved_conflict_count(), 0);
-        let edit = model.sync_result_text("a\nbXY\nc\nd\ne\n").expect("a change");
+        let edit = model
+            .sync_result_text("a\nbXY\nc\nd\ne\n")
+            .expect("a change");
         assert!(!edit.layout_changed, "it was resolved by the first key");
     }
 
@@ -1124,10 +1174,22 @@ mod tests {
     fn a_line_break_or_a_line_removed_changes_the_layout_wherever_it_is() {
         let mut model = conflict_at_line_one();
         // After the last region: no region moves, but the line numbers do.
-        assert!(model.sync_result_text("a\nb\nc\nd\ne\nf\n").expect("a change").layout_changed);
-        assert!(model.sync_result_text("a\nb\nc\nd\ne\n").expect("a change").layout_changed);
+        assert!(
+            model
+                .sync_result_text("a\nb\nc\nd\ne\nf\n")
+                .expect("a change")
+                .layout_changed
+        );
+        assert!(
+            model
+                .sync_result_text("a\nb\nc\nd\ne\n")
+                .expect("a change")
+                .layout_changed
+        );
         // Before the conflict: it moves a line down.
-        let edit = model.sync_result_text("a\n\nb\nc\nd\ne\n").expect("a change");
+        let edit = model
+            .sync_result_text("a\n\nb\nc\nd\ne\n")
+            .expect("a change");
         assert!(edit.layout_changed);
     }
 }

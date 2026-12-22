@@ -38,7 +38,9 @@ impl CrateFeatures {
             return Ok(());
         };
         let folder = std::fs::canonicalize(&folder).unwrap_or(folder);
-        let file = config.join(Self::FOLDER).join(file_name_for(&folder));
+        let file = config
+            .join(Self::FOLDER)
+            .join(file_name_for(&folder));
         let features = package.ticked(ticked);
         if features.is_empty() {
             return match std::fs::remove_file(file) {
@@ -48,7 +50,10 @@ impl CrateFeatures {
         }
         let kept = Self {
             folder: folder.to_string_lossy().into_owned(),
-            features: features.into_iter().map(str::to_owned).collect(),
+            features: features
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         };
         write_whole(&file, &toml::to_string_pretty(&kept).expect("text is TOML"))
     }
@@ -58,7 +63,10 @@ impl CrateFeatures {
     pub fn ticked_in(config: &Path, root: &Path, index: &FeatureIndex) -> BTreeSet<String> {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let mut ticked = BTreeSet::new();
-        let files = std::fs::read_dir(config.join(Self::FOLDER)).into_iter().flatten().flatten();
+        let files = std::fs::read_dir(config.join(Self::FOLDER))
+            .into_iter()
+            .flatten()
+            .flatten();
         for file in files {
             let Some(kept) = std::fs::read_to_string(file.path())
                 .ok()
@@ -72,7 +80,10 @@ impl CrateFeatures {
                 continue;
             }
             if let Some(package) = index.of_file(&root, &manifest) {
-                let declared = kept.features.iter().filter(|name| package.declares(name));
+                let declared = kept
+                    .features
+                    .iter()
+                    .filter(|name| package.declares(name));
                 ticked.extend(declared.map(|name| package.spec(name)));
             }
         }
@@ -80,8 +91,15 @@ impl CrateFeatures {
     }
 
     /// Saves what `ticked` has of `package` for this user. Does nothing where there is no place for the settings.
-    pub fn save(index: &FeatureIndex, package: &PackageFeatures, ticked: &BTreeSet<String>) -> std::io::Result<()> {
-        match Settings::file().as_deref().and_then(Path::parent) {
+    pub fn save(
+        index: &FeatureIndex,
+        package: &PackageFeatures,
+        ticked: &BTreeSet<String>,
+    ) -> std::io::Result<()> {
+        match Settings::file()
+            .as_deref()
+            .and_then(Path::parent)
+        {
             Some(config) => Self::save_in(config, index, package, ticked),
             None => Ok(()),
         }

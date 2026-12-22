@@ -4,11 +4,11 @@ use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::input::input::TextField;
 use aimer::style::{BorderRadius, FontWeight, LayoutSpacing};
-use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Expanded, Icons, Row, Scrollable, SizedBox, StateUpdater,
-    StateView, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Color, Column, Container, Expanded, Icons, Row, Scrollable, SizedBox,
+    StateUpdater, StateView, Widget, ZeroSizedBox,
+};
 use refractor_base::settings::FilePatternMapping;
 
 use super::lsp_section::{LspSettingsSectionState, code_style, divider_border, subtle_button};
@@ -63,7 +63,9 @@ pub(super) fn mappings_tab_body(
         .children([
             Expanded::new()
                 .child(
-                    Column::new().gaps(LayoutSpacing::all(2)).children([
+                    Column::new()
+                        .gaps(LayoutSpacing::all(2))
+                        .children([
                         Text::new("File associations")
                             .text_style(
                                 fonts::ui()
@@ -72,14 +74,16 @@ pub(super) fn mappings_tab_body(
                                     .color(theme.text),
                             )
                             .boxed(),
-                        Text::new("Click any row to edit its file pattern (e.g. *.rs) or LSP languageId.")
-                            .text_style(
-                                fonts::ui()
-                                    .font_size(11)
-                                    .color(theme.text.with_alpha(0.6)),
-                            )
-                            .wrapped()
-                            .boxed(),
+                        Text::new(
+                            "Click any row to edit its file pattern (e.g. *.rs) or LSP languageId.",
+                        )
+                        .text_style(
+                            fonts::ui()
+                                .font_size(11)
+                                .color(theme.text.with_alpha(0.6)),
+                        )
+                        .wrapped()
+                        .boxed(),
                     ]),
                 )
                 .boxed(),
@@ -95,27 +99,31 @@ pub(super) fn mappings_tab_body(
                     .children([
                         Expanded::new()
                             .child(
-                                Container::new().padding(pad(7, 10, 7, 10)).child(
-                                    Text::new("File Pattern").text_style(
-                                        fonts::ui()
-                                            .font_size(11)
-                                            .font_weight(FontWeight::Bold)
-                                            .color(theme.text.with_alpha(0.75)),
+                                Container::new()
+                                    .padding(pad(7, 10, 7, 10))
+                                    .child(
+                                        Text::new("File Pattern").text_style(
+                                            fonts::ui()
+                                                .font_size(11)
+                                                .font_weight(FontWeight::Bold)
+                                                .color(theme.text.with_alpha(0.75)),
+                                        ),
                                     ),
-                                ),
                             )
                             .boxed(),
                         col_divider(28, theme).boxed(),
                         Expanded::new()
                             .child(
-                                Container::new().padding(pad(7, 10, 7, 10)).child(
-                                    Text::new("Language ID").text_style(
-                                        fonts::ui()
-                                            .font_size(11)
-                                            .font_weight(FontWeight::Bold)
-                                            .color(theme.text.with_alpha(0.75)),
+                                Container::new()
+                                    .padding(pad(7, 10, 7, 10))
+                                    .child(
+                                        Text::new("Language ID").text_style(
+                                            fonts::ui()
+                                                .font_size(11)
+                                                .font_weight(FontWeight::Bold)
+                                                .color(theme.text.with_alpha(0.75)),
+                                        ),
                                     ),
-                                ),
                             )
                             .boxed(),
                         col_divider(28, theme).boxed(),
@@ -146,7 +154,9 @@ pub(super) fn mappings_tab_body(
             .enumerate()
             .map(|(idx, row)| mapping_row(this, idx, row, updater.clone(), theme).boxed())
             .collect();
-        Scrollable::new().child(Column::new().children(rows)).boxed()
+        Scrollable::new()
+            .child(Column::new().children(rows))
+            .boxed()
     };
 
     let table_box = Container::new()
@@ -160,12 +170,13 @@ pub(super) fn mappings_tab_body(
             Expanded::new().child(table_body).boxed(),
         ]));
 
-    Container::new().padding(pad(18, 20, 20, 20)).child(
-        Column::new().gaps(LayoutSpacing::all(12)).children([
-            intro_row.boxed(),
-            Expanded::new().child(table_box).boxed(),
-        ]),
-    )
+    Container::new()
+        .padding(pad(18, 20, 20, 20))
+        .child(
+            Column::new()
+                .gaps(LayoutSpacing::all(12))
+                .children([intro_row.boxed(), Expanded::new().child(table_box).boxed()]),
+        )
 }
 
 fn mapping_row(
@@ -315,5 +326,9 @@ fn col_divider(height: u32, theme: CodeTheme) -> impl Widget + use<> {
     SizedBox::new()
         .width(1)
         .height(height)
-        .box_child(Container::new().color(theme.divider).child(ZeroSizedBox))
+        .box_child(
+            Container::new()
+                .color(theme.divider)
+                .child(ZeroSizedBox),
+        )
 }

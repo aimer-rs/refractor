@@ -37,7 +37,11 @@ impl PackageFeatures {
     }
 
     fn of_table(manifest: &Table) -> Option<Self> {
-        let package = manifest.get("package")?.get("name")?.as_str()?.to_owned();
+        let package = manifest
+            .get("package")?
+            .get("name")?
+            .as_str()?
+            .to_owned();
         let mut table: BTreeMap<String, Vec<String>> = manifest
             .get("features")
             .and_then(Value::as_table)
@@ -45,7 +49,12 @@ impl PackageFeatures {
             .flatten()
             .map(|(name, on)| {
                 let on = on.as_array().into_iter().flatten();
-                (name.clone(), on.filter_map(Value::as_str).map(str::to_owned).collect())
+                (
+                    name.clone(),
+                    on.filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                )
             })
             .collect();
         // An optional dependency is a feature of its name, unless a feature names it with `dep:`.
@@ -56,15 +65,24 @@ impl PackageFeatures {
             .map(str::to_owned)
             .collect();
         let targets = manifest.get("target").and_then(Value::as_table);
-        let tables = std::iter::once(manifest)
-            .chain(targets.into_iter().flatten().filter_map(|(_, target)| target.as_table()));
+        let tables = std::iter::once(manifest).chain(
+            targets
+                .into_iter()
+                .flatten()
+                .filter_map(|(_, target)| target.as_table()),
+        );
         for dependencies in tables.flat_map(|table| {
             ["dependencies", "build-dependencies"]
                 .into_iter()
                 .filter_map(|key| table.get(key)?.as_table())
         }) {
             for (name, dependency) in dependencies {
-                if dependency.get("optional").and_then(Value::as_bool) == Some(true) && !hidden.contains(name) {
+                if dependency
+                    .get("optional")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    && !hidden.contains(name)
+                {
                     table.entry(name.clone()).or_default();
                 }
             }
@@ -106,7 +124,9 @@ impl PackageFeatures {
             .iter()
             .filter_map(|spec| spec.strip_prefix(&prefix))
             .find(|other| self.turns_on(other, name))
-            .map_or(FeatureState::Off, |other| FeatureState::By(other.to_owned()))
+            .map_or(FeatureState::Off, |other| {
+                FeatureState::By(other.to_owned())
+            })
     }
 
     /// Whether asking for `from` asks for `name`, directly or through others, or `from` is `name`.
@@ -154,19 +174,27 @@ impl FeatureIndex {
             return known.clone();
         }
         let found = self.read(root, file);
-        self.files.borrow_mut().insert(file.to_path_buf(), found.clone());
+        self.files
+            .borrow_mut()
+            .insert(file.to_path_buf(), found.clone());
         found
     }
 
     fn read(&self, root: &Path, file: &Path) -> Option<Rc<PackageFeatures>> {
-        let top: Table = std::fs::read_to_string(root.join(Self::MANIFEST)).ok()?.parse().ok()?;
+        let top: Table = std::fs::read_to_string(root.join(Self::MANIFEST))
+            .ok()?
+            .parse()
+            .ok()?;
         let folder = file
             .ancestors()
             .skip(1)
             .take_while(|folder| folder.starts_with(root))
             .find(|folder| folder.join(Self::MANIFEST).is_file())?;
         let manifest = folder.join(Self::MANIFEST);
-        let table: Table = std::fs::read_to_string(&manifest).ok()?.parse().ok()?;
+        let table: Table = std::fs::read_to_string(&manifest)
+            .ok()?
+            .parse()
+            .ok()?;
         // A package with a workspace of its own, or left out of this one, is not part of its check.
         let excluded = top
             .get("workspace")
@@ -180,7 +208,9 @@ impl FeatureIndex {
             return None;
         }
         let package = PackageFeatures::of_table(&table)?;
-        self.manifests.borrow_mut().insert(package.package.clone(), manifest);
+        self.manifests
+            .borrow_mut()
+            .insert(package.package.clone(), manifest);
         Some(Rc::new(package))
     }
 
@@ -202,13 +232,16 @@ impl FeatureIndex {
     pub fn retain_declared(&self, ticked: &mut BTreeSet<String>) {
         let manifests = self.manifests.borrow();
         ticked.retain(|spec| {
-            spec.split_once('/').is_some_and(|(package, name)| {
-                manifests
-                    .get(package)
-                    .and_then(|manifest| std::fs::read_to_string(manifest).ok())
-                    .and_then(|text| PackageFeatures::parse(&text))
-                    .is_some_and(|features| features.package == package && features.declares(name))
-            })
+            spec.split_once('/')
+                .is_some_and(|(package, name)| {
+                    manifests
+                        .get(package)
+                        .and_then(|manifest| std::fs::read_to_string(manifest).ok())
+                        .and_then(|text| PackageFeatures::parse(&text))
+                        .is_some_and(|features| {
+                            features.package == package && features.declares(name)
+                        })
+                })
         });
     }
 }

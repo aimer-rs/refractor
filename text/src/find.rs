@@ -1,10 +1,10 @@
 //! In-editor find (`CmdOrCtrl+F`): matching within the active document, match navigation,
 //! visible-window highlight overlaying, and shared state between the find bar and editor pane.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::input::TextEditingController;
 use aimer::input::input::{SpanStyle, StyledRange, TextSnapshot};
@@ -31,11 +31,7 @@ pub struct FindOptions {
 
 /// Finds all non-overlapping byte ranges in `text` matching `query` under `options`,
 /// in ascending byte order (capped at [`MAX_MATCHES`]).
-pub fn find_matches(
-    text: &TextSnapshot,
-    query: &str,
-    options: FindOptions,
-) -> Vec<Range<usize>> {
+pub fn find_matches(text: &TextSnapshot, query: &str, options: FindOptions) -> Vec<Range<usize>> {
     if query.is_empty() || text.is_empty() {
         return Vec::new();
     }
@@ -82,7 +78,11 @@ fn find_exact(hay: &str, query: &str, whole_word: bool, out: &mut Vec<Range<usiz
             offset = end;
         } else {
             // Advance by one char so a rejected boundary doesn't skip an overlapping valid match.
-            offset = start + hay[start..].chars().next().map_or(1, char::len_utf8);
+            offset = start
+                + hay[start..]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
         }
     }
 }
@@ -105,8 +105,7 @@ fn find_ascii_case_insensitive(
     let limit = bytes.len() - nlen;
     while i <= limit && out.len() < MAX_MATCHES {
         let b = bytes[i];
-        if (b == first_lower || b == first_upper)
-            && bytes[i..i + nlen].eq_ignore_ascii_case(needle)
+        if (b == first_lower || b == first_upper) && bytes[i..i + nlen].eq_ignore_ascii_case(needle)
         {
             let end = i + nlen;
             if !whole_word || has_word_boundaries(hay, i, end) {
@@ -127,7 +126,10 @@ fn find_unicode_case_insensitive(
     whole_word: bool,
     out: &mut Vec<Range<usize>>,
 ) {
-    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    let needle: Vec<char> = query
+        .chars()
+        .flat_map(char::to_lowercase)
+        .collect();
     if needle.is_empty() {
         return;
     }
@@ -315,7 +317,9 @@ pub fn occurrence_query(text: &TextSnapshot, selection: Range<usize>) -> Option<
     // Empty selection: extract the identifier/word touching the caret on its line.
     let line = text.line_range(text.byte_to_line(start));
     let line_str = text.slice(line.clone());
-    let local = start.saturating_sub(line.start).min(line_str.len());
+    let local = start
+        .saturating_sub(line.start)
+        .min(line_str.len());
     if !line_str.is_char_boundary(local) {
         return None;
     }
@@ -334,7 +338,10 @@ pub fn occurrence_query(text: &TextSnapshot, selection: Range<usize>) -> Option<
         return None;
     }
     let word = &line_str[word_start..word_end];
-    if !word.chars().any(|ch| ch.is_alphabetic() || ch == '_') {
+    if !word
+        .chars()
+        .any(|ch| ch.is_alphabetic() || ch == '_')
+    {
         return None;
     }
     Some(OccurrenceQuery {
@@ -579,7 +586,8 @@ impl FindState {
 
     /// Toggles case-sensitivity and recomputes matches.
     pub fn toggle_case_sensitive(&self, document: Option<&Document>) {
-        self.case_sensitive.set(!self.case_sensitive.get());
+        self.case_sensitive
+            .set(!self.case_sensitive.get());
         self.query_changed(document);
     }
 
@@ -636,9 +644,7 @@ impl FindState {
         current_bg: Color,
         current_border: Color,
     ) -> Vec<StyledRange> {
-        if !self.open.get()
-            || self.cached_doc.get().map(|(id, _)| id) != Some(doc_id)
-        {
+        if !self.open.get() || self.cached_doc.get().map(|(id, _)| id) != Some(doc_id) {
             return base;
         }
         let matches = self.matches.borrow();
@@ -657,7 +663,12 @@ impl FindState {
         let query = self.query();
         let snapshot = document.controller.snapshot();
         let found = find_matches(&snapshot, &query, self.options());
-        let caret = document.controller.value().selection().range().start;
+        let caret = document
+            .controller
+            .value()
+            .selection()
+            .range()
+            .start;
         let next = nearest_match(&found, caret);
         let locate_range = if locate {
             next.map(|idx| found[idx].clone())
@@ -825,8 +836,18 @@ mod tests {
             })
         );
         // Caret on whitespace or pure number yields None.
-        assert_eq!(occurrence_query(&text, 4..4), Some(OccurrenceQuery { text: "impl".into(), whole_word: true }));
-        assert_eq!(occurrence_query(&text, 40..40), None, "pure digits are ignored");
+        assert_eq!(
+            occurrence_query(&text, 4..4),
+            Some(OccurrenceQuery {
+                text: "impl".into(),
+                whole_word: true
+            })
+        );
+        assert_eq!(
+            occurrence_query(&text, 40..40),
+            None,
+            "pure digits are ignored"
+        );
         // Single-line selection uses exact substring (not whole_word).
         assert_eq!(
             occurrence_query(&text, 5..9),

@@ -94,7 +94,10 @@ fn a_file_that_was_unlocked_stays_so_until_its_tab_is_closed() {
     space.unlock(id);
 
     assert_ne!(space.changes, changes, "what watches the workspace is told");
-    assert!(!opened(&mut space, &library).is_read_only(), "shown again, not opened again");
+    assert!(
+        !opened(&mut space, &library).is_read_only(),
+        "shown again, not opened again"
+    );
     space.close(id);
     assert!(opened(&mut space, &library).is_read_only());
 }
@@ -107,7 +110,9 @@ fn another_folder_changes_which_of_the_open_files_may_be_edited() {
     let library_root = scratch.0.join("library");
     let mut space = Workspace::new(root);
     space.open(&library, notify()).unwrap();
-    space.open(&own.canonicalize().unwrap(), notify()).unwrap();
+    space
+        .open(&own.canonicalize().unwrap(), notify())
+        .unwrap();
 
     space.set_root(library_root);
 
@@ -120,7 +125,9 @@ fn a_file_with_unsaved_changes_is_not_locked_by_another_folder() {
     let (scratch, root) = project("read-only-dirty");
     let own = scratch.file("project/a.rs", "");
     let mut space = Workspace::new(root);
-    space.open(&own.canonicalize().unwrap(), notify()).unwrap();
+    space
+        .open(&own.canonicalize().unwrap(), notify())
+        .unwrap();
     space.documents[0].controller.set_text("mine");
 
     space.set_root(scratch.0.join("elsewhere"));
@@ -131,27 +138,50 @@ fn a_file_with_unsaved_changes_is_not_locked_by_another_folder() {
 #[test]
 fn a_rename_that_reaches_a_read_only_file_changes_nothing_anywhere() {
     let (scratch, root) = project("read-only-rename");
-    let own = scratch.file("project/a.rs", "use lib::State;\n").canonicalize().unwrap();
+    let own = scratch
+        .file("project/a.rs", "use lib::State;\n")
+        .canonicalize()
+        .unwrap();
     let library = scratch.file("library/lib.rs", "struct State;\n");
     let mut space = Workspace::new(root);
     space.open(&own, notify()).unwrap();
     let place = |from, to| {
         (
-            (Position { line: 0, character: from }, Position { line: 0, character: to }),
+            (
+                Position {
+                    line: 0,
+                    character: from,
+                },
+                Position {
+                    line: 0,
+                    character: to,
+                },
+            ),
             "Fresh".to_owned(),
         )
     };
     let rename = Rename {
         edit: WorkspaceEdit {
-            files: vec![(own.clone(), vec![place(9, 14)]), (library.clone(), vec![place(7, 12)])],
+            files: vec![
+                (own.clone(), vec![place(9, 14)]),
+                (library.clone(), vec![place(7, 12)]),
+            ],
         },
         of: (own.clone(), space.documents[0].controller.snapshot()),
     };
 
-    let why = space.plan_rename(&rename, notify()).err().expect("refused");
+    let why = space
+        .plan_rename(&rename, notify())
+        .err()
+        .expect("refused");
 
     assert!(why.contains("read-only"), "{why}");
-    assert!(space.documents.iter().all(|document| !document.is_dirty()));
+    assert!(
+        space
+            .documents
+            .iter()
+            .all(|document| !document.is_dirty())
+    );
 }
 
 #[test]
@@ -168,11 +198,18 @@ fn a_read_only_file_is_not_formatted_and_says_why() {
         Rc::clone(&document),
         space.lsp(),
         Formatter::External,
-        FormatStyle { tab_spaces: 4, line_width: 80 },
+        FormatStyle {
+            tab_spaces: 4,
+            line_width: 80,
+        },
         move |result| *heard.borrow_mut() = Some(result),
     );
 
-    let why = said.borrow_mut().take().expect("reported").expect_err("refused");
+    let why = said
+        .borrow_mut()
+        .take()
+        .expect("reported")
+        .expect_err("refused");
     assert!(why.contains("read-only"), "{why}");
     assert_eq!(&*document.controller.value().text(), text);
 }

@@ -63,15 +63,24 @@ impl UnstableStd {
                 (reading, inner) = (pending.is_none() && !rest.contains(")]"), false);
             } else if pending.is_some() {
                 // The other attributes and the words of the item, and the lines of an attribute that goes on, come before it.
-                if line.is_empty() || line.starts_with(char::is_whitespace) || line.starts_with(['#', '/', ')']) {
+                if line.is_empty()
+                    || line.starts_with(char::is_whitespace)
+                    || line.starts_with(['#', '/', ')'])
+                {
                     continue;
                 }
                 let feature = pending.take().expect("checked above");
-                if let Some(name) = line.strip_prefix("pub ").and_then(declared_name) {
-                    self.features.insert(format!("{module}::{name}"), feature);
+                if let Some(name) = line
+                    .strip_prefix("pub ")
+                    .and_then(declared_name)
+                {
+                    self.features
+                        .insert(format!("{module}::{name}"), feature);
                 }
-            }
-            else if let Some(name) = line.strip_prefix("pub mod ").and_then(identifier) {
+            } else if let Some(name) = line
+                .strip_prefix("pub mod ")
+                .and_then(identifier)
+            {
                 self.modules.insert(format!("{module}::{name}"));
             }
         }
@@ -177,7 +186,13 @@ impl UnstableStd {
 
 /// The `feature = "name"` that `text` says.
 fn feature_in(text: &str) -> Option<String> {
-    let after = text.split_once("feature")?.1.trim_start().strip_prefix('=')?.trim_start().strip_prefix('"')?;
+    let after = text
+        .split_once("feature")?
+        .1
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start()
+        .strip_prefix('"')?;
     Some(after.split_once('"')?.0.to_owned())
 }
 
@@ -191,11 +206,15 @@ fn declared_name(mut line: &str) -> Option<&str> {
             line = line.strip_prefix(modifier).unwrap_or(line);
         }
         if let Some(abi) = line.strip_prefix("extern ") {
-            line = abi.trim_start_matches(|c: char| c == '"' || c.is_alphanumeric()).trim_start();
+            line = abi
+                .trim_start_matches(|c: char| c == '"' || c.is_alphanumeric())
+                .trim_start();
         }
         // `const` is a modifier of a function and the keyword of a constant.
         if let Some(after) = line.strip_prefix("const ")
-            && (after.starts_with("fn ") || after.starts_with("unsafe ") || after.starts_with("async "))
+            && (after.starts_with("fn ")
+                || after.starts_with("unsafe ")
+                || after.starts_with("async "))
         {
             line = after;
         }
@@ -215,7 +234,9 @@ fn declared_name(mut line: &str) -> Option<&str> {
             if path.contains('{') || path.contains('*') {
                 return None;
             }
-            let name = path.rsplit_once(" as ").map_or(path, |(_, alias)| alias);
+            let name = path
+                .rsplit_once(" as ")
+                .map_or(path, |(_, alias)| alias);
             identifier(name.rsplit("::").next()?.trim())
         }
         _ => None,
@@ -224,7 +245,9 @@ fn declared_name(mut line: &str) -> Option<&str> {
 
 /// The name that `text` begins with.
 fn identifier(text: &str) -> Option<&str> {
-    let end = text.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(text.len());
+    let end = text
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
     (end > 0).then(|| &text[..end])
 }
 
@@ -244,8 +267,16 @@ pub fn enabled_features(lines: impl Iterator<Item = String>) -> HashSet<String> 
         } else {
             break;
         };
-        let (names, closed) = body.find(')').map_or((body, false), |end| (&body[..end], true));
-        found.extend(names.split(',').map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned));
+        let (names, closed) = body
+            .find(')')
+            .map_or((body, false), |end| (&body[..end], true));
+        found.extend(
+            names
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+        );
         open = !closed;
     }
     found
@@ -268,11 +299,15 @@ pub fn installed() -> Option<&'static UnstableStd> {
 pub fn load_in_background(root: PathBuf) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new().name("unstable-std".into()).spawn(move || {
-            if let Some(index) = refractor_lsp::cfg_target::sysroot(&root).and_then(|sysroot| UnstableStd::in_toolchain(&sysroot)) {
-                install(index);
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("unstable-std".into())
+            .spawn(move || {
+                if let Some(index) = refractor_lsp::cfg_target::sysroot(&root)
+                    .and_then(|sysroot| UnstableStd::in_toolchain(&sysroot))
+                {
+                    install(index);
+                }
+            });
         // Without the thread nothing is hidden, which is no loss that is worth a failure.
         drop(spawned);
     });

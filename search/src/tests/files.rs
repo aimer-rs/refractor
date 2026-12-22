@@ -1,8 +1,8 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::{Pattern, Scope};
 use crate::scratch::Scratch;
+use crate::{Pattern, Scope};
 
 fn index(dir: &Scratch) -> FileIndex {
     FileIndex::build(dir.path(), 10_000, &AtomicBool::new(false))
@@ -167,11 +167,18 @@ fn a_scope_keeps_the_files_below_its_folder() {
     let index = index(&dir);
     let src = Scope::Folder("src".into());
     let hits = index.find_in(&Pattern::new("request"), &src, 10);
-    let mut directories: Vec<_> = hits.iter().map(|hit| hit.directory.as_str()).collect();
+    let mut directories: Vec<_> = hits
+        .iter()
+        .map(|hit| hit.directory.as_str())
+        .collect();
     directories.sort();
     // The folder is still told from the folder that is open, and `src2` is not `src`.
     assert_eq!(directories, ["src", "src/body"]);
-    let deeper = index.find_in(&Pattern::new("request"), &Scope::Folder("src/body".into()), 10);
+    let deeper = index.find_in(
+        &Pattern::new("request"),
+        &Scope::Folder("src/body".into()),
+        10,
+    );
     assert_eq!(names(&deeper), ["request.rs"]);
     assert_eq!(deeper[0].directory, "src/body");
     assert_eq!(deeper[0].path, dir.path().join("src/body/request.rs"));
@@ -179,7 +186,11 @@ fn a_scope_keeps_the_files_below_its_folder() {
         index.find_in(&Pattern::new("request"), &Scope::Everywhere, 10),
         index.find(&Pattern::new("request"), 10)
     );
-    assert!(index.find_in(&Pattern::new("request"), &Scope::Nowhere, 10).is_empty());
+    assert!(
+        index
+            .find_in(&Pattern::new("request"), &Scope::Nowhere, 10)
+            .is_empty()
+    );
 }
 
 #[test]
@@ -202,7 +213,10 @@ fn it_says_whether_a_folder_has_files() {
     assert!(index.has_folder(&Scope::Everywhere));
     assert!(index.has_folder(&Scope::Folder("src".into())));
     assert!(index.has_folder(&Scope::Folder("src/body".into())));
-    assert!(!index.has_folder(&Scope::Folder("src/bod".into())), "half of a name is no folder");
+    assert!(
+        !index.has_folder(&Scope::Folder("src/bod".into())),
+        "half of a name is no folder"
+    );
     assert!(!index.has_folder(&Scope::Folder("nothing".into())));
     assert!(!index.has_folder(&Scope::Nowhere));
 }

@@ -125,7 +125,10 @@ fn decode_tokens(
         let (start, end) = match encoding {
             Encoding::Utf8 => {
                 let resolve = |col: usize| {
-                    let mut at = line_range.start.saturating_add(col).min(line_range.end);
+                    let mut at = line_range
+                        .start
+                        .saturating_add(col)
+                        .min(line_range.end);
                     while at > line_range.start && !text.is_char_boundary(at) {
                         at -= 1;
                     }

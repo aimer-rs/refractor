@@ -6,7 +6,6 @@
 //! are left and not a trip to the server. Where the server cannot be asked, the keywords of the language are what
 //! is offered.
 
-use crate::syntax::SyntaxHighlighter;
 use super::call::{Brackets, Call};
 use super::generics::Generics;
 use super::keywords::rust_keywords;
@@ -14,17 +13,18 @@ use super::menu::{CompletionDoc, Menu, MenuCell};
 use super::rank::rank;
 use super::unstable::{self, UnstableStd};
 use super::word::{Word, WordRules, word_before_with};
-use refractor_base::language::Language;
-use refractor_lsp::{Answer, Item, ResolvedItem};
+use crate::syntax::SyntaxHighlighter;
 use aimer::events::element::NamedKey;
 use aimer::input::input::TextSnapshot;
 use aimer::input::{TextEditingController, TextEditingValue};
+use aimer::time::Duration;
+use refractor_base::language::Language;
+use refractor_lsp::{Answer, Item, ResolvedItem};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
-use aimer::time::Duration;
 
 /// How long a server is given to answer before the keywords are shown in its place, until it does. The first answer
 /// of a server that is still loading the project may be a long way off, and a menu that is not there for that long
@@ -156,7 +156,10 @@ impl Completer {
         match self.language {
             Language::Toml => WordRules::TOML,
             Language::Rust => WordRules::RUST,
-            _ => WordRules { includes: false, ..WordRules::RUST },
+            _ => WordRules {
+                includes: false,
+                ..WordRules::RUST
+            },
         }
     }
 
@@ -268,8 +271,9 @@ impl Completer {
         if !selection.is_empty() {
             return;
         }
-        let Some(word) = word_before_with(&self.controller.snapshot(), selection.start, self.rules())
-            .filter(Word::is_completable)
+        let Some(word) =
+            word_before_with(&self.controller.snapshot(), selection.start, self.rules())
+                .filter(Word::is_completable)
         else {
             return;
         };
@@ -289,7 +293,9 @@ impl Completer {
         };
         if wanted == generation {
             self.menu.change(|menu| {
-                if let Some(number) = menu.position(|item| item.label == label && item.edit.text == text) {
+                if let Some(number) =
+                    menu.position(|item| item.label == label && item.edit.text == text)
+                {
                     menu.select(number);
                 }
             });
@@ -444,7 +450,11 @@ impl Completer {
         }
         if let Some(source) = &self.source
             && (item.resolve.is_some() || item.doc_resolve.is_some())
-            && let Some(serial) = self.cache.borrow().as_ref().map(|cache| cache.serial)
+            && let Some(serial) = self
+                .cache
+                .borrow()
+                .as_ref()
+                .map(|cache| cache.serial)
         {
             self.menu.set_doc(Some(CompletionDoc::Loading));
             self.request_resolve(source, serial, index, &item);
@@ -592,7 +602,10 @@ impl Completer {
             self.controller.select_bytes(end - 1, end - 1);
         }
         // A snippet leaves the caret where there is something to type, and what can go there is asked for at once.
-        let inside = item.edit.caret.filter(|&at| added.is_none() && at <= text.len());
+        let inside = item
+            .edit
+            .caret
+            .filter(|&at| added.is_none() && at <= text.len());
         if let Some(at) = inside {
             let end = self.controller.value().selection().range().end;
             let at = end - (text.len() - at);
@@ -628,8 +641,11 @@ impl Completer {
             enabled
                 .get_or_insert_with(|| {
                     unstable::enabled_features(
-                        (0..snapshot.line_count().min(Self::ATTRIBUTE_LINES))
-                            .map(|line| snapshot.slice(snapshot.line_range(line)).into_owned()),
+                        (0..snapshot.line_count().min(Self::ATTRIBUTE_LINES)).map(|line| {
+                            snapshot
+                                .slice(snapshot.line_range(line))
+                                .into_owned()
+                        }),
                     )
                 })
                 .contains(feature)
@@ -653,7 +669,8 @@ impl Completer {
         let next = snapshot.byte_at(caret);
         Call::brackets(item, next, &line_start(&snapshot, start)).or_else(|| {
             // What the server describes an item as is read first: it costs a look at a few words, and the parse more.
-            let brackets = Generics::brackets(item, next).filter(|_| self.language == Language::Rust)?;
+            let brackets =
+                Generics::brackets(item, next).filter(|_| self.language == Language::Rust)?;
             self.syntax
                 .get()?
                 .is_type_name_at(&snapshot, start)
@@ -665,7 +682,11 @@ impl Completer {
 /// The feature that the standard library asks for the item, if it is unstable: where it is imported from, for an item that is to be
 /// imported, and else the module that the path before the word is, with the item in it. An item that has more than one place to be
 /// imported from is not unstable where there is one that is not.
-fn unstable_feature<'a>(index: &'a UnstableStd, item: &Item, path: Option<&str>) -> Option<&'a str> {
+fn unstable_feature<'a>(
+    index: &'a UnstableStd,
+    item: &Item,
+    path: Option<&str>,
+) -> Option<&'a str> {
     let imports = item
         .resolve
         .as_ref()

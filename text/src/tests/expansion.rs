@@ -11,31 +11,61 @@ fn at(text: &str, needle: &str) -> usize {
 
 /// The blocks of `text` with the macros that start at each needle expanded to `to`: what lines each replaces, and what it says.
 fn blocks(text: &str, needles: &[&str], to: &[&str]) -> Vec<(String, String, String, usize)> {
-    let (snapshot, syntax, expansions) = (TextSnapshot::from_text(text), rust(), Expansions::default());
-    let parts: Vec<String> = to.iter().map(|part| (*part).to_owned()).collect();
+    let (snapshot, syntax, expansions) =
+        (TextSnapshot::from_text(text), rust(), Expansions::default());
+    let parts: Vec<String> = to
+        .iter()
+        .map(|part| (*part).to_owned())
+        .collect();
     for needle in needles {
         expansions.show(&snapshot, &syntax, at(text, needle), &parts);
     }
     expansions
         .blocks(&snapshot, &syntax)
         .into_iter()
-        .map(|block| (text[block.lines].to_owned(), block.title, block.code, block.indent))
+        .map(|block| {
+            (
+                text[block.lines].to_owned(),
+                block.title,
+                block.code,
+                block.indent,
+            )
+        })
         .collect()
 }
 
-fn one(lines: &str, title: &str, code: &str, indent: usize) -> Vec<(String, String, String, usize)> {
+fn one(
+    lines: &str,
+    title: &str,
+    code: &str,
+    indent: usize,
+) -> Vec<(String, String, String, usize)> {
     vec![(lines.to_owned(), title.to_owned(), code.to_owned(), indent)]
 }
 
 #[test]
 fn what_shares_the_lines_of_a_call_is_kept_round_its_expansion() {
     assert_eq!(
-        blocks("fn f() {\r\n    let é = vec![1];\r\n}", &["vec!"], &["into_vec(\n    [1],\n)\n"]),
-        one("    let é = vec![1];", "// Macro expansion of vec![..]", "let é = into_vec(\n    [1],\n);", 4)
+        blocks(
+            "fn f() {\r\n    let é = vec![1];\r\n}",
+            &["vec!"],
+            &["into_vec(\n    [1],\n)\n"]
+        ),
+        one(
+            "    let é = vec![1];",
+            "// Macro expansion of vec![..]",
+            "let é = into_vec(\n    [1],\n);",
+            4
+        )
     );
     assert_eq!(
         blocks("make!(\n    one\n)", &["make!"], &["fn one() {}"]),
-        one("make!(\n    one\n)", "// Macro expansion of make!(..)", "fn one() {}", 0),
+        one(
+            "make!(\n    one\n)",
+            "// Macro expansion of make!(..)",
+            "fn one() {}",
+            0
+        ),
         "many lines, and no final line break"
     );
 }
@@ -43,12 +73,26 @@ fn what_shares_the_lines_of_a_call_is_kept_round_its_expansion() {
 #[test]
 fn a_derive_stands_for_its_attribute_with_all_that_its_traits_give() {
     assert_eq!(
-        blocks("#[derive(A, B)]\nstruct S;", &["#["], &["impl A for S {}\n", "impl B for S {}\n"]),
-        one("#[derive(A, B)]", "// Macro expansion of #[derive(A, B)]", "impl A for S {}\nimpl B for S {}", 0)
+        blocks(
+            "#[derive(A, B)]\nstruct S;",
+            &["#["],
+            &["impl A for S {}\n", "impl B for S {}\n"]
+        ),
+        one(
+            "#[derive(A, B)]",
+            "// Macro expansion of #[derive(A, B)]",
+            "impl A for S {}\nimpl B for S {}",
+            0
+        )
     );
     assert_eq!(
         blocks("#[derive(A)] struct S;\n", &["#["], &["impl A for S {}"]),
-        one("#[derive(A)] struct S;", "// Macro expansion of #[derive(A)]", "impl A for S {}\nstruct S;", 0),
+        one(
+            "#[derive(A)] struct S;",
+            "// Macro expansion of #[derive(A)]",
+            "impl A for S {}\nstruct S;",
+            0
+        ),
         "an item on the same line is not lost"
     );
 }
@@ -56,18 +100,36 @@ fn a_derive_stands_for_its_attribute_with_all_that_its_traits_give() {
 #[test]
 fn an_attribute_macro_stands_for_the_item_too() {
     assert_eq!(
-        blocks("mod m {\n\t#[twice]\n\tfn f() {\n\t}\n}\n", &["#["], &["fn f() {}\nfn g() {}"]),
-        one("\t#[twice]\n\tfn f() {\n\t}", "// Macro expansion of #[twice]", "fn f() {}\nfn g() {}", 1)
+        blocks(
+            "mod m {\n\t#[twice]\n\tfn f() {\n\t}\n}\n",
+            &["#["],
+            &["fn f() {}\nfn g() {}"]
+        ),
+        one(
+            "\t#[twice]\n\tfn f() {\n\t}",
+            "// Macro expansion of #[twice]",
+            "fn f() {}\nfn g() {}",
+            1
+        )
     );
 }
 
 #[test]
 fn the_header_writes_the_macro_with_the_brackets_it_was_given() {
     let header = |source: &str, at: &str| blocks(source, &[at], &["x"])[0].1.clone();
-    assert_eq!(header("thread_local! {\n    static A: u8 = 0;\n}", "thread_local!"), "// Macro expansion of thread_local!{..}");
-    assert_eq!(header("fn f() { a::b!(); }", "a::b!"), "// Macro expansion of a::b!(..)");
     assert_eq!(
-        header("#[tokio::main(flavor = \"current_thread\")]\nasync fn main() {}", "#["),
+        header("thread_local! {\n    static A: u8 = 0;\n}", "thread_local!"),
+        "// Macro expansion of thread_local!{..}"
+    );
+    assert_eq!(
+        header("fn f() { a::b!(); }", "a::b!"),
+        "// Macro expansion of a::b!(..)"
+    );
+    assert_eq!(
+        header(
+            "#[tokio::main(flavor = \"current_thread\")]\nasync fn main() {}",
+            "#["
+        ),
         "// Macro expansion of #[tokio::main(..)]"
     );
 }
@@ -75,12 +137,30 @@ fn the_header_writes_the_macro_with_the_brackets_it_was_given() {
 #[test]
 fn no_line_is_in_two_blocks() {
     let both = blocks("fn f() { a!(); b!(); }", &["a!", "b!"], &["x"]);
-    assert_eq!(both, one("fn f() { a!(); b!(); }", "// Macro expansion of b!(..)", "fn f() { a!(); x; }", 0), "the one asked for last");
+    assert_eq!(
+        both,
+        one(
+            "fn f() { a!(); b!(); }",
+            "// Macro expansion of b!(..)",
+            "fn f() { a!(); x; }",
+            0
+        ),
+        "the one asked for last"
+    );
     let nested = blocks("#[twice]\nfn f() {\n    a!();\n}", &["a!", "#["], &["x"]);
     assert_eq!(nested.len(), 1);
     assert_eq!(nested[0].1, "// Macro expansion of #[twice]");
     let apart = blocks("a!();\nb!();\n", &["b!", "a!"], &["x"]);
-    assert_eq!(apart.iter().map(|block| block.1.as_str()).collect::<Vec<_>>(), ["// Macro expansion of a!(..)", "// Macro expansion of b!(..)"]);
+    assert_eq!(
+        apart
+            .iter()
+            .map(|block| block.1.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "// Macro expansion of a!(..)",
+            "// Macro expansion of b!(..)"
+        ]
+    );
 }
 
 #[test]
@@ -118,10 +198,24 @@ fn the_lines_of_a_block_cannot_be_edited_and_the_others_can() {
     let end = start + "a!();".len();
     expansions.show(&text, &syntax, start, &["x".to_owned()]);
     let protects = |range: Range<usize>| expansions.protects(&text, &syntax, range);
-    for inside in [start..start, end..end, start + 1..start + 2, start - 1..start + 1, end..end + 2, 0..text.len()] {
+    for inside in [
+        start..start,
+        end..end,
+        start + 1..start + 2,
+        start - 1..start + 1,
+        end..end + 2,
+        0..text.len(),
+    ] {
         assert!(protects(inside.clone()), "{inside:?}");
     }
-    for outside in [0..0, 3..3, end + 2..end + 2, 0..2, 3..start, end + 2..end + 3] {
+    for outside in [
+        0..0,
+        3..3,
+        end + 2..end + 2,
+        0..2,
+        3..start,
+        end + 2..end + 3,
+    ] {
         assert!(!protects(outside.clone()), "{outside:?}");
     }
     assert!(!Expansions::default().protects(&text, &syntax, 0..text.len()));
@@ -138,9 +232,17 @@ fn the_keys_that_delete_are_refused_where_they_would_take_a_line_break_of_a_bloc
     let text = TextSnapshot::from_text("//z\r\na!();\r\n//é\r\n");
     let (start, end) = (5, 10);
     expansions.show(&text, &syntax, start, &["x".to_owned()]);
-    let refused = |caret: usize, backwards: bool| expansions.refuses_deletion(&text, &syntax, caret..caret, backwards);
-    assert!(refused(3, false), "Delete at the end of the line before joins the block to it");
-    assert!(refused(end + 2, true), "Backspace at the start of the line after");
+    let refused = |caret: usize, backwards: bool| {
+        expansions.refuses_deletion(&text, &syntax, caret..caret, backwards)
+    };
+    assert!(
+        refused(3, false),
+        "Delete at the end of the line before joins the block to it"
+    );
+    assert!(
+        refused(end + 2, true),
+        "Backspace at the start of the line after"
+    );
     assert!(!refused(3, true));
     assert!(!refused(end + 2, false));
     assert!(!refused(0, true));
@@ -157,7 +259,11 @@ fn a_block_is_found_by_the_line_it_starts_on_and_comes_back_with_its_macro() {
     assert_eq!(expansions.starting_on(&text, &syntax, 2), None);
     // Commented out for a moment, the text parses to no macro there: it is not forgotten for that.
     let commented = text.with_replaced(10..10, "//");
-    assert!(expansions.blocks(&commented, &syntax).is_empty());
+    assert!(
+        expansions
+            .blocks(&commented, &syntax)
+            .is_empty()
+    );
     assert!(!expansions.protects(&commented, &syntax, 0..commented.len()));
     let mended = commented.with_replaced(10..12, "");
     assert_eq!(expansions.starting_on(&mended, &syntax, 1), Some(10));

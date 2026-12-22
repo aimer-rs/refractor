@@ -134,7 +134,10 @@ impl Lsp {
                     .map(|((from, to), new_text)| {
                         let start = lsp.byte_of_for(&owned_path, &text, from);
                         (
-                            start..lsp.byte_of_for(&owned_path, &text, to).max(start),
+                            start
+                                ..lsp
+                                    .byte_of_for(&owned_path, &text, to)
+                                    .max(start),
                             new_text,
                         )
                     })

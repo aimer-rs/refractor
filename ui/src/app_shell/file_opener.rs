@@ -1,17 +1,17 @@
-use refractor_workspace::recent_workspaces::RecentWorkspaces;
-use refractor_workspace::session::Session;
-use refractor_base::settings::Settings;
-use refractor_workspace::open_workspaces::OpenWorkspaces;
-use refractor_workspace::workspace::{notifier, refresh_status};
+use super::link_opener::PlaceLinks;
 use aimer::dnd::{DragTargetState, DropZone};
 use aimer::events::file_open::{self, FileGuard};
 use aimer::events::link::{self, LinkGuard};
-use super::link_opener::PlaceLinks;
 use aimer::file_picker::FilePicker;
 use aimer::{
     AnyWidget, BuildContext, ChildBuilder, ProviderHandle, State, StateView, StatefulWidget,
     StatelessWidget, Venus, Widget,
 };
+use refractor_base::settings::Settings;
+use refractor_workspace::open_workspaces::OpenWorkspaces;
+use refractor_workspace::recent_workspaces::RecentWorkspaces;
+use refractor_workspace::session::Session;
+use refractor_workspace::workspace::{notifier, refresh_status};
 use std::path::{Path, PathBuf};
 
 /// What a file may be called to be opened in the editor.
@@ -238,7 +238,8 @@ fn open(
                         taken = true;
                     }
                     FolderAction::Open => {
-                        taken |= OpenWorkspaces::open(windows, &settings.read(), path.clone()).is_some();
+                        taken |=
+                            OpenWorkspaces::open(windows, &settings.read(), path.clone()).is_some();
                     }
                 }
             }
@@ -271,7 +272,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn another_folder_is_opened_in_the_window_and_takes_the_place_of_the_first_when_it_launches_the_app() {
+    fn another_folder_is_opened_in_the_window_and_takes_the_place_of_the_first_when_it_launches_the_app()
+     {
         let here = Path::new("/work/a");
         assert_eq!(folder_action(here, here, false), FolderAction::Keep);
         assert_eq!(folder_action(here, here, true), FolderAction::Keep);
@@ -301,10 +303,10 @@ mod tests {
         use crate::theme::CodeTheme;
         use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
         use aimer::quiver::winit::event::{DeviceId, WindowEvent};
+        use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
         use aimer::style::AnimatedTheme;
         use aimer::time::Duration;
         use aimer::{AimerApp, Provider};
-        use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
         use refractor_base::scratch::Scratch;
         use refractor_base::settings::Settings;
         use refractor_workspace::workspace::Workspace;
@@ -352,7 +354,9 @@ mod tests {
                 let windows = OpenWorkspaces::new(Workspace::new(root.clone()));
                 let shown = windows.shown_store();
                 let slot = Rc::new(RefCell::new(None));
-                let harness = Harness { slot: Rc::clone(&slot) };
+                let harness = Harness {
+                    slot: Rc::clone(&slot),
+                };
                 let widget: AnyWidget = AnimatedTheme::new()
                     .data(CodeTheme::dark())
                     .duration(Duration::ZERO)
@@ -366,11 +370,20 @@ mod tests {
                     .boxed();
                 let mut app = AimerApp::start_headless_with(
                     widget,
-                    HeadlessOptions { size: PhysicalSize::new(1000, 600), scale_factor: 1.0 },
+                    HeadlessOptions {
+                        size: PhysicalSize::new(1000, 600),
+                        scale_factor: 1.0,
+                    },
                 );
                 app.pump_frames(3);
                 let store = (*slot.borrow()).expect("the workspace was provided");
-                Self { app, store, root, outside, _scratch: scratch }
+                Self {
+                    app,
+                    store,
+                    root,
+                    outside,
+                    _scratch: scratch,
+                }
             }
 
             fn file(&self, name: &str, content: &[u8]) -> PathBuf {
@@ -381,44 +394,60 @@ mod tests {
 
             /// Drags `files` over the window to `at` and drops them there, as the platform reports it: a hover and a drop for each.
             fn drop_at(&mut self, at: (f64, f64), files: &[PathBuf]) {
-                self.app.send_window_event(WindowEvent::CursorMoved {
-                    device_id: DeviceId::dummy(),
-                    position: PhysicalPosition::new(at.0, at.1),
-                });
+                self.app
+                    .send_window_event(WindowEvent::CursorMoved {
+                        device_id: DeviceId::dummy(),
+                        position: PhysicalPosition::new(at.0, at.1),
+                    });
                 for file in files {
-                    self.app.send_window_event(WindowEvent::HoveredFile(file.clone()));
+                    self.app
+                        .send_window_event(WindowEvent::HoveredFile(file.clone()));
                 }
                 self.app.pump_frames(2);
                 for file in files {
-                    self.app.send_window_event(WindowEvent::DroppedFile(file.clone()));
+                    self.app
+                        .send_window_event(WindowEvent::DroppedFile(file.clone()));
                 }
                 self.app.pump_frames(4);
             }
 
             fn tabs(&self) -> Vec<PathBuf> {
-                self.store.read().documents.iter().map(|document| document.path.clone()).collect()
+                self.store
+                    .read()
+                    .documents
+                    .iter()
+                    .map(|document| document.path.clone())
+                    .collect()
             }
 
             /// Presses and releases the primary button at `at`, as a click.
             fn click(&mut self, at: (f64, f64)) {
                 use aimer::quiver::winit::event::{ElementState, MouseButton};
-                self.app.send_window_event(WindowEvent::CursorMoved {
-                    device_id: DeviceId::dummy(),
-                    position: PhysicalPosition::new(at.0, at.1),
-                });
+                self.app
+                    .send_window_event(WindowEvent::CursorMoved {
+                        device_id: DeviceId::dummy(),
+                        position: PhysicalPosition::new(at.0, at.1),
+                    });
                 self.app.pump_frames(2);
                 for state in [ElementState::Pressed, ElementState::Released] {
-                    self.app.send_window_event(WindowEvent::MouseInput {
-                        device_id: DeviceId::dummy(),
-                        state,
-                        button: MouseButton::Left,
-                    });
+                    self.app
+                        .send_window_event(WindowEvent::MouseInput {
+                            device_id: DeviceId::dummy(),
+                            state,
+                            button: MouseButton::Left,
+                        });
                 }
                 self.app.pump_frames(3);
             }
 
             fn said(&self) -> Vec<String> {
-                self.store.read().notifications.items().iter().map(|n| n.message.clone()).collect()
+                self.store
+                    .read()
+                    .notifications
+                    .items()
+                    .iter()
+                    .map(|n| n.message.clone())
+                    .collect()
             }
         }
 
@@ -429,10 +458,19 @@ mod tests {
             window.store.update(|space| space.refresh());
             window.app.pump_frames(2);
             window.click(MAIN);
-            assert_eq!(window.tabs(), vec![window.root.join("main.rs")], "the file opens");
+            assert_eq!(
+                window.tabs(),
+                vec![window.root.join("main.rs")],
+                "the file opens"
+            );
             window.click(ALPHA);
             assert!(
-                window.store.read().rows().iter().any(|row| row.path == window.root.join("alpha/inner.rs")),
+                window
+                    .store
+                    .read()
+                    .rows()
+                    .iter()
+                    .any(|row| row.path == window.root.join("alpha/inner.rs")),
                 "the folder is opened and shows what is in it"
             );
         }
@@ -441,9 +479,15 @@ mod tests {
         fn a_click_on_the_blank_space_of_the_tree_still_clears_the_selection() {
             let mut window = Window::new("click-blank");
             window.click(BETA);
-            assert!(!window.store.read().selected_entries.is_empty(), "a click selects the row");
+            assert!(
+                !window.store.read().selected_entries.is_empty(),
+                "a click selects the row"
+            );
             window.click(BLANK_TREE);
-            assert!(window.store.read().selected_entries.is_empty(), "and one on the blank space clears it");
+            assert!(
+                window.store.read().selected_entries.is_empty(),
+                "and one on the blank space clears it"
+            );
         }
 
         #[test]
@@ -451,9 +495,18 @@ mod tests {
             let mut window = Window::new("drop-folder");
             let (a, b) = (window.file("a.txt", b"a"), window.file("b.txt", b"b"));
             window.drop_at(ALPHA, &[a.clone(), b.clone()]);
-            assert_eq!(std::fs::read(window.root.join("alpha/a.txt")).unwrap(), b"a");
-            assert_eq!(std::fs::read(window.root.join("alpha/b.txt")).unwrap(), b"b");
-            assert!(a.is_file() && b.is_file(), "the originals stay where they were");
+            assert_eq!(
+                std::fs::read(window.root.join("alpha/a.txt")).unwrap(),
+                b"a"
+            );
+            assert_eq!(
+                std::fs::read(window.root.join("alpha/b.txt")).unwrap(),
+                b"b"
+            );
+            assert!(
+                a.is_file() && b.is_file(),
+                "the originals stay where they were"
+            );
             assert!(window.tabs().is_empty(), "copying is not opening");
             assert!(!window.root.join("a.txt").exists());
         }
@@ -490,9 +543,22 @@ mod tests {
             std::fs::write(window.root.join("alpha/a.txt"), "mine").unwrap();
             let file = window.file("a.txt", b"theirs");
             window.drop_at(ALPHA, &[file]);
-            assert_eq!(std::fs::read_to_string(window.root.join("alpha/a.txt")).unwrap(), "mine");
-            assert_eq!(std::fs::read_to_string(window.root.join("alpha/a copy.txt")).unwrap(), "theirs");
-            assert!(window.said().iter().any(|m| m.contains("Copied")), "{:?}", window.said());
+            assert_eq!(
+                std::fs::read_to_string(window.root.join("alpha/a.txt")).unwrap(),
+                "mine"
+            );
+            assert_eq!(
+                std::fs::read_to_string(window.root.join("alpha/a copy.txt")).unwrap(),
+                "theirs"
+            );
+            assert!(
+                window
+                    .said()
+                    .iter()
+                    .any(|m| m.contains("Copied")),
+                "{:?}",
+                window.said()
+            );
         }
 
         #[test]
@@ -502,18 +568,34 @@ mod tests {
             std::fs::create_dir_all(folder.join("deep")).unwrap();
             std::fs::write(folder.join("deep/x.txt"), "x").unwrap();
             window.drop_at(BETA, &[folder]);
-            assert_eq!(std::fs::read_to_string(window.root.join("beta/assets/deep/x.txt")).unwrap(), "x");
+            assert_eq!(
+                std::fs::read_to_string(window.root.join("beta/assets/deep/x.txt")).unwrap(),
+                "x"
+            );
         }
 
         #[test]
         fn files_dropped_on_the_editor_are_opened_where_they_are_and_not_copied() {
             let mut window = Window::new("drop-editor");
-            let (text, picture) = (window.file("notes.txt", b"hello"), window.file("logo.png", &[0x89, b'P', b'N', b'G', 1, 2]));
+            let (text, picture) = (
+                window.file("notes.txt", b"hello"),
+                window.file("logo.png", &[0x89, b'P', b'N', b'G', 1, 2]),
+            );
             window.drop_at(EDITOR, &[text.clone(), picture.clone()]);
             let tabs = window.tabs();
             assert!(tabs.contains(&text) && tabs.contains(&picture), "{tabs:?}");
-            assert!(window.store.read().documents.iter().any(|d| d.path == picture && d.is_image()));
-            assert!(!window.root.join("notes.txt").exists(), "opening is not copying");
+            assert!(
+                window
+                    .store
+                    .read()
+                    .documents
+                    .iter()
+                    .any(|d| d.path == picture && d.is_image())
+            );
+            assert!(
+                !window.root.join("notes.txt").exists(),
+                "opening is not copying"
+            );
         }
 
         #[test]
@@ -522,7 +604,14 @@ mod tests {
             let binary = window.file("blob.bin", &[0xff, 0xfe, 0x00]);
             window.drop_at(EDITOR, &[binary]);
             assert!(window.tabs().is_empty());
-            assert!(window.said().iter().any(|m| m.contains("blob.bin")), "{:?}", window.said());
+            assert!(
+                window
+                    .said()
+                    .iter()
+                    .any(|m| m.contains("blob.bin")),
+                "{:?}",
+                window.said()
+            );
             assert!(!window.root.join("blob.bin").exists());
         }
 
@@ -542,7 +631,10 @@ mod tests {
         assert!(Accept::Sources.takes(Path::new("/a/main.rs")));
         assert!(!Accept::Sources.takes(&image));
         assert!(Accept::Any.takes(&text) && Accept::Any.takes(&image));
-        assert!(!Accept::Any.takes(scratch.0.as_path()), "a folder is not a file");
+        assert!(
+            !Accept::Any.takes(scratch.0.as_path()),
+            "a folder is not a file"
+        );
         assert!(!Accept::Any.takes(&scratch.0.join("missing.txt")));
     }
 }

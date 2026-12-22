@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use aimer::animation::{AnimationController, FadeTransition, SlideTransition, curves};
-use aimer::{BuildContext, Color, SizedBox, Stack, State, StateView, StatefulWidget, Widget};
 use aimer::svg::StaticSvg;
+use aimer::{BuildContext, Color, SizedBox, Stack, State, StateView, StatefulWidget, Widget};
 
 use crate::components::icon::icon;
 
@@ -154,13 +154,25 @@ mod tests {
         shown.adopt_config_from(state(true));
         assert!(shown.is_swapped);
         assert!(shown.coming.is_animating() && shown.going.is_animating());
-        assert_eq!(shown.coming.status(), aimer::animation::AnimationStatus::Forward);
-        assert_eq!(shown.going.status(), aimer::animation::AnimationStatus::Reverse);
+        assert_eq!(
+            shown.coming.status(),
+            aimer::animation::AnimationStatus::Forward
+        );
+        assert_eq!(
+            shown.going.status(),
+            aimer::animation::AnimationStatus::Reverse
+        );
 
         shown.adopt_config_from(state(false));
         assert!(!shown.is_swapped);
-        assert_eq!(shown.coming.status(), aimer::animation::AnimationStatus::Reverse);
-        assert_eq!(shown.going.status(), aimer::animation::AnimationStatus::Forward);
+        assert_eq!(
+            shown.coming.status(),
+            aimer::animation::AnimationStatus::Reverse
+        );
+        assert_eq!(
+            shown.going.status(),
+            aimer::animation::AnimationStatus::Forward
+        );
     }
 
     #[test]

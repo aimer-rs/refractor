@@ -15,15 +15,17 @@ use aimer::console::cursor::{CursorIcon, set_cursor};
 use aimer::decoration::BoxDecoration;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
-use aimer::style::{BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, TextAlign, Theme};
-use aimer::time::{Duration, Instant};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Positioned, ProviderContext, ProviderHandle,
-    Row, SizedBox, Stack, State as WidgetState, StateUpdater, StateView, StatefulWidget, StatelessWidget, Venus, Widget,
-    ZeroSizedBox,
+use aimer::style::{
+    BorderSlice, BorderStyle, BoxBorder, FontWeight, LayoutSpacing, TextAlign, Theme,
 };
 use aimer::svg::StaticSvg;
 use aimer::text::Text;
+use aimer::time::{Duration, Instant};
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Icons, Key, Positioned,
+    ProviderContext, ProviderHandle, Row, SizedBox, Stack, State as WidgetState, StateUpdater,
+    StateView, StatefulWidget, StatelessWidget, Venus, Widget, ZeroSizedBox,
+};
 use refractor_lsp::{Status, Summary};
 use refractor_workspace::workspace::{
     FILE_ACTIVITY_DURATION, FileActivity, FileActivityKind, Workspace, reload_manifest_workspace,
@@ -914,7 +916,7 @@ fn part(segment: Segment, theme: &CodeTheme) -> AnyWidget {
             .children([
                 icon_stroked(glyph, ICON, color, 2.0).boxed(),
                 Text::new(count.to_string())
-                    .text_align(TextAlign::MidLeft )
+                    .text_align(TextAlign::MidLeft)
                     .text_style(
                         fonts::ui()
                             .font_size(13)

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use refractor_search::Pattern;
 use refractor_base::settings::Settings;
+use refractor_search::Pattern;
 
 /// Maximum number of recent workspaces remembered across launches.
 pub const MAX_RECENT_WORKSPACES: usize = 30;
@@ -100,8 +100,9 @@ impl RecentWorkspaces {
         let target = normalized.to_string_lossy();
         let raw = root.to_string_lossy();
         let before = self.paths.len();
-        self.paths
-            .retain(|existing| existing.as_str() != target.as_ref() && existing.as_str() != raw.as_ref());
+        self.paths.retain(|existing| {
+            existing.as_str() != target.as_ref() && existing.as_str() != raw.as_ref()
+        });
         self.paths.len() != before
     }
 

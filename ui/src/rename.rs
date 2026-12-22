@@ -4,9 +4,9 @@
 //! This is only the state of the question and the rules for an answer; the widget that draws it is the card of the editor, and the asking of
 //! the language server is the pane's, which has it.
 
+use aimer::time::Duration;
 use std::cell::RefCell;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::input::TextEditingController;
 use aimer::input::input::FieldSpot;

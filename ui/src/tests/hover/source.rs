@@ -5,9 +5,9 @@ use aimer::input::TextEditingController;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::problem_lines::LineColors;
 use refractor_lsp::Weight;
 use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
-use crate::problem_lines::LineColors;
 
 const FILE: &str = "/project/src/main.rs";
 const TEXT: &str = "fn main() {\n    let x: Rc<u8> = make();\n}\n";
@@ -296,22 +296,41 @@ const FN_CARD: &str = "```rust\nfn\n```\n\nDeclares a function.\n\n```rust\nfn m
 
 /// The same rig, with `fn` (bytes 0 to 2) and `Rc` of the second line (bytes 23 to 25) told to be keywords, as the editor tells.
 fn with_keywords(rig: Rig) -> Rig {
-    let Rig { venus, fake, source, controller, lines, shown } = rig;
+    let Rig {
+        venus,
+        fake,
+        source,
+        controller,
+        lines,
+        shown,
+    } = rig;
     let source = source.keywords(Rc::new(|at| match at {
         0..2 | 23..25 => Some(FN_CARD),
         _ => None,
     }));
-    Rig { venus, fake, source, controller, lines, shown }
+    Rig {
+        venus,
+        fake,
+        source,
+        controller,
+        lines,
+        shown,
+    }
 }
 
 #[test]
 fn a_keyword_has_its_own_words_at_once_and_the_server_is_not_asked() {
     let rig = with_keywords(rig(false));
     rig.ask(0..2);
-    let card = rig.last().expect("shown, with no answer waited for");
+    let card = rig
+        .last()
+        .expect("shown, with no answer waited for");
     assert_eq!(card.markdown, FN_CARD);
     assert!(card.problems.is_empty() && card.fixes.is_empty());
-    assert!(requests_of(&rig).is_empty(), "nothing was asked of the server");
+    assert!(
+        requests_of(&rig).is_empty(),
+        "nothing was asked of the server"
+    );
     assert_eq!(rig.shown.borrow().len(), 1, "the card is told once");
 }
 
@@ -334,11 +353,24 @@ fn a_name_that_is_not_a_keyword_is_still_asked_of_the_server() {
 fn a_keyword_with_a_problem_on_it_is_a_problem_with_the_words_of_the_server() {
     let rig = with_keywords(rig(true));
     rig.ask(23..25);
-    let card = rig.last().expect("the problem is shown at once");
+    let card = rig
+        .last()
+        .expect("the problem is shown at once");
     assert_eq!(card.problems.len(), 1, "the problem is what is shown");
-    assert!(card.markdown.is_empty(), "the card of the keyword is not put in its place");
-    let kinds: Vec<String> = requests_of(&rig).into_iter().map(|(method, ..)| method).collect();
-    assert!(kinds.iter().any(|kind| kind == "textDocument/hover"), "{kinds:?}");
+    assert!(
+        card.markdown.is_empty(),
+        "the card of the keyword is not put in its place"
+    );
+    let kinds: Vec<String> = requests_of(&rig)
+        .into_iter()
+        .map(|(method, ..)| method)
+        .collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|kind| kind == "textDocument/hover"),
+        "{kinds:?}"
+    );
 }
 
 #[test]

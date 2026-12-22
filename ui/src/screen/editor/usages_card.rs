@@ -3,15 +3,15 @@ use crate::components::popup::{Anchor, Popup};
 use crate::fonts;
 use crate::theme::CodeTheme;
 use crate::usages::{Heading, UsageEntry, UsageList, Usages};
-use refractor_workspace::workspace::Workspace;
 use aimer::share::ShareRef;
 use aimer::style::{LayoutSpacing, TextOverflow, TextStyle, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, NumberExt, Positioned, ProviderContext,
-    ProviderHandle, Row as Line, Scrollable, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d,
-    Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Expanded, NumberExt, Positioned,
+    ProviderContext, ProviderHandle, Row as Line, Scrollable, SizedBox, Stack, State, StateUpdater,
+    StateView, StatefulWidget, Vec2d, Widget, ZeroSizedBox,
+};
+use refractor_workspace::workspace::Workspace;
 use std::rc::Rc;
 
 /// How wide the card is, and how tall at most: what is longer is scrolled in it. It is tall enough for the twenty places or so that a
@@ -264,10 +264,10 @@ fn reveal_offset(index: usize, offset: f32, viewport: f32, row: f32) -> Option<f
 #[cfg(test)]
 mod tests {
     use super::*;
-    use refractor_lsp::{Place, Position};
     use crate::usages::UsageRow;
     use aimer::input::input::FieldSpot;
     use aimer::share::{ShareRef, Shared};
+    use refractor_lsp::{Place, Position};
     use std::path::PathBuf;
 
     fn list(rows_per_file: &[usize], omitted: usize) -> UsageList {

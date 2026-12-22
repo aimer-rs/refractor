@@ -3,16 +3,16 @@
 //! Mirrors `RenamePrompt`: this module owns only the prompt's state and redraw notifications; the widget that draws
 //! the floating card lives under `screen::editor::tree_prompt_card`.
 
+use aimer::time::Duration;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::input::TextEditingController;
 use aimer::{FocusNode, Venus};
 
-use refractor_base::redraw::Redraw;
 use crate::tree_ops::rename_selection;
+use refractor_base::redraw::Redraw;
 
 /// Which operation the open file-tree prompt is asking about.
 #[derive(Clone, Debug, PartialEq, Eq)]

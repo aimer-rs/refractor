@@ -353,7 +353,12 @@ mod tests {
 
         let text = output.with_terminal(|term| {
             term.visible_row(0)
-                .map(|row| row.cells().iter().map(|c| c.c).collect::<String>())
+                .map(|row| {
+                    row.cells()
+                        .iter()
+                        .map(|c| c.c)
+                        .collect::<String>()
+                })
                 .unwrap_or_default()
         });
         assert!(text.contains("Checking ureq"), "got: {text:?}");

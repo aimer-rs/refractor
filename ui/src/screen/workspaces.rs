@@ -19,21 +19,21 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, FontWeight, LayoutSpacing,
     TextAlign, TextOverflow, Theme,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded, FocusNode, Icons,
-    ProviderContext, ProviderHandle, Row, Scrollable, Shortcuts, SizedBox, State, StateUpdater, StateView, StatefulWidget, Venus, Widget,
-    ZeroSizedBox,
-};
 use aimer::svg::StaticSvg;
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Dimension, Expanded,
+    FocusNode, Icons, ProviderContext, ProviderHandle, Row, Scrollable, Shortcuts, SizedBox, State,
+    StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox,
+};
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::fonts;
 use crate::theme::CodeTheme;
 use refractor_base::settings::Settings;
-use refractor_workspace::recent_workspaces::{RecentWorkspace, RecentWorkspaces};
 use refractor_workspace::open_workspaces::OpenWorkspaces;
+use refractor_workspace::recent_workspaces::{RecentWorkspace, RecentWorkspaces};
 use refractor_workspace::workspace::{Workspace, notifier};
 
 /// Welcome screen displaying quick actions and recently opened workspaces.
@@ -591,8 +591,7 @@ impl State<WorkspaceRow> for WorkspaceRowState {
                                 SizedBox::new()
                                     .width(Dimension::Percent(100.0))
                                     .child(
-                                        Text::new(this.name.clone())
-                                        .text_style(
+                                        Text::new(this.name.clone()).text_style(
                                             fonts::ui()
                                                 .font_size(12)
                                                 .font_weight(FontWeight::Bold)

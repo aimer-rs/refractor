@@ -4,7 +4,6 @@
 use crate::components::pad::pad;
 use crate::fonts;
 use crate::hover::{Card, Fix, HoverCell, Problem};
-use refractor_lsp::Weight;
 use crate::theme::CodeTheme;
 use aimer::console::info;
 use aimer::decoration::Decoration;
@@ -13,11 +12,12 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, LayoutSpacing, TextDecoration,
     TextDecorationLine, TextDecorationStyle, TextOverflow, TextStyle,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, JustifyContent, NumberExt, Row, SizedBox,
-    Widget, ZeroSizedBox, list,
-};
 use aimer::text::{RichText, SpanStyle, Text, TextSpan};
+use aimer::{
+    AnyWidget, BoxAlignment, Color, Column, Container, Dimension, Expanded, JustifyContent,
+    NumberExt, Row, SizedBox, Widget, ZeroSizedBox, list,
+};
+use refractor_lsp::Weight;
 use std::rc::Rc;
 
 /// What is pressed to do the first fix, and to see the others, as an editor writes them.

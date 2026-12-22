@@ -216,10 +216,7 @@ fn stepping_through_the_tabs_goes_round_the_ends() {
 fn the_tabs_have_titles_and_the_first_is_all() {
     assert_eq!(Tab::ALL[0], Tab::All);
     let titles: Vec<_> = Tab::ALL.iter().map(|tab| tab.title()).collect();
-    assert_eq!(
-        titles,
-        ["All", "Types", "Files", "Symbols", "Text"]
-    );
+    assert_eq!(titles, ["All", "Types", "Files", "Symbols", "Text"]);
     assert!(Tab::All.wants_text() && Tab::Text.wants_text() && !Tab::Files.wants_text());
     assert!(Tab::All.wants_symbols() && Tab::Types.wants_symbols() && Tab::Symbols.wants_symbols());
     assert!(!Tab::Files.wants_symbols());

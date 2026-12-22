@@ -10,8 +10,10 @@ use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{BorderRadius, LayoutSpacing, Theme};
-use aimer::{BoxAlignment, BuildContext, Container, Key, Row, State, StateView, StatefulWidget, Widget};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Container, Key, Row, State, StateView, StatefulWidget, Widget,
+};
 use std::rc::Rc;
 
 /// What a crumb says besides its text: the picture of a file, or the badge of the kind of an item.

@@ -149,7 +149,8 @@ impl OpenWorkspaces {
     fn insert(&mut self, root: PathBuf, store: ProviderStore<Workspace>) {
         let id = self.next_id;
         self.next_id += 1;
-        self.open.insert(root.clone(), Open { id, store });
+        self.open
+            .insert(root.clone(), Open { id, store });
         self.recent.insert(0, root.clone());
         self.show(&root);
     }
@@ -187,11 +188,7 @@ impl OpenWorkspaces {
 
     /// Takes `store`, the workspace of the folder `root` which is not open yet, and shows it. [`Self::open`] is how a
     /// folder is opened; this is for a workspace that was made already.
-    pub fn adopt(
-        registry: &ProviderHandle<Self>,
-        root: PathBuf,
-        store: ProviderStore<Workspace>,
-    ) {
+    pub fn adopt(registry: &ProviderHandle<Self>, root: PathBuf, store: ProviderStore<Workspace>) {
         Self::leave_shown(registry);
         registry.update(|open| open.insert(root, store));
     }
@@ -199,7 +196,10 @@ impl OpenWorkspaces {
     /// Opens `root` in the place of what is shown, for the folder that the app was started with arriving after the
     /// window chose one. What was shown stays open if it has something that is not saved.
     pub fn replace_shown(registry: &ProviderHandle<Self>, settings: &Settings, root: PathBuf) {
-        let before = registry.read().shown_root().map(Path::to_path_buf);
+        let before = registry
+            .read()
+            .shown_root()
+            .map(Path::to_path_buf);
         if Self::open(registry, settings, root).is_none() {
             return;
         }

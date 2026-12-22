@@ -159,7 +159,10 @@ fn is_executable_file(path: &Path) -> bool {
         return false;
     }
     matches!(
-        path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
         Some("exe" | "cmd" | "bat" | "com")
     )
 }
@@ -278,7 +281,9 @@ pub fn parse_clap_subcommands(output: &str) -> Vec<(String, String)> {
         };
         let clean = name.trim_end_matches(',');
         if !clean.is_empty()
-            && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            && clean
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             && seen.insert(clean.to_owned())
         {
             out.push((clean.to_owned(), desc.to_owned()));
@@ -395,7 +400,9 @@ pub fn complete_at(query: &str, caret: usize, hints: &Hints, root: &Path) -> Vec
             order += 1;
         }
     } else {
-        let said = hints.shell.filter(|offered| !offered.is_empty());
+        let said = hints
+            .shell
+            .filter(|offered| !offered.is_empty());
         if let Some(offered) = said {
             for (rank, candidate) in offered.iter().enumerate().take(MAX_RESULTS) {
                 let inserted = shell_complete::insertion(&candidate.value, &word);
@@ -408,7 +415,9 @@ pub fn complete_at(query: &str, caret: usize, hints: &Hints, root: &Path) -> Vec
                 } else {
                     typed
                         .matches(&candidate.value)
-                        .map(|found| shell_complete::shift_ranges(&found.ranges, &inserted, word.start))
+                        .map(|found| {
+                            shell_complete::shift_ranges(&found.ranges, &inserted, word.start)
+                        })
                         .unwrap_or_default()
                 };
                 let is_folder = candidate.value.ends_with('/');
@@ -422,7 +431,11 @@ pub fn complete_at(query: &str, caret: usize, hints: &Hints, root: &Path) -> Vec
                     100 - rank.min(99) as i32,
                     order,
                     CommandEntry {
-                        icon: if is_folder { CommandIcon::Folder } else { classify_icon(&command) },
+                        icon: if is_folder {
+                            CommandIcon::Folder
+                        } else {
+                            classify_icon(&command)
+                        },
                         command,
                         detail,
                         kind: CommandKind::Argument,
@@ -439,7 +452,10 @@ pub fn complete_at(query: &str, caret: usize, hints: &Hints, root: &Path) -> Vec
             let key = shell_complete::help_path(&word.before).join(" ");
             if let Some(items) = hints.help.get(&key) {
                 let wants_flag = word.text.starts_with('-');
-                for (name, description) in items.iter().filter(|(name, _)| name.starts_with('-') == wants_flag) {
+                for (name, description) in items
+                    .iter()
+                    .filter(|(name, _)| name.starts_with('-') == wants_flag)
+                {
                     // Written as it is: a name of the list may be two words (`run build`), which are not one to be escaped.
                     let (command, caret_after) = splice(query, &word, caret, name);
                     if !seen.insert(command.clone()) {
@@ -555,8 +571,15 @@ fn complete_path_word(query: &str, caret: usize, word: &Word, root: &Path) -> Ve
         if !show_hidden && name.starts_with('.') {
             continue;
         }
-        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        let display_name = if is_dir { format!("{name}/") } else { name.clone() };
+        let is_dir = entry
+            .file_type()
+            .map(|t| t.is_dir())
+            .unwrap_or(false);
+        let display_name = if is_dir {
+            format!("{name}/")
+        } else {
+            name.clone()
+        };
         let value = format!("{given}{dir_prefix}{display_name}");
 
         let (score, ranges) = match &pattern {
@@ -618,7 +641,12 @@ pub fn complete_command(
     subcommands: &HashMap<String, Vec<(String, String)>>,
     root: &Path,
 ) -> Vec<CommandEntry> {
-    let hints = Hints { recent, executables, help: subcommands, shell: None };
+    let hints = Hints {
+        recent,
+        executables,
+        help: subcommands,
+        shell: None,
+    };
     complete_at(query, query.len(), &hints, root)
 }
 
@@ -640,12 +668,18 @@ Installed Commands:
             vec![
                 ("build".into(), "Compile the current package".into()),
                 ("nextest".into(), "A next-generation test runner".into()),
-                ("test".into(), "Execute all unit and integration tests".into()),
+                (
+                    "test".into(),
+                    "Execute all unit and integration tests".into()
+                ),
             ]
         );
 
         let git_out = "add\nbranch\ncommit\nstatus\nstatus\n";
-        assert_eq!(parse_git_commands(git_out), vec!["add", "branch", "commit", "status"]);
+        assert_eq!(
+            parse_git_commands(git_out),
+            vec!["add", "branch", "commit", "status"]
+        );
 
         let clap_out = "\
 Aimer CLI
@@ -695,18 +729,37 @@ Options:
 
         // First token completes from $PATH executables + recent.
         let first = complete_command("ca", &recent, &exes, &subs, &scratch.0);
-        assert!(first.iter().any(|e| e.command == "cargo" && e.kind == CommandKind::Executable));
-        assert!(first.iter().any(|e| e.command == "cat" && e.kind == CommandKind::Executable));
+        assert!(
+            first
+                .iter()
+                .any(|e| e.command == "cargo" && e.kind == CommandKind::Executable)
+        );
+        assert!(
+            first
+                .iter()
+                .any(|e| e.command == "cat" && e.kind == CommandKind::Executable)
+        );
 
         // Second token completes real subcommands for `cargo`.
         let sub = complete_command("cargo t", &recent, &exes, &subs, &scratch.0);
-        assert!(sub.iter().any(|e| e.command == "cargo test" && e.kind == CommandKind::Subcommand));
+        assert!(
+            sub.iter()
+                .any(|e| e.command == "cargo test" && e.kind == CommandKind::Subcommand)
+        );
 
         // Path completion resolves real files and folders in the workspace.
         let paths = complete_command("cat sr", &recent, &exes, &subs, &scratch.0);
-        assert!(paths.iter().any(|e| e.command == "cat src/" && e.icon == CommandIcon::Folder));
+        assert!(
+            paths
+                .iter()
+                .any(|e| e.command == "cat src/" && e.icon == CommandIcon::Folder)
+        );
         let nested = complete_command("cat src/ma", &recent, &exes, &subs, &scratch.0);
-        assert!(nested.iter().any(|e| e.command == "cat src/main.rs" && e.icon == CommandIcon::File));
+        assert!(
+            nested
+                .iter()
+                .any(|e| e.command == "cat src/main.rs" && e.icon == CommandIcon::File)
+        );
     }
 
     fn hints<'a>(
@@ -715,13 +768,21 @@ Options:
         help: &'a HashMap<String, Vec<(String, String)>>,
         shell: Option<&'a [Candidate]>,
     ) -> Hints<'a> {
-        Hints { recent, executables: exes, help, shell }
+        Hints {
+            recent,
+            executables: exes,
+            help,
+            shell,
+        }
     }
 
     fn offered(values: &[(&str, &str)]) -> Vec<Candidate> {
         values
             .iter()
-            .map(|(value, description)| Candidate { value: (*value).into(), description: (*description).into() })
+            .map(|(value, description)| Candidate {
+                value: (*value).into(),
+                description: (*description).into(),
+            })
             .collect()
     }
 
@@ -732,16 +793,32 @@ Options:
         let shell = offered(&[("--release", "Build in release mode"), ("--release-x", "")]);
         let query = "cargo build --rel --verbose";
         let caret = "cargo build --rel".len();
-        let found = complete_at(query, caret, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        let found = complete_at(
+            query,
+            caret,
+            &hints(&[], &[], &help, Some(&shell)),
+            &scratch.0,
+        );
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].command, "cargo build --release --verbose");
-        assert_eq!(found[0].caret, "cargo build --release".len(), "the caret is after the word, before what followed it");
+        assert_eq!(
+            found[0].caret,
+            "cargo build --release".len(),
+            "the caret is after the word, before what followed it"
+        );
         assert_eq!(found[0].detail, "Build in release mode");
         assert_eq!(found[0].kind, CommandKind::Argument);
         assert!(found[0].space);
-        assert_eq!(found[0].matched, vec![12..17], "the letters typed are the ones matched");
+        assert_eq!(
+            found[0].matched,
+            vec![12..17],
+            "the letters typed are the ones matched"
+        );
         assert_eq!(found[1].command, "cargo build --release-x --verbose");
-        assert_eq!(found[1].detail, "Argument", "a candidate with nothing said of it is an argument");
+        assert_eq!(
+            found[1].detail, "Argument",
+            "a candidate with nothing said of it is an argument"
+        );
     }
 
     #[test]
@@ -750,9 +827,21 @@ Options:
         let help = HashMap::new();
         let shell = offered(&[("zeta", ""), ("alpha", ""), ("mid", "")]);
         let recent = vec!["git switch alpha".to_owned()];
-        let found = complete_at("git switch ", 11, &hints(&recent, &[], &help, Some(&shell)), &scratch.0);
-        let commands: Vec<&str> = found.iter().map(|e| e.command.as_str()).collect();
-        assert_eq!(commands, ["git switch alpha", "git switch zeta", "git switch mid"], "recent first, and no row twice");
+        let found = complete_at(
+            "git switch ",
+            11,
+            &hints(&recent, &[], &help, Some(&shell)),
+            &scratch.0,
+        );
+        let commands: Vec<&str> = found
+            .iter()
+            .map(|e| e.command.as_str())
+            .collect();
+        assert_eq!(
+            commands,
+            ["git switch alpha", "git switch zeta", "git switch mid"],
+            "recent first, and no row twice"
+        );
         assert_eq!(found[0].kind, CommandKind::Recent);
     }
 
@@ -761,15 +850,31 @@ Options:
         let scratch = Scratch::new("run-anything-shell-escape");
         let help = HashMap::new();
         let shell = offered(&[("my dir/", ""), ("it's.txt", "")]);
-        let found = complete_at("ls my", 5, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        let found = complete_at(
+            "ls my",
+            5,
+            &hints(&[], &[], &help, Some(&shell)),
+            &scratch.0,
+        );
         assert_eq!(found[0].command, r"ls my\ dir/");
         assert_eq!(found[0].caret, r"ls my\ dir/".len());
-        assert!(!found[0].space, "a folder is followed by more of the path, not a space");
+        assert!(
+            !found[0].space,
+            "a folder is followed by more of the path, not a space"
+        );
         assert_eq!(found[0].icon, CommandIcon::Folder);
         assert_eq!(found[0].matched, vec![3..5], "my");
         assert_eq!(found[1].command, r"ls it\'s.txt");
-        let found = complete_at(r#"ls "my"#, 7, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
-        assert_eq!(found[0].command, r#"ls "my dir/"#, "in a quote it stays in the quote");
+        let found = complete_at(
+            r#"ls "my"#,
+            7,
+            &hints(&[], &[], &help, Some(&shell)),
+            &scratch.0,
+        );
+        assert_eq!(
+            found[0].command, r#"ls "my dir/"#,
+            "in a quote it stays in the quote"
+        );
     }
 
     #[test]
@@ -777,21 +882,45 @@ Options:
         let scratch = Scratch::new("run-anything-shell-eq");
         let help = HashMap::new();
         let shell = offered(&[("--manifest-path=", "Path to Cargo.toml")]);
-        let found = complete_at("cargo build --man", 17, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
+        let found = complete_at(
+            "cargo build --man",
+            17,
+            &hints(&[], &[], &help, Some(&shell)),
+            &scratch.0,
+        );
         assert!(!found[0].space);
     }
 
     #[test]
-    fn what_the_shell_has_said_stands_in_for_the_files_and_what_it_has_not_said_is_filled_from_the_disk() {
+    fn what_the_shell_has_said_stands_in_for_the_files_and_what_it_has_not_said_is_filled_from_the_disk()
+     {
         let scratch = Scratch::new("run-anything-shell-fallback");
         scratch.file("src/main.rs", "");
         let help = HashMap::new();
         let shell = offered(&[("other", "")]);
-        let found = complete_at("cat sr", 6, &hints(&[], &[], &help, Some(&shell)), &scratch.0);
-        assert!(found.iter().all(|e| e.kind != CommandKind::Path), "the shell is asked for files too: {found:?}");
+        let found = complete_at(
+            "cat sr",
+            6,
+            &hints(&[], &[], &help, Some(&shell)),
+            &scratch.0,
+        );
+        assert!(
+            found
+                .iter()
+                .all(|e| e.kind != CommandKind::Path),
+            "the shell is asked for files too: {found:?}"
+        );
         let none: Vec<Candidate> = Vec::new();
-        let found = complete_at("cat sr", 6, &hints(&[], &[], &help, Some(&none)), &scratch.0);
-        assert!(found.iter().any(|e| e.command == "cat src/"), "a shell with nothing to say is no reason for nothing: {found:?}");
+        let found = complete_at(
+            "cat sr",
+            6,
+            &hints(&[], &[], &help, Some(&none)),
+            &scratch.0,
+        );
+        assert!(
+            found.iter().any(|e| e.command == "cat src/"),
+            "a shell with nothing to say is no reason for nothing: {found:?}"
+        );
         let found = complete_at("cat sr", 6, &hints(&[], &[], &help, None), &scratch.0);
         assert!(found.iter().any(|e| e.command == "cat src/"), "{found:?}");
     }
@@ -802,20 +931,65 @@ Options:
         let mut help = HashMap::new();
         help.insert(
             "cargo build".to_owned(),
-            vec![("--release".to_owned(), "Release".to_owned()), ("--target".to_owned(), "Target".to_owned()), ("extra".to_owned(), "x".to_owned())],
+            vec![
+                ("--release".to_owned(), "Release".to_owned()),
+                ("--target".to_owned(), "Target".to_owned()),
+                ("extra".to_owned(), "x".to_owned()),
+            ],
         );
-        help.insert("docker compose".to_owned(), vec![("up".to_owned(), "Start".to_owned()), ("down".to_owned(), "Stop".to_owned())]);
-        let found = complete_at("cargo build --re", 16, &hints(&[], &[], &help, None), &scratch.0);
+        help.insert(
+            "docker compose".to_owned(),
+            vec![
+                ("up".to_owned(), "Start".to_owned()),
+                ("down".to_owned(), "Stop".to_owned()),
+            ],
+        );
+        let found = complete_at(
+            "cargo build --re",
+            16,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
         assert_eq!(found[0].command, "cargo build --release");
         assert_eq!(found[0].kind, CommandKind::Subcommand);
-        assert!(found.iter().all(|e| !e.command.ends_with("extra")), "a flag is typed, so no subcommand is offered");
-        let found = complete_at("cargo build ", 12, &hints(&[], &[], &help, None), &scratch.0);
-        assert!(found.iter().any(|e| e.command == "cargo build extra"));
-        assert!(found.iter().all(|e| !e.command.contains("--")), "no flag is offered until a dash is typed");
-        let found = complete_at("docker compose u", 16, &hints(&[], &[], &help, None), &scratch.0);
+        assert!(
+            found
+                .iter()
+                .all(|e| !e.command.ends_with("extra")),
+            "a flag is typed, so no subcommand is offered"
+        );
+        let found = complete_at(
+            "cargo build ",
+            12,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
+        assert!(
+            found
+                .iter()
+                .any(|e| e.command == "cargo build extra")
+        );
+        assert!(
+            found.iter().all(|e| !e.command.contains("--")),
+            "no flag is offered until a dash is typed"
+        );
+        let found = complete_at(
+            "docker compose u",
+            16,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
         assert_eq!(found[0].command, "docker compose up");
-        let found = complete_at("cargo build --release --ta", 26, &hints(&[], &[], &help, None), &scratch.0);
-        assert_eq!(found[0].command, "cargo build --release --target", "the flags before the word do not change what the command is");
+        let found = complete_at(
+            "cargo build --release --ta",
+            26,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
+        assert_eq!(
+            found[0].command, "cargo build --release --target",
+            "the flags before the word do not change what the command is"
+        );
     }
 
     #[test]
@@ -828,10 +1002,27 @@ Options:
         assert_eq!(found[0].caret, 5);
         assert_eq!(found[0].kind, CommandKind::Executable);
         assert!(found[0].space);
-        let found = complete_at("cargo build && gi", 17, &hints(&[], &exes, &help, None), &scratch.0);
-        assert_eq!(found[0].command, "cargo build && git", "after && the program is next");
-        let found = complete_at("cargo build | ca", 16, &hints(&[], &exes, &help, None), &scratch.0);
-        assert!(found.iter().any(|e| e.command == "cargo build | cargo"));
+        let found = complete_at(
+            "cargo build && gi",
+            17,
+            &hints(&[], &exes, &help, None),
+            &scratch.0,
+        );
+        assert_eq!(
+            found[0].command, "cargo build && git",
+            "after && the program is next"
+        );
+        let found = complete_at(
+            "cargo build | ca",
+            16,
+            &hints(&[], &exes, &help, None),
+            &scratch.0,
+        );
+        assert!(
+            found
+                .iter()
+                .any(|e| e.command == "cargo build | cargo")
+        );
     }
 
     #[test]
@@ -840,14 +1031,40 @@ Options:
         scratch.file("my dir/a b.txt", "");
         scratch.file("src/main.rs", "");
         let help = HashMap::new();
-        let found = complete_at("cargo build --manifest-path=sr", 30, &hints(&[], &[], &help, None), &scratch.0);
-        assert!(found.iter().any(|e| e.command == "cargo build --manifest-path=src/" && e.icon == CommandIcon::Folder), "{found:?}");
+        let found = complete_at(
+            "cargo build --manifest-path=sr",
+            30,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
+        assert!(
+            found
+                .iter()
+                .any(|e| e.command == "cargo build --manifest-path=src/"
+                    && e.icon == CommandIcon::Folder),
+            "{found:?}"
+        );
         let found = complete_at("ls my", 5, &hints(&[], &[], &help, None), &scratch.0);
         assert_eq!(found[0].command, r"ls my\ dir/");
-        let found = complete_at(r"ls my\ dir/a", 13, &hints(&[], &[], &help, None), &scratch.0);
+        let found = complete_at(
+            r"ls my\ dir/a",
+            13,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
         assert_eq!(found[0].command, r"ls my\ dir/a\ b.txt");
-        let found = complete_at("cargo build --rel", 17, &hints(&[], &[], &help, None), &scratch.0);
-        assert!(found.iter().all(|e| e.kind != CommandKind::Path), "a flag is not a path");
+        let found = complete_at(
+            "cargo build --rel",
+            17,
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
+        assert!(
+            found
+                .iter()
+                .all(|e| e.kind != CommandKind::Path),
+            "a flag is not a path"
+        );
     }
 
     #[test]
@@ -855,8 +1072,18 @@ Options:
         let scratch = Scratch::new("run-anything-caret");
         scratch.file("日本語.txt", "");
         let help = HashMap::new();
-        let found = complete_at("cat 日", "cat 日".len(), &hints(&[], &[], &help, None), &scratch.0);
-        assert!(found.iter().any(|e| e.command == "cat 日本語.txt"), "{found:?}");
+        let found = complete_at(
+            "cat 日",
+            "cat 日".len(),
+            &hints(&[], &[], &help, None),
+            &scratch.0,
+        );
+        assert!(
+            found
+                .iter()
+                .any(|e| e.command == "cat 日本語.txt"),
+            "{found:?}"
+        );
         // A caret inside a letter is brought back to where the letter starts: the word is then empty, and what follows stays.
         let found = complete_at("cat 日", 6, &hints(&[], &[], &help, None), &scratch.0);
         assert!(found.iter().all(|e| e.command.ends_with('日')), "{found:?}");
@@ -871,6 +1098,9 @@ Options:
     #[test]
     fn scans_real_path_executables() {
         let exes = scan_path_executables();
-        assert!(!exes.is_empty(), "PATH should yield at least one executable");
+        assert!(
+            !exes.is_empty(),
+            "PATH should yield at least one executable"
+        );
     }
 }

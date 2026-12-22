@@ -4,17 +4,17 @@ use crate::components::popup::Popup;
 use crate::file_icons::file_icon;
 use crate::theme::CodeTheme;
 use crate::usages::{UsageRow, Usages};
-use refractor_workspace::workspace::{Workspace, notifier};
 use aimer::decoration::Decoration;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::share::ShareRef;
 use aimer::style::{BorderRadius, LayoutSpacing, TextAlign, TextOverflow};
-use aimer::{
-    BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, ProviderHandle, Row as Line, SizedBox, State,
-    StateUpdater, StateView, StatefulWidget, Widget,
-};
 use aimer::text::{RichText, Text, TextSpan};
+use aimer::{
+    BoxAlignment, BuildContext, Color, Container, Dimension, Expanded, ProviderHandle, Row as Line,
+    SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget,
+};
+use refractor_workspace::workspace::{Workspace, notifier};
 use std::rc::Rc;
 
 /// One place of the list of usages: the file, the line number and the line of code, as a button that goes there. The row that is chosen

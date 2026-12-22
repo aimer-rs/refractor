@@ -9,9 +9,12 @@
 use aimer::animation::{AnimatedPaint, AnimationController, PaintPresentation, curves};
 use aimer::canvas::Mat3;
 use aimer::decoration::BoxDecoration;
-use aimer::time::Duration;
 use aimer::provider::Observation;
-use aimer::{BuildContext, Color, Container, ProviderContext, ProviderHandle, SizedBox, State, StateView, StatefulWidget, Widget};
+use aimer::time::Duration;
+use aimer::{
+    BuildContext, Color, Container, ProviderContext, ProviderHandle, SizedBox, State, StateView,
+    StatefulWidget, Widget,
+};
 use refractor_workspace::workspace::Workspace;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -38,7 +41,11 @@ impl Glide {
     pub fn new(place: (f32, f32)) -> Self {
         let controller = AnimationController::new(SudokuSelection::GLIDE, curves::EASE_OUT);
         controller.set_value(1.0);
-        Self { from: Cell::new(place), to: Cell::new(place), controller }
+        Self {
+            from: Cell::new(place),
+            to: Cell::new(place),
+            controller,
+        }
     }
 
     /// The controller that is moving, which a widget draws by.
@@ -58,7 +65,10 @@ impl Glide {
 
     /// Where the box is on the line from `from` to `to`, `progress` of the way.
     pub fn between(from: (f32, f32), to: (f32, f32), progress: f32) -> (f32, f32) {
-        (from.0 + (to.0 - from.0) * progress, from.1 + (to.1 - from.1) * progress)
+        (
+            from.0 + (to.0 - from.0) * progress,
+            from.1 + (to.1 - from.1) * progress,
+        )
     }
 
     /// Where the box is now.
@@ -93,7 +103,6 @@ impl Glide {
     }
 }
 
-
 /// What the box shows: where it is, from the cells that the game selects, and whether it is shown at all. It is shared by the widget and
 /// by the observer of the game, which is how a move reaches the box without the widget being built again: a widget that is built again
 /// is a new element, and the board that the box is over, which is laid out with it, is laid out again with it.
@@ -105,7 +114,11 @@ pub struct Shown {
 
 impl Shown {
     pub fn new(offsets: [f32; 9]) -> Self {
-        Self { offsets: Cell::new(offsets), glide: Glide::new((0.0, 0.0)), selected: Cell::new(None) }
+        Self {
+            offsets: Cell::new(offsets),
+            glide: Glide::new((0.0, 0.0)),
+            selected: Cell::new(None),
+        }
     }
 
     pub fn glide(&self) -> &Glide {
@@ -152,7 +165,11 @@ impl SudokuSelection {
     pub const GLIDE: Duration = Duration::from_millis(120);
 
     pub fn new(offsets: [f32; 9], side: u32, color: Color) -> Self {
-        Self { offsets, side, color }
+        Self {
+            offsets,
+            side,
+            color,
+        }
     }
 }
 
@@ -166,7 +183,12 @@ struct SudokuSelectionState {
 
 impl State<SudokuSelection> for SudokuSelectionState {
     fn create(widget: SudokuSelection) -> Self {
-        Self { side: widget.side, color: widget.color, shown: Rc::new(Shown::new(widget.offsets)), observation: RefCell::new(None) }
+        Self {
+            side: widget.side,
+            color: widget.color,
+            shown: Rc::new(Shown::new(widget.offsets)),
+            observation: RefCell::new(None),
+        }
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -203,7 +225,12 @@ impl State<SudokuSelection> for SudokuSelectionState {
             .geometry_effect(move |progress, _size, _origin| {
                 let (x, y) = shown.glide().at(progress);
                 let opacity = if shown.visible() { 1.0 } else { 0.0 };
-                PaintPresentation { transform: Mat3::translate(x, y), opacity, corner_radius: 0.0, reveal: None }
+                PaintPresentation {
+                    transform: Mat3::translate(x, y),
+                    opacity,
+                    corner_radius: 0.0,
+                    reveal: None,
+                }
             })
             .notype()
     }
@@ -235,7 +262,8 @@ mod tests {
     }
 
     #[test]
-    fn a_new_target_starts_the_glide_from_where_the_box_is_and_a_target_that_is_the_same_does_nothing() {
+    fn a_new_target_starts_the_glide_from_where_the_box_is_and_a_target_that_is_the_same_does_nothing()
+     {
         let glide = Glide::new((0.0, 0.0));
         glide.retarget((100.0, 0.0));
         assert_eq!(glide.span(), ((0.0, 0.0), (100.0, 0.0)));
@@ -270,9 +298,16 @@ mod tests {
         assert!(!shown.visible());
         shown.show(Some(10)); // row 1, column 1
         assert!(shown.visible());
-        assert_eq!(shown.glide().span(), ((100.0, 100.0), (100.0, 100.0)), "it is put there");
+        assert_eq!(
+            shown.glide().span(),
+            ((100.0, 100.0), (100.0, 100.0)),
+            "it is put there"
+        );
         assert_eq!(shown.glide().position(), (100.0, 100.0));
-        assert!(shown.glide().controller().is_animating(), "so that the frame that shows it is asked for");
+        assert!(
+            shown.glide().controller().is_animating(),
+            "so that the frame that shows it is asked for"
+        );
     }
 
     #[test]
@@ -282,7 +317,11 @@ mod tests {
         shown.show(Some(11)); // the next column
         assert_eq!(shown.glide().span(), ((100.0, 100.0), (200.0, 100.0)));
         shown.show(Some(11));
-        assert_eq!(shown.glide().span(), ((100.0, 100.0), (200.0, 100.0)), "the same cell is no move");
+        assert_eq!(
+            shown.glide().span(),
+            ((100.0, 100.0), (200.0, 100.0)),
+            "the same cell is no move"
+        );
     }
 
     #[test]
@@ -291,7 +330,10 @@ mod tests {
         shown.show(Some(10));
         shown.show(None);
         assert!(!shown.visible());
-        assert!(shown.glide().controller().is_animating(), "so that the frame that hides it is asked for");
+        assert!(
+            shown.glide().controller().is_animating(),
+            "so that the frame that hides it is asked for"
+        );
         shown.show(Some(20)); // row 2, column 2
         assert!(shown.visible());
         assert_eq!(shown.glide().span(), ((200.0, 200.0), (200.0, 200.0)));

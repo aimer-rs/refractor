@@ -4,9 +4,9 @@
 //! and shown when the server has answered; it goes when the pointer has left both the name and the card, after a moment that lets
 //! the pointer travel from the one to the other, which is what lets what is in the card be scrolled and selected.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::input::HoverSpot;
@@ -208,7 +208,10 @@ impl Card {
         let merged = Self::merged(markdown);
         let lines: Vec<&str> = merged.lines().collect();
         // The block is the first thing of the card, and is closed; and there is something after it that is not already a rule.
-        let Some(start) = lines.iter().position(|line| !line.trim().is_empty()) else {
+        let Some(start) = lines
+            .iter()
+            .position(|line| !line.trim().is_empty())
+        else {
             return merged;
         };
         let Some((mark, length, _)) = Self::opening_of(lines[start]) else {
@@ -231,12 +234,18 @@ impl Card {
         if Self::is_rule(lines[next]) {
             return merged;
         }
-        format!("{}\n\n---\n\n{}", lines[..=end].join("\n"), lines[next..].join("\n"))
+        format!(
+            "{}\n\n---\n\n{}",
+            lines[..=end].join("\n"),
+            lines[next..].join("\n")
+        )
     }
 
     /// Whether `line` is a rule in markdown: three or more of one of `-`, `*` and `_`, and nothing else but spaces.
     fn is_rule(line: &str) -> bool {
-        let mut marks = line.chars().filter(|found| !found.is_whitespace());
+        let mut marks = line
+            .chars()
+            .filter(|found| !found.is_whitespace());
         match marks.next() {
             Some(mark @ ('-' | '*' | '_')) => {
                 let (count, others) = marks.fold((1, false), |(count, others), found| {

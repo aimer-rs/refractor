@@ -19,14 +19,27 @@ fn the_open_form_names_the_file_the_line_and_the_column() {
         Ok(place("/a.vue", 12, 5)),
         "in any order"
     );
-    assert_eq!(Place::from_url("refractor://open?file=/a.vue&col=7"), Ok(place("/a.vue", 1, 7)), "`col` is `column`");
+    assert_eq!(
+        Place::from_url("refractor://open?file=/a.vue&col=7"),
+        Ok(place("/a.vue", 1, 7)),
+        "`col` is `column`"
+    );
 }
 
 #[test]
 fn the_file_form_ends_in_the_line_and_the_column_as_the_links_of_other_editors_do() {
-    assert_eq!(Place::from_url("refractor://file/work/App.vue:12:5"), Ok(place("/work/App.vue", 12, 5)));
-    assert_eq!(Place::from_url("refractor://file/work/App.vue:12"), Ok(place("/work/App.vue", 12, 1)));
-    assert_eq!(Place::from_url("refractor://file/work/App.vue"), Ok(place("/work/App.vue", 1, 1)));
+    assert_eq!(
+        Place::from_url("refractor://file/work/App.vue:12:5"),
+        Ok(place("/work/App.vue", 12, 5))
+    );
+    assert_eq!(
+        Place::from_url("refractor://file/work/App.vue:12"),
+        Ok(place("/work/App.vue", 12, 1))
+    );
+    assert_eq!(
+        Place::from_url("refractor://file/work/App.vue"),
+        Ok(place("/work/App.vue", 1, 1))
+    );
     assert_eq!(
         Place::from_url("refractor://file/work/a:b.vue:3:4"),
         Ok(place("/work/a:b.vue", 3, 4)),
@@ -58,14 +71,26 @@ fn what_is_encoded_is_decoded_and_a_plus_is_a_plus() {
 
 #[test]
 fn a_fragment_is_not_part_of_the_place_and_the_scheme_may_be_in_any_case() {
-    assert_eq!(Place::from_url("REFRACTOR://open?file=/a.vue&line=3#top"), Ok(place("/a.vue", 3, 1)));
-    assert_eq!(Place::from_url("Refractor://file/a.vue:3#x"), Ok(place("/a.vue", 3, 1)));
+    assert_eq!(
+        Place::from_url("REFRACTOR://open?file=/a.vue&line=3#top"),
+        Ok(place("/a.vue", 3, 1))
+    );
+    assert_eq!(
+        Place::from_url("Refractor://file/a.vue:3#x"),
+        Ok(place("/a.vue", 3, 1))
+    );
 }
 
 #[test]
 fn a_line_or_a_column_of_zero_is_the_first() {
-    assert_eq!(Place::from_url("refractor://open?file=/a&line=0&column=0"), Ok(place("/a", 1, 1)));
-    assert_eq!(Place::from_url("refractor://file/a:0:0"), Ok(place("/a", 1, 1)));
+    assert_eq!(
+        Place::from_url("refractor://open?file=/a&line=0&column=0"),
+        Ok(place("/a", 1, 1))
+    );
+    assert_eq!(
+        Place::from_url("refractor://file/a:0:0"),
+        Ok(place("/a", 1, 1))
+    );
 }
 
 #[test]
@@ -76,17 +101,51 @@ fn what_is_not_a_place_says_why() {
     assert_eq!(bad("refractor://open?file="), Place::NO_FILE);
     assert_eq!(bad("refractor://file"), Place::NO_FILE);
     assert_eq!(bad("refractor://file/"), Place::NO_FILE);
-    assert_eq!(bad("refractor://open?file=src/App.vue"), Place::NOT_ABSOLUTE);
+    assert_eq!(
+        bad("refractor://open?file=src/App.vue"),
+        Place::NOT_ABSOLUTE
+    );
     assert_eq!(bad("refractor://open?file=./App.vue"), Place::NOT_ABSOLUTE);
-    assert_eq!(bad("refractor://open?file=/a.vue&line=x"), Place::NOT_A_NUMBER);
-    assert_eq!(bad("refractor://open?file=/a.vue&line=-1"), Place::NOT_A_NUMBER);
-    assert_eq!(bad("refractor://open?file=/a.vue&column="), Place::NOT_A_NUMBER);
-    assert_eq!(bad("refractor://open?file=/a.vue&line=99999999999999999999999"), Place::NOT_A_NUMBER);
-    assert_eq!(bad("refractor://open?file=/a%FF.vue"), Place::NOT_TEXT, "not UTF-8");
-    assert_eq!(bad("refractor://open?file=/a%2.vue"), Place::NOT_TEXT, "half of an escape");
-    assert_eq!(bad("refractor://open?file=/a%00.vue"), Place::NOT_TEXT, "a path has no NUL");
-    assert_eq!(bad("refractor://elsewhere?file=/a.vue"), Place::UNKNOWN_ACTION);
-    assert_eq!(bad("refractor:open?file=/a.vue"), Place::UNKNOWN_ACTION, "no authority");
+    assert_eq!(
+        bad("refractor://open?file=/a.vue&line=x"),
+        Place::NOT_A_NUMBER
+    );
+    assert_eq!(
+        bad("refractor://open?file=/a.vue&line=-1"),
+        Place::NOT_A_NUMBER
+    );
+    assert_eq!(
+        bad("refractor://open?file=/a.vue&column="),
+        Place::NOT_A_NUMBER
+    );
+    assert_eq!(
+        bad("refractor://open?file=/a.vue&line=99999999999999999999999"),
+        Place::NOT_A_NUMBER
+    );
+    assert_eq!(
+        bad("refractor://open?file=/a%FF.vue"),
+        Place::NOT_TEXT,
+        "not UTF-8"
+    );
+    assert_eq!(
+        bad("refractor://open?file=/a%2.vue"),
+        Place::NOT_TEXT,
+        "half of an escape"
+    );
+    assert_eq!(
+        bad("refractor://open?file=/a%00.vue"),
+        Place::NOT_TEXT,
+        "a path has no NUL"
+    );
+    assert_eq!(
+        bad("refractor://elsewhere?file=/a.vue"),
+        Place::UNKNOWN_ACTION
+    );
+    assert_eq!(
+        bad("refractor:open?file=/a.vue"),
+        Place::UNKNOWN_ACTION,
+        "no authority"
+    );
 }
 
 #[test]
@@ -95,7 +154,10 @@ fn only_the_links_of_the_app_are_its_own() {
     assert!(Place::is_link("Refractor://anything"));
     assert!(Place::is_link("refractor:"));
     assert!(!Place::is_link("refractors://open"));
-    assert!(Place::is_link("vscode://file/a"), "the links of other editors are read too");
+    assert!(
+        Place::is_link("vscode://file/a"),
+        "the links of other editors are read too"
+    );
     assert!(!Place::is_link("vscodes://file/a"));
     assert!(!Place::is_link("mailto:someone@example.com"));
     assert!(!Place::is_link("https://example.com/refractor://"));
@@ -111,7 +173,11 @@ fn the_column_counts_utf16_units_from_one_as_the_tools_that_make_the_link_do() {
     assert_eq!(at(2), 1, "before the second character");
     assert_eq!(at(3), 3);
     assert_eq!(at(4), 6, "before the one of two units");
-    assert_eq!(at(5), 6, "inside of its two units: before it, never in the middle of its bytes");
+    assert_eq!(
+        at(5),
+        6,
+        "inside of its two units: before it, never in the middle of its bytes"
+    );
     assert_eq!(at(6), 10);
     assert_eq!(at(7), line.len(), "after the last");
     assert_eq!(at(99), line.len(), "past the end is the end");
@@ -128,7 +194,15 @@ fn a_very_long_line_is_walked_only_as_far_as_the_column() {
 
 #[test]
 fn the_links_of_the_editors_that_end_in_the_line_and_the_column_are_read() {
-    for scheme in ["vscode", "vscode-insiders", "vscodium", "cursor", "windsurf", "zed", "VSCode"] {
+    for scheme in [
+        "vscode",
+        "vscode-insiders",
+        "vscodium",
+        "cursor",
+        "windsurf",
+        "zed",
+        "VSCode",
+    ] {
         assert_eq!(
             Place::from_url(&format!("{scheme}://file/work/App.vue:12:5")),
             Ok(place("/work/App.vue", 12, 5)),
@@ -140,7 +214,10 @@ fn the_links_of_the_editors_that_end_in_the_line_and_the_column_are_read() {
         Ok(place("/work/App.vue", 12, 5)),
         "the colons may be encoded, as `encodeURIComponent` makes them"
     );
-    assert_eq!(Place::from_url("vscode://file/work/App.vue"), Ok(place("/work/App.vue", 1, 1)));
+    assert_eq!(
+        Place::from_url("vscode://file/work/App.vue"),
+        Ok(place("/work/App.vue", 1, 1))
+    );
 }
 
 #[test]
@@ -182,8 +259,14 @@ fn the_links_of_the_jetbrains_editors_and_atom_are_read() {
         Err(Place::NOT_ABSOLUTE),
         "a path of a project that is not named by its folder cannot be found"
     );
-    assert_eq!(Place::from_url("jetbrains://idea/other?path=/a:1"), Err(Place::UNKNOWN_ACTION));
-    assert_eq!(Place::from_url("atom://core/open/url?filename=/a"), Err(Place::UNKNOWN_ACTION));
+    assert_eq!(
+        Place::from_url("jetbrains://idea/other?path=/a:1"),
+        Err(Place::UNKNOWN_ACTION)
+    );
+    assert_eq!(
+        Place::from_url("atom://core/open/url?filename=/a"),
+        Err(Place::UNKNOWN_ACTION)
+    );
 }
 
 #[test]

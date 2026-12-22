@@ -31,6 +31,10 @@ mod tests {
         assert_eq!(said(86399), "23 h ago");
         assert_eq!(said(86400), "1 d ago");
         assert_eq!(said(86400 * 40), "40 d ago");
-        assert_eq!(ago(Duration::from_millis(9_999)), "just now", "a part of a second is not a second");
+        assert_eq!(
+            ago(Duration::from_millis(9_999)),
+            "just now",
+            "a part of a second is not a second"
+        );
     }
 }

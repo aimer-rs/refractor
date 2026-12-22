@@ -135,8 +135,18 @@ impl LspSettingsSectionState {
         if let Some(idx) = self.selected_mapping
             && let Some(row) = self.mappings.get_mut(idx)
         {
-            row.pattern = self.mapping_pattern.value().text().trim().to_owned();
-            row.language_id = self.mapping_lang.value().text().trim().to_owned();
+            row.pattern = self
+                .mapping_pattern
+                .value()
+                .text()
+                .trim()
+                .to_owned();
+            row.language_id = self
+                .mapping_lang
+                .value()
+                .text()
+                .trim()
+                .to_owned();
         }
     }
 
@@ -185,8 +195,8 @@ impl State<LspSettingsSection> for LspSettingsSectionState {
         let theme = *CodeTheme::of(ctx);
         let settings_store = ProviderHandle::<Settings>::of(ctx);
         let workspace_store = ProviderHandle::<Workspace>::of(ctx);
-        let (custom_servers, disabled_builtins) =
-            ctx.select::<Settings, (Vec<LspServerSetting>, Vec<String>)>(|settings| {
+        let (custom_servers, disabled_builtins) = ctx
+            .select::<Settings, (Vec<LspServerSetting>, Vec<String>)>(|settings| {
                 (
                     settings.lsp_servers().to_vec(),
                     settings.disabled_lsp_servers().to_vec(),
@@ -231,7 +241,9 @@ impl State<LspSettingsSection> for LspSettingsSectionState {
         let left_panel = server_list_panel(
             &entries,
             this.is_draft,
-            selected_entry.as_ref().map(|e| e.config.id.as_str()),
+            selected_entry
+                .as_ref()
+                .map(|e| e.config.id.as_str()),
             disabled_builtins.len(),
             this.updater(),
             settings_store,
@@ -239,7 +251,10 @@ impl State<LspSettingsSection> for LspSettingsSectionState {
             theme,
         );
 
-        let existing_names: Vec<String> = entries.iter().map(|e| e.config.id.clone()).collect();
+        let existing_names: Vec<String> = entries
+            .iter()
+            .map(|e| e.config.id.clone())
+            .collect();
         let right_panel: AnyWidget = if this.is_draft {
             detail_panel(
                 &this,
@@ -364,7 +379,10 @@ pub(super) fn validate_and_build_setting(
         return Err("Executable command cannot be empty.".to_owned());
     }
 
-    let args: Vec<String> = args_raw.split_whitespace().map(str::to_owned).collect();
+    let args: Vec<String> = args_raw
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
     let section_trimmed = section_raw.trim();
     let settings_section = (!section_trimmed.is_empty()).then(|| section_trimmed.to_owned());
 

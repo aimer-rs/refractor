@@ -31,9 +31,9 @@ pub fn apply(space: &mut Workspace, hit: &Hit, notify: Rc<dyn Fn()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use refractor_base::scratch::Scratch;
     use refractor_lsp::{Place, Position};
     use refractor_search::Kind;
-    use refractor_base::scratch::Scratch;
 
     fn notify() -> Rc<dyn Fn()> {
         Rc::new(|| {})

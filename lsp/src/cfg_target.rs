@@ -17,8 +17,9 @@ const MAX_MULTILINE_CFG: usize = 16;
 /// Handles single-line and multi-line attributes while keeping the common non-attribute line
 /// O(1) with zero allocations.
 pub fn is_target_cfg_at(text: &TextSnapshot, line: usize) -> bool {
-    scan_line(text, line, |src| scan_leading_cfg(src, &mut |bytes, ident| is_target_predicate(&bytes[ident])))
-        == CfgScan::Found
+    scan_line(text, line, |src| {
+        scan_leading_cfg(src, &mut |bytes, ident| is_target_predicate(&bytes[ident]))
+    }) == CfgScan::Found
 }
 
 /// The names that the `#[cfg(...)]` attributes starting `line` give as `feature = "name"`, in the
@@ -67,7 +68,9 @@ fn string_value(bytes: &[u8], i: usize) -> Option<&str> {
     }
     let value = &bytes[i + 1..];
     let end = value.iter().position(|&b| b == b'"')?;
-    std::str::from_utf8(&value[..end]).ok().filter(|name| !name.is_empty())
+    std::str::from_utf8(&value[..end])
+        .ok()
+        .filter(|name| !name.is_empty())
 }
 
 /// Whether `line` contains a leading target-related `#[cfg(...)]` or `#![cfg(...)]` attribute.
@@ -341,15 +344,33 @@ mod tests {
     #[test]
     fn the_features_a_cfg_names_are_listed_in_the_order_written_and_once() {
         assert_eq!(features("#[cfg(feature = \"a\")]", 0), ["a"]);
-        assert_eq!(features("\t# [ cfg ( feature=\"test-util\" ) ]\r\n", 0), ["test-util"]);
+        assert_eq!(
+            features("\t# [ cfg ( feature=\"test-util\" ) ]\r\n", 0),
+            ["test-util"]
+        );
         assert_eq!(features("#![cfg(not(feature = \"é\"))]", 0), ["é"]);
         assert_eq!(
-            features("#[cfg(any(feature = \"b\", all(unix, feature = \"a\"), feature = \"b\"))]", 0),
+            features(
+                "#[cfg(any(feature = \"b\", all(unix, feature = \"a\"), feature = \"b\"))]",
+                0
+            ),
             ["b", "a"]
         );
-        assert_eq!(features("#[inline] #[cfg(feature = \"a\")] #[cfg(feature = \"c\")]", 0), ["a", "c"]);
+        assert_eq!(
+            features(
+                "#[inline] #[cfg(feature = \"a\")] #[cfg(feature = \"c\")]",
+                0
+            ),
+            ["a", "c"]
+        );
         // Over several lines, with CRLF and no final line break.
-        assert_eq!(features("#[cfg(any(\r\n    feature = \"a\",\r\n    feature = \"b\"\r\n))]", 0), ["a", "b"]);
+        assert_eq!(
+            features(
+                "#[cfg(any(\r\n    feature = \"a\",\r\n    feature = \"b\"\r\n))]",
+                0
+            ),
+            ["a", "b"]
+        );
     }
 
     #[test]
@@ -369,8 +390,14 @@ mod tests {
         ] {
             assert!(features(line, 0).is_empty(), "{line}");
         }
-        assert!(features("#[cfg(feature = \"a\")]", 1).is_empty(), "a line the text does not have");
-        let long = format!("#[cfg(any({}))]", "unix, ".repeat(20_000) + "feature = \"z\"");
+        assert!(
+            features("#[cfg(feature = \"a\")]", 1).is_empty(),
+            "a line the text does not have"
+        );
+        let long = format!(
+            "#[cfg(any({}))]",
+            "unix, ".repeat(20_000) + "feature = \"z\""
+        );
         assert_eq!(features(&long, 0), ["z"], "a very long line");
     }
 
@@ -404,7 +431,9 @@ mod tests {
         assert!(is_cfg_line("#[cfg(target_endian = \"little\")]"));
         assert!(is_cfg_line("#[cfg(target_vendor = \"apple\")]"));
         assert!(is_cfg_line("#[cfg(target_feature = \"neon\")]"));
-        assert!(is_cfg_line("#[cfg(all(windows, feature = \"win-system-proxy\"))]"));
+        assert!(is_cfg_line(
+            "#[cfg(all(windows, feature = \"win-system-proxy\"))]"
+        ));
         assert!(is_cfg_line("# [ cfg ( unix ) ]"));
         assert!(is_cfg_line("# ! [ cfg ( target_os = \"linux\" ) ]"));
         assert!(is_cfg_line("#[cfg(unix)] pub fn only_unix() {}"));
@@ -434,7 +463,8 @@ mod tests {
         assert!(!is_target_cfg_at(&text, 2));
         assert!(!is_target_cfg_at(&text, 6));
 
-        let non_target = "#[cfg(\n    all(\n        test,\n        feature = \"cookies\",\n    )\n)]\n";
+        let non_target =
+            "#[cfg(\n    all(\n        test,\n        feature = \"cookies\",\n    )\n)]\n";
         let non_target_text = aimer::input::input::TextSnapshot::from_text(non_target);
         assert!(!is_target_cfg_at(&non_target_text, 0));
     }
@@ -454,7 +484,8 @@ mod tests {
 
     #[test]
     fn parses_installed_targets_with_blank_lines_and_crlf() {
-        let out = "aarch64-apple-darwin\r\n\n  x86_64-pc-windows-msvc  \nwasm32-unknown-unknown\r\n";
+        let out =
+            "aarch64-apple-darwin\r\n\n  x86_64-pc-windows-msvc  \nwasm32-unknown-unknown\r\n";
         assert_eq!(
             parse_installed_targets(out),
             vec![

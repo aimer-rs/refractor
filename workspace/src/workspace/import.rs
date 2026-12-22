@@ -30,7 +30,10 @@ impl Workspace {
         if !dest_dir.starts_with(&self.root) || !dest_dir.is_dir() {
             // Not a folder of the workspace: nothing is written there.
             for source in sources {
-                let reason = io::Error::new(io::ErrorKind::InvalidInput, "it is not a folder of this workspace");
+                let reason = io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "it is not a folder of this workspace",
+                );
                 imported.failed.push((source, reason));
             }
         } else {
@@ -52,7 +55,8 @@ impl Workspace {
             if !imported.copied.is_empty() {
                 self.expand(dest_dir);
                 self.selected_entries.clear();
-                self.selected_entries.extend(imported.copied.iter().cloned());
+                self.selected_entries
+                    .extend(imported.copied.iter().cloned());
                 if let Some(last) = imported.copied.last() {
                     self.selected_entry = Some((last.clone(), last.is_dir()));
                 }
@@ -66,8 +70,10 @@ impl Workspace {
     /// Tells the user what an import did: one line for what was copied, and one for each that was not.
     fn report_import(&mut self, imported: &Imported, dest_dir: &Path) {
         let name = |path: &Path| {
-            path.file_name()
-                .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
         };
         let place = self.relative(dest_dir);
         let place = if place.as_os_str().is_empty() {
@@ -101,7 +107,12 @@ mod tests {
     }
 
     fn messages(space: &Workspace) -> Vec<String> {
-        space.notifications.items().iter().map(|n| n.message.clone()).collect()
+        space
+            .notifications
+            .items()
+            .iter()
+            .map(|n| n.message.clone())
+            .collect()
     }
 
     #[test]
@@ -131,12 +142,19 @@ mod tests {
         std::fs::write(outside.join("a.txt"), "theirs").unwrap();
         let imported = space.import_dropped(&[outside.join("a.txt")], &workspace);
         assert_eq!(imported.copied, vec![workspace.join("a copy.txt")]);
-        assert_eq!(std::fs::read_to_string(workspace.join("a.txt")).unwrap(), "mine");
-        assert_eq!(std::fs::read_to_string(workspace.join("a copy.txt")).unwrap(), "theirs");
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("a.txt")).unwrap(),
+            "mine"
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("a copy.txt")).unwrap(),
+            "theirs"
+        );
     }
 
     #[test]
-    fn a_folder_is_copied_with_what_is_in_it_and_a_file_inside_a_dropped_folder_is_not_copied_twice() {
+    fn a_folder_is_copied_with_what_is_in_it_and_a_file_inside_a_dropped_folder_is_not_copied_twice()
+     {
         let scratch = Scratch::new("import-folder");
         let (mut space, workspace, outside) = setup(&scratch);
         std::fs::create_dir_all(outside.join("assets/deep")).unwrap();
@@ -146,10 +164,23 @@ mod tests {
             &[outside.join("assets/a.png"), outside.join("assets")],
             &workspace,
         );
-        assert_eq!(imported.copied, vec![workspace.join("assets")], "the folder, once");
-        assert!(!workspace.join("a.png").exists(), "its file was copied with it and not on its own");
-        assert_eq!(std::fs::read(workspace.join("assets/a.png")).unwrap(), [1, 2, 3]);
-        assert_eq!(std::fs::read_to_string(workspace.join("assets/deep/b.txt")).unwrap(), "b");
+        assert_eq!(
+            imported.copied,
+            vec![workspace.join("assets")],
+            "the folder, once"
+        );
+        assert!(
+            !workspace.join("a.png").exists(),
+            "its file was copied with it and not on its own"
+        );
+        assert_eq!(
+            std::fs::read(workspace.join("assets/a.png")).unwrap(),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("assets/deep/b.txt")).unwrap(),
+            "b"
+        );
     }
 
     #[test]
@@ -166,7 +197,11 @@ mod tests {
         assert_eq!(imported.failed[0].0, outside.join("missing.txt"));
         let said = messages(&space);
         assert!(said.iter().any(|m| m.contains("missing.txt")), "{said:?}");
-        assert!(said.iter().any(|m| m.contains("good.txt") || m.contains("Copied")), "{said:?}");
+        assert!(
+            said.iter()
+                .any(|m| m.contains("good.txt") || m.contains("Copied")),
+            "{said:?}"
+        );
     }
 
     #[test]
@@ -176,7 +211,12 @@ mod tests {
         let imported = space.import_dropped(&[workspace.join("src")], &workspace.join("src"));
         assert!(imported.copied.is_empty());
         assert_eq!(imported.failed.len(), 1);
-        assert_eq!(std::fs::read_dir(workspace.join("src")).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read_dir(workspace.join("src"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     #[test]
@@ -185,12 +225,20 @@ mod tests {
         let (mut space, workspace, outside) = setup(&scratch);
         std::fs::write(outside.join("a.txt"), "a").unwrap();
         std::fs::write(workspace.join("file.txt"), "f").unwrap();
-        for dest in [outside.clone(), workspace.join("file.txt"), workspace.join("missing")] {
+        for dest in [
+            outside.clone(),
+            workspace.join("file.txt"),
+            workspace.join("missing"),
+        ] {
             let imported = space.import_dropped(&[outside.join("a.txt")], &dest);
             assert!(imported.copied.is_empty(), "{dest:?}");
             assert_eq!(imported.failed.len(), 1, "{dest:?}");
         }
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1, "nothing was written beside the original");
+        assert_eq!(
+            std::fs::read_dir(&outside).unwrap().count(),
+            1,
+            "nothing was written beside the original"
+        );
     }
 
     #[test]
@@ -210,6 +258,9 @@ mod tests {
         std::fs::write(outside.join(&name), [0xff, 0xfe, 0x00]).unwrap();
         let imported = space.import_dropped(&[outside.join(&name)], &workspace);
         assert_eq!(imported.copied, vec![workspace.join(&name)]);
-        assert_eq!(std::fs::read(workspace.join(&name)).unwrap(), [0xff, 0xfe, 0x00]);
+        assert_eq!(
+            std::fs::read(workspace.join(&name)).unwrap(),
+            [0xff, 0xfe, 0x00]
+        );
     }
 }

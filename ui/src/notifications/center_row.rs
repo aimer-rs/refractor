@@ -2,11 +2,11 @@
 
 use aimer::input::button::Button;
 use aimer::style::{LayoutSpacing, Theme};
-use aimer::{
-    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row, StatelessWidget,
-    Widget,
-};
 use aimer::text::Text;
+use aimer::{
+    BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderHandle, Row,
+    StatelessWidget, Widget,
+};
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
 
@@ -58,12 +58,19 @@ impl StatelessWidget for CenterRow {
                     .child(tone::leading(notification, &theme, 16))
                     .boxed(),
                 Expanded::new()
-                    .child(Column::new().gaps(LayoutSpacing::vertical(2)).children([
-                        tone::message(notification, fonts::ui().font_size(13).color(theme.text)),
-                        Text::new(when)
-                            .text_style(fonts::ui().font_size(11).color(theme.muted))
-                            .boxed(),
-                    ]))
+                    .child(
+                        Column::new()
+                            .gaps(LayoutSpacing::vertical(2))
+                            .children([
+                                tone::message(
+                                    notification,
+                                    fonts::ui().font_size(13).color(theme.text),
+                                ),
+                                Text::new(when)
+                                    .text_style(fonts::ui().font_size(11).color(theme.muted))
+                                    .boxed(),
+                            ]),
+                    )
                     .boxed(),
                 remove.boxed(),
             ]);

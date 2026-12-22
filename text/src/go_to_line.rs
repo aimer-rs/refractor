@@ -3,9 +3,9 @@
 //! This module owns only the prompt's state and pure parsing/resolution logic; the modal dialog that draws it lives under
 //! `screen::editor::go_to_line_card`.
 
+use aimer::time::Duration;
 use std::cell::RefCell;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::input::input::{TextEditingController, TextSnapshot};
 use aimer::{FocusNode, Venus};

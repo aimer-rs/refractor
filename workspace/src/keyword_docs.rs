@@ -19,7 +19,10 @@ const CRATES: [&str; 2] = ["core", "std"];
 /// no sources, which is where the `rust-src` component is not installed, and where the file is not one that has any such words.
 pub fn std_docs_in(sysroot: &Path) -> Option<StdDocs> {
     CRATES.iter().find_map(|name| {
-        let file: PathBuf = sysroot.join(LIBRARY).join(name).join("src/keyword_docs.rs");
+        let file: PathBuf = sysroot
+            .join(LIBRARY)
+            .join(name)
+            .join("src/keyword_docs.rs");
         let docs = StdDocs::parse(&std::fs::read_to_string(file).ok()?);
         (!docs.is_empty()).then_some(docs)
     })
@@ -31,11 +34,15 @@ pub fn std_docs_in(sysroot: &Path) -> Option<StdDocs> {
 pub fn load_in_background(root: PathBuf) {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new().name("keyword-docs".into()).spawn(move || {
-            if let Some(docs) = refractor_lsp::cfg_target::sysroot(&root).and_then(|sysroot| std_docs_in(&sysroot)) {
-                keywords::install_std(docs);
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("keyword-docs".into())
+            .spawn(move || {
+                if let Some(docs) = refractor_lsp::cfg_target::sysroot(&root)
+                    .and_then(|sysroot| std_docs_in(&sysroot))
+                {
+                    keywords::install_std(docs);
+                }
+            });
         // Without the thread there are the words written here, which is no loss that is worth a failure.
         drop(spawned);
     });

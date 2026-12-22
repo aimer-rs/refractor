@@ -15,7 +15,9 @@ use crate::transport::Incoming;
 const FILE: &str = "/project/src/main.rs";
 
 /// What is said when the tests of the open file are asked for and the server answers `result`, and the method asked.
-fn asked(result: Result<Value, crate::transport::ResponseError>) -> (Option<Vec<Runnable>>, String) {
+fn asked(
+    result: Result<Value, crate::transport::ResponseError>,
+) -> (Option<Vec<Runnable>>, String) {
     let venus = installed();
     let fake = Fake::new();
     let lsp = lsp_with(&fake);
@@ -23,10 +25,13 @@ fn asked(result: Result<Value, crate::transport::ResponseError>) -> (Option<Vec<
     lsp.open(Path::new(FILE), &controller, Rc::new(|| {}));
     settle(&venus);
     let _ = fake.methods();
-    fake.mailbox.push(Event::Message(Incoming::Response {
-        id: 1,
-        result: Ok(json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}})),
-    }));
+    fake.mailbox
+        .push(Event::Message(Incoming::Response {
+            id: 1,
+            result: Ok(
+                json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+            ),
+        }));
     settle(&venus);
     let _ = fake.methods();
 
@@ -35,10 +40,11 @@ fn asked(result: Result<Value, crate::transport::ResponseError>) -> (Option<Vec<
     lsp.test_runnables(Path::new(FILE), move |said| *into.borrow_mut() = Some(said));
     let told = fake.requests();
     let (method, _, id) = told.last().expect("asked").clone();
-    fake.mailbox.push(Event::Message(Incoming::Response {
-        id: id.expect("a request"),
-        result,
-    }));
+    fake.mailbox
+        .push(Event::Message(Incoming::Response {
+            id: id.expect("a request"),
+            result,
+        }));
     settle(&venus);
     let _ = Venus::uninstall();
     (got.take().expect("answered"), method)
@@ -78,7 +84,12 @@ fn the_tests_named_in_the_file_are_given_with_the_arguments_that_run_them() {
     ])));
     assert_eq!(method, "experimental/runnables");
     let got = got.expect("the server answered");
-    assert_eq!(got.iter().map(|one| (one.line, one.module)).collect::<Vec<_>>(), [(0, true), (4, false)]);
+    assert_eq!(
+        got.iter()
+            .map(|one| (one.line, one.module))
+            .collect::<Vec<_>>(),
+        [(0, true), (4, false)]
+    );
     assert_eq!(got[1].workspace_root, Path::new("/project"));
     assert_eq!(got[1].cargo_args, ["test", "--package", "a", "--lib"]);
     assert_eq!(got[1].test_args, ["tests::é", "--exact", "--nocapture"]);
@@ -87,7 +98,10 @@ fn the_tests_named_in_the_file_are_given_with_the_arguments_that_run_them() {
 #[test]
 fn a_server_that_cannot_say_is_told_apart_from_a_file_with_no_tests() {
     assert_eq!(asked(Ok(json!([]))).0, Some(Vec::new()));
-    let failed = crate::transport::ResponseError { code: -32601, message: "unknown method".to_owned() };
+    let failed = crate::transport::ResponseError {
+        code: -32601,
+        message: "unknown method".to_owned(),
+    };
     assert_eq!(asked(Err(failed)).0, None);
 
     let venus = installed();

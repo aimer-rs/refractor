@@ -72,14 +72,17 @@ impl Workspace {
     pub fn tab_menu_facts(&self, id: u64) -> Facts {
         let pinned = self.is_pinned(id);
         let is_doc = self.documents.iter().any(|doc| doc.id == id);
-        let can_pin = id != Self::SETTINGS_TAB && id != Self::DIFF_TAB && id != Self::SUDOKU_TAB && is_doc;
+        let can_pin =
+            id != Self::SETTINGS_TAB && id != Self::DIFF_TAB && id != Self::SUDOKU_TAB && is_doc;
         let unpinned_docs = self
             .documents
             .iter()
             .filter(|doc| !self.pinned.contains(&doc.id))
             .count();
-        let unpinned_tabs =
-            unpinned_docs + usize::from(self.settings_open) + usize::from(self.diff_open) + usize::from(self.sudoku_open);
+        let unpinned_tabs = unpinned_docs
+            + usize::from(self.settings_open)
+            + usize::from(self.diff_open)
+            + usize::from(self.sudoku_open);
         let target_is_unpinned = (id == Self::SETTINGS_TAB && self.settings_open)
             || (id == Self::DIFF_TAB && self.diff_open)
             || (id == Self::SUDOKU_TAB && self.sudoku_open)
@@ -345,8 +348,14 @@ mod tests {
         let ids: Vec<u64> = space.documents.iter().map(|d| d.id).collect();
         assert_eq!(ids, vec![id_a, id_b]);
         assert_eq!(space.closing, Some(id_b));
-        let said = space.notifications.latest().expect("the unsaved tab is told");
-        assert!(said.message.contains("b.rs") && said.message.contains("unsaved changes"), "{said:?}");
+        let said = space
+            .notifications
+            .latest()
+            .expect("the unsaved tab is told");
+        assert!(
+            said.message.contains("b.rs") && said.message.contains("unsaved changes"),
+            "{said:?}"
+        );
         assert_eq!(said.level, crate::notifications::Level::Warning);
 
         // Close All closes clean A, still keeps dirty B.

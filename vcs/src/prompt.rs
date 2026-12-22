@@ -1,18 +1,18 @@
 //! Git sidebar panel state and model for Commit and Push.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::input::TextEditingController;
 use aimer::{FocusNode, Venus};
 
+use super::Change;
 use super::merging::MergeInProgress;
 use super::operations::{ChangedFile, PushInfo};
 use super::stash::StashEntry;
-use super::Change;
 use refractor_base::redraw::Redraw;
 
 /// An entry in the commit file list with checkbox selection.
@@ -116,9 +116,14 @@ impl GitPrompt {
         let began = self.merge.borrow().is_none();
         if began
             && let Some(merge) = &merge
-            && self.message_controller.value().text().is_empty()
+            && self
+                .message_controller
+                .value()
+                .text()
+                .is_empty()
         {
-            self.message_controller.set_text(merge.message.as_str());
+            self.message_controller
+                .set_text(merge.message.as_str());
         }
         // Ended (committed elsewhere, or aborted): git's message for it would title the next commit
         // or stash. One the user changed is theirs, and stays.
@@ -595,14 +600,29 @@ mod tests {
         assert_eq!(prompt.selected_files(), vec![PathBuf::from("lib.rs")]);
 
         // Resolved, it is a change like the others, and selected.
-        prompt.set_snapshot(vec![changed("app.rs", Change::Modified), changed("lib.rs", Change::Modified)], None, None, vec![]);
-        assert_eq!(prompt.selected_files(), vec![PathBuf::from("app.rs"), PathBuf::from("lib.rs")]);
+        prompt.set_snapshot(
+            vec![
+                changed("app.rs", Change::Modified),
+                changed("lib.rs", Change::Modified),
+            ],
+            None,
+            None,
+            vec![],
+        );
+        assert_eq!(
+            prompt.selected_files(),
+            vec![PathBuf::from("app.rs"), PathBuf::from("lib.rs")]
+        );
     }
 
     #[test]
     fn the_stashes_come_with_the_snapshot() {
         let prompt = GitPrompt::default();
-        let stash = StashEntry { index: 0, message: "On main: tidy".to_owned(), id: "1".repeat(40) };
+        let stash = StashEntry {
+            index: 0,
+            message: "On main: tidy".to_owned(),
+            id: "1".repeat(40),
+        };
         prompt.set_snapshot(vec![], None, None, vec![stash.clone()]);
         assert_eq!(prompt.stashes(), vec![stash]);
         prompt.set_snapshot(vec![], None, None, vec![]);

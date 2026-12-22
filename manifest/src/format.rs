@@ -42,7 +42,10 @@ struct Line<'a> {
 
 impl<'a> Line<'a> {
     fn new(mut tokens: Vec<Token<'a>>, newline: Option<&'a str>) -> Self {
-        while tokens.last().is_some_and(|token| token.kind == Kind::Space) {
+        while tokens
+            .last()
+            .is_some_and(|token| token.kind == Kind::Space)
+        {
             tokens.pop();
         }
         let indent = match tokens.first() {
@@ -59,7 +62,11 @@ impl<'a> Line<'a> {
     /// How many columns what is written on it takes, without a comment after it. Nothing for a line with a string of
     /// several lines, which has no one width.
     fn width(&self) -> usize {
-        if self.tokens.iter().any(|token| token.text.contains('\n')) {
+        if self
+            .tokens
+            .iter()
+            .any(|token| token.text.contains('\n'))
+        {
             return 0;
         }
         let mut end = self
@@ -70,14 +77,25 @@ impl<'a> Line<'a> {
         while end > 0 && self.tokens[end - 1].kind == Kind::Space {
             end -= 1;
         }
-        let written: usize = self.tokens[..end].iter().map(|token| token.text.chars().count()).sum();
+        let written: usize = self.tokens[..end]
+            .iter()
+            .map(|token| token.text.chars().count())
+            .sum();
         self.indent + written
     }
 
     /// How many characters into the line its first `=` is, which tells the lines that are lined up.
     fn equals_column(&self) -> Option<usize> {
-        let at = self.tokens.iter().position(|token| token.kind == Kind::Equals)?;
-        Some(self.tokens[..at].iter().map(|token| token.text.chars().count()).sum())
+        let at = self
+            .tokens
+            .iter()
+            .position(|token| token.kind == Kind::Equals)?;
+        Some(
+            self.tokens[..at]
+                .iter()
+                .map(|token| token.text.chars().count())
+                .sum(),
+        )
     }
 }
 
@@ -101,7 +119,9 @@ const COLUMNS: usize = 80;
 /// assert_eq!(format_toml("a={b=1}", 4).unwrap(), "a = { b = 1 }\n");
 /// ```
 pub fn format_toml(text: &str, tab_spaces: usize) -> Result<String, String> {
-    let body = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
+    let body = text
+        .strip_prefix(BYTE_ORDER_MARK)
+        .unwrap_or(text);
     if body.trim().is_empty() {
         return Ok(text.to_owned());
     }
@@ -115,7 +135,9 @@ pub fn format_toml(text: &str, tab_spaces: usize) -> Result<String, String> {
     }
     // Compared as they are written for debugging, in which a `nan` is the same as itself.
     if read(&laid).map(|after| format!("{after:?}")) != Ok(format!("{before:?}")) {
-        return Err("formatting would change what the file says, so it was left as it is".to_owned());
+        return Err(
+            "formatting would change what the file says, so it was left as it is".to_owned(),
+        );
     }
     if body.len() < text.len() {
         laid.insert(0, BYTE_ORDER_MARK);
@@ -126,10 +148,21 @@ pub fn format_toml(text: &str, tab_spaces: usize) -> Result<String, String> {
 /// What the TOML `text` says, or where it cannot be read.
 fn read(text: &str) -> Result<toml::Table, String> {
     toml::from_str::<toml::Table>(text).map_err(|error| {
-        let before = &text[..error.span().map_or(0, |span| span.start.min(text.len()))];
+        let before = &text[..error
+            .span()
+            .map_or(0, |span| span.start.min(text.len()))];
         let line = before.matches('\n').count() + 1;
-        let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-        format!("invalid TOML at line {line}, column {column}: {}", error.message())
+        let column = before
+            .rsplit('\n')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .count()
+            + 1;
+        format!(
+            "invalid TOML at line {line}, column {column}: {}",
+            error.message()
+        )
     })
 }
 
@@ -141,7 +174,10 @@ fn commas_after_values(lines: &mut Vec<Line>) {
     let mut at = 0;
     while at < lines.len() {
         if let Some(before) = last
-            && lines[at].tokens.first().is_some_and(|token| token.kind == Kind::Comma)
+            && lines[at]
+                .tokens
+                .first()
+                .is_some_and(|token| token.kind == Kind::Comma)
         {
             let comma = lines[at].tokens.remove(0);
             let line: &mut Line = &mut lines[before];
@@ -150,7 +186,11 @@ fn commas_after_values(lines: &mut Vec<Line>) {
             {
                 line.tokens.insert(end + 1, comma);
             }
-            while lines[at].tokens.first().is_some_and(|token| token.kind == Kind::Space) {
+            while lines[at]
+                .tokens
+                .first()
+                .is_some_and(|token| token.kind == Kind::Space)
+            {
                 lines[at].tokens.remove(0);
             }
             // A line that had only the comma is not left behind as a blank one.
@@ -226,7 +266,11 @@ fn split_arrays<'a>(lines: &[Line<'a>]) -> Option<Vec<Line<'a>>> {
                     ends_piece = is_split && followed();
                 }
                 Kind::Close(_) => {
-                    if open.pop() == Some(true) && piece.iter().any(|token| token.kind != Kind::Space) {
+                    if open.pop() == Some(true)
+                        && piece
+                            .iter()
+                            .any(|token| token.kind != Kind::Space)
+                    {
                         split.push(Line::new(std::mem::take(&mut piece), None));
                         pieces += 1;
                         any = true;
@@ -276,7 +320,10 @@ fn closes(tokens: &[Token]) -> bool {
 
 /// `lines` formatted.
 fn lay_out(lines: &[Line], tab_spaces: usize) -> String {
-    let newline = lines.iter().find_map(|line| line.newline).unwrap_or("\n");
+    let newline = lines
+        .iter()
+        .find_map(|line| line.newline)
+        .unwrap_or("\n");
     let mut out = String::new();
     // The line each bracket that is open was opened on.
     let mut open: Vec<usize> = Vec::new();
@@ -391,16 +438,26 @@ fn lines(text: &str) -> Vec<Line<'_>> {
 
 /// The part that `rest`, which is not empty, starts with.
 fn token_at(rest: &str) -> Token<'_> {
-    const ENDS_A_VALUE: &[char] = &[' ', '\t', '\r', '\n', '#', '"', '\'', '[', ']', '{', '}', '=', ','];
+    const ENDS_A_VALUE: &[char] = &[
+        ' ', '\t', '\r', '\n', '#', '"', '\'', '[', ']', '{', '}', '=', ',',
+    ];
     let bytes = rest.as_bytes();
-    let run = |is: fn(&u8) -> bool| bytes.iter().position(|byte| !is(byte)).unwrap_or(bytes.len());
+    let run = |is: fn(&u8) -> bool| {
+        bytes
+            .iter()
+            .position(|byte| !is(byte))
+            .unwrap_or(bytes.len())
+    };
     let (kind, len) = match bytes[0] {
         b' ' | b'\t' => (Kind::Space, run(|byte| matches!(byte, b' ' | b'\t'))),
         b'\n' => (Kind::Newline, 1),
         b'\r' if bytes.get(1) == Some(&b'\n') => (Kind::Newline, 2),
         b'#' => {
             let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
-            (Kind::Comment, line.trim_end_matches(['\r', ' ', '\t']).len())
+            (
+                Kind::Comment,
+                line.trim_end_matches(['\r', ' ', '\t']).len(),
+            )
         }
         b'"' | b'\'' => (Kind::Value, string_len(bytes)),
         byte @ (b'[' | b'{') => (Kind::Open(byte), 1),
@@ -410,11 +467,16 @@ fn token_at(rest: &str) -> Token<'_> {
         _ => {
             // At least its first character, so that something is always read.
             let first = rest.chars().next().map_or(1, char::len_utf8);
-            let len = rest[first..].find(ENDS_A_VALUE).map_or(rest.len(), |end| first + end);
+            let len = rest[first..]
+                .find(ENDS_A_VALUE)
+                .map_or(rest.len(), |end| first + end);
             (Kind::Value, len)
         }
     };
-    Token { kind, text: &rest[..len] }
+    Token {
+        kind,
+        text: &rest[..len],
+    }
 }
 
 /// How many bytes the string that `bytes` starts with has, quotes and all.
@@ -429,7 +491,10 @@ fn string_len(bytes: &[u8]) -> usize {
             return at + 1;
         } else if long && bytes[at..].starts_with(&[quote; 3]) {
             // Up to two more quotes can be the last of what is in the string.
-            let quotes = bytes[at..].iter().take_while(|&&byte| byte == quote).count();
+            let quotes = bytes[at..]
+                .iter()
+                .take_while(|&&byte| byte == quote)
+                .count();
             return at + quotes.min(5);
         } else {
             at += 1;

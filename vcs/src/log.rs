@@ -140,7 +140,10 @@ pub fn load_git_log(
 
     let (head_oid, head_branch) = match repo.head() {
         Ok(head) => {
-            let oid = head.peel_to_commit().ok().map(|c| c.id().to_string());
+            let oid = head
+                .peel_to_commit()
+                .ok()
+                .map(|c| c.id().to_string());
             let name = if head.is_branch() {
                 head.shorthand().map(str::to_owned)
             } else {
@@ -183,7 +186,10 @@ pub fn load_git_log(
                     .upstream()
                     .ok()
                     .and_then(|up| up.get().peel_to_commit().ok())
-                    .and_then(|up_commit| repo.graph_ahead_behind(commit.id(), up_commit.id()).ok())
+                    .and_then(|up_commit| {
+                        repo.graph_ahead_behind(commit.id(), up_commit.id())
+                            .ok()
+                    })
                     .unwrap_or((0, 0))
             } else {
                 (0, 0)
@@ -192,7 +198,11 @@ pub fn load_git_log(
             let kind = match btype {
                 BranchType::Local => RefKind::LocalBranch,
                 BranchType::Remote => {
-                    let remote = name.split('/').next().unwrap_or("origin").to_owned();
+                    let remote = name
+                        .split('/')
+                        .next()
+                        .unwrap_or("origin")
+                        .to_owned();
                     RefKind::RemoteBranch { remote }
                 }
             };
@@ -307,7 +317,10 @@ pub fn load_git_log(
         };
         let id = oid.to_string();
         let short_id = id.get(..8).unwrap_or(&id).to_owned();
-        let parents = commit.parent_ids().map(|p| p.to_string()).collect();
+        let parents = commit
+            .parent_ids()
+            .map(|p| p.to_string())
+            .collect();
         let raw_msg = commit.message().unwrap_or("");
         let (subject, body) = split_commit_message(raw_msg);
         let author = commit.author();
@@ -388,9 +401,15 @@ pub fn filter_commits(
                 let Some(matcher) = regex_matcher.as_ref() else {
                     return false;
                 };
-                matcher.is_match(c.subject.as_bytes()).unwrap_or(false)
-                    || matcher.is_match(c.id.as_bytes()).unwrap_or(false)
-                    || matcher.is_match(c.author_name.as_bytes()).unwrap_or(false)
+                matcher
+                    .is_match(c.subject.as_bytes())
+                    .unwrap_or(false)
+                    || matcher
+                        .is_match(c.id.as_bytes())
+                        .unwrap_or(false)
+                    || matcher
+                        .is_match(c.author_name.as_bytes())
+                        .unwrap_or(false)
             } else if case_sensitive {
                 c.subject.contains(trimmed)
                     || c.id.starts_with(trimmed)
@@ -483,7 +502,14 @@ mod tests {
         let tree = repo.find_tree(tree_id).expect("find");
         let sig = git2::Signature::now("Alice", "alice@example.com").expect("sig");
         let oid = repo
-            .commit(Some("HEAD"), &sig, &sig, "Initial commit\n\nBody line", &tree, &[])
+            .commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                "Initial commit\n\nBody line",
+                &tree,
+                &[],
+            )
             .expect("commit");
 
         let data = load_git_log(&scratch.0, &BranchFilter::All, 50).expect("load log");
@@ -497,7 +523,8 @@ mod tests {
 
         // Tag attached to a commit on a branch still shows up as a badge and in branches list.
         let commit_obj = repo.find_object(oid, None).expect("commit obj");
-        repo.tag_lightweight("v0.1.0", &commit_obj, false).expect("tag");
+        repo.tag_lightweight("v0.1.0", &commit_obj, false)
+            .expect("tag");
         let with_tag = load_git_log(&scratch.0, &BranchFilter::All, 50).expect("load log with tag");
         assert!(
             with_tag.commits[0]
@@ -544,27 +571,81 @@ mod tests {
         ];
 
         assert_eq!(
-            filter_commits(&commits, "tooltips", false, false, None, DateFilter::Any, 1_700_000_100).len(),
+            filter_commits(
+                &commits,
+                "tooltips",
+                false,
+                false,
+                None,
+                DateFilter::Any,
+                1_700_000_100
+            )
+            .len(),
             1
         );
         assert_eq!(
-            filter_commits(&commits, "TLS", false, true, None, DateFilter::Any, 1_700_000_100).len(),
+            filter_commits(
+                &commits,
+                "TLS",
+                false,
+                true,
+                None,
+                DateFilter::Any,
+                1_700_000_100
+            )
+            .len(),
             1
         );
         assert_eq!(
-            filter_commits(&commits, "tls", false, true, None, DateFilter::Any, 1_700_000_100).len(),
+            filter_commits(
+                &commits,
+                "tls",
+                false,
+                true,
+                None,
+                DateFilter::Any,
+                1_700_000_100
+            )
+            .len(),
             0
         );
         assert_eq!(
-            filter_commits(&commits, "^Fix\\s+TLS", true, true, None, DateFilter::Any, 1_700_000_100).len(),
+            filter_commits(
+                &commits,
+                "^Fix\\s+TLS",
+                true,
+                true,
+                None,
+                DateFilter::Any,
+                1_700_000_100
+            )
+            .len(),
             1
         );
         assert_eq!(
-            filter_commits(&commits, "", false, false, Some("Bob"), DateFilter::Any, 1_700_000_100).len(),
+            filter_commits(
+                &commits,
+                "",
+                false,
+                false,
+                Some("Bob"),
+                DateFilter::Any,
+                1_700_000_100
+            )
+            .len(),
             1
         );
         assert_eq!(
-            filter_commits(&commits, "", false, false, None, DateFilter::Last24Hours, 1_700_000_100).len(),
+            filter_commits(
+                &commits,
+                "",
+                false,
+                false,
+                None,
+                DateFilter::Last24Hours,
+                1_700_000_100
+            )
+            .len(),
             1
         );
     }

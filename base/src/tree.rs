@@ -214,9 +214,12 @@ mod tests {
         let scratch = Scratch::new("links");
         scratch.file("real/inner.rs", "");
         scratch.file("plain.rs", "");
-        std::os::unix::fs::symlink(scratch.0.join("real"), scratch.0.join("to_dir")).expect("a link");
-        std::os::unix::fs::symlink(scratch.0.join("plain.rs"), scratch.0.join("to_file")).expect("a link");
-        std::os::unix::fs::symlink(scratch.0.join("nowhere"), scratch.0.join("broken")).expect("a link");
+        std::os::unix::fs::symlink(scratch.0.join("real"), scratch.0.join("to_dir"))
+            .expect("a link");
+        std::os::unix::fs::symlink(scratch.0.join("plain.rs"), scratch.0.join("to_file"))
+            .expect("a link");
+        std::os::unix::fs::symlink(scratch.0.join("nowhere"), scratch.0.join("broken"))
+            .expect("a link");
         let entries = read_dir(&scratch.0).unwrap();
         let kinds: Vec<(&str, bool)> = entries
             .iter()
@@ -243,7 +246,8 @@ mod tests {
     }
 
     #[test]
-    fn names_are_ordered_without_minding_case_and_the_same_letters_in_another_case_keep_a_fixed_order() {
+    fn names_are_ordered_without_minding_case_and_the_same_letters_in_another_case_keep_a_fixed_order()
+     {
         // Made by hand: a file system that does not mind case could not hold both `a.rs` and `A.rs`.
         let mut entries = vec![
             entry("b.rs", false),
@@ -256,10 +260,22 @@ mod tests {
             entry("Docs", true),
         ];
         entries.sort_by_cached_key(sort_key);
-        let listed: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        let listed: Vec<&str> = entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
         assert_eq!(
             listed,
-            ["Docs", "src", "_x.rs", "A.rs", "a.rs", "b.rs", "Z.rs", "\u{e9}.rs"],
+            [
+                "Docs",
+                "src",
+                "_x.rs",
+                "A.rs",
+                "a.rs",
+                "b.rs",
+                "Z.rs",
+                "\u{e9}.rs"
+            ],
             "folders first; then by the letters without their case; the same letters with the capital first"
         );
     }

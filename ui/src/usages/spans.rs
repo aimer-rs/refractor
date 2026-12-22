@@ -2,9 +2,9 @@
 
 use std::ops::Range;
 
-use aimer::text::SpanStyle;
 use aimer::input::input::StyledRange;
 use aimer::style::FontWeight;
+use aimer::text::SpanStyle;
 
 /// The pieces `text` is drawn in, which cover it from its start to its end, with no gaps: each piece in the style of the syntax
 /// that covers it, if one does, and a piece that is inside `mark` in bold too. Pieces that have nothing to say of them are drawn in the

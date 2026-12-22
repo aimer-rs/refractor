@@ -22,14 +22,29 @@ pub fn attach_scroll_sync(
     let along = move |offset: Vec2d| match axis {
         ScrollAxis::Vertical => offset.y,
         ScrollAxis::Horizontal => offset.x,
-        ScrollAxis::Both => unreachable!("scroll sync follows one axis; callers pass Vertical or Horizontal"),
+        ScrollAxis::Both => {
+            unreachable!("scroll sync follows one axis; callers pass Vertical or Horizontal")
+        }
     };
     let at = move |position: f32| match axis {
-        ScrollAxis::Vertical => Vec2d { x: 0.0, y: position },
-        ScrollAxis::Horizontal => Vec2d { x: position, y: 0.0 },
-        ScrollAxis::Both => unreachable!("scroll sync follows one axis; callers pass Vertical or Horizontal"),
+        ScrollAxis::Vertical => Vec2d {
+            x: 0.0,
+            y: position,
+        },
+        ScrollAxis::Horizontal => Vec2d {
+            x: position,
+            y: 0.0,
+        },
+        ScrollAxis::Both => {
+            unreachable!("scroll sync follows one axis; callers pass Vertical or Horizontal")
+        }
     };
-    let set_to: Rc<Vec<Cell<f32>>> = Rc::new(scrollers.iter().map(|_| Cell::new(0.0)).collect());
+    let set_to: Rc<Vec<Cell<f32>>> = Rc::new(
+        scrollers
+            .iter()
+            .map(|_| Cell::new(0.0))
+            .collect(),
+    );
     for (index, source) in scrollers.iter().enumerate() {
         let peers: Vec<(usize, ScrollController)> = scrollers
             .iter()
@@ -48,7 +63,11 @@ pub fn attach_scroll_sync(
             for (other, peer) in &peers {
                 peer.jump_to(at(position));
                 // A peer that clamps the offset reports the clamped one.
-                let landed = if peer.is_attached() { along(peer.offset()) } else { position };
+                let landed = if peer.is_attached() {
+                    along(peer.offset())
+                } else {
+                    position
+                };
                 set_to[*other].set(landed);
             }
             on_move(position);
@@ -72,7 +91,10 @@ mod tests {
 
     #[test]
     fn a_move_of_a_fraction_of_a_pixel_is_passed_on_and_the_echo_of_the_sync_is_not() {
-        assert!(!is_a_move(120.25, 120.25), "the echo of the offset the scroller was set to");
+        assert!(
+            !is_a_move(120.25, 120.25),
+            "the echo of the offset the scroller was set to"
+        );
         // The panes are drawn on device pixels: at 2x a quarter of a logical pixel is half of
         // one, and a move that small at the end of a scroll left them a pixel apart.
         assert!(is_a_move(120.5, 120.25));

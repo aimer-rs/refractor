@@ -3,8 +3,8 @@
 
 use aimer::style::LayoutSpacing;
 use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Dimension, Expanded, ProviderContext, Row, SizedBox,
-    StatelessWidget, Widget, ZeroSizedBox,
+    AnyWidget, BoxAlignment, BuildContext, Column, Dimension, Expanded, ProviderContext, Row,
+    SizedBox, StatelessWidget, Widget, ZeroSizedBox,
 };
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
@@ -39,17 +39,19 @@ impl StatelessWidget for ToastLayer {
         SizedBox::new()
             .width(Dimension::Percent(100.0))
             .height(Dimension::Percent(100.0))
-            .box_child(Column::new().children([
-                Expanded::new().child(ZeroSizedBox).boxed(),
-                Row::new()
-                    .children([
-                        Expanded::new().child(ZeroSizedBox).boxed(),
-                        stack.boxed(),
-                        SizedBox::new().width(RIGHT_INSET).boxed(),
-                    ])
-                    .boxed(),
-                SizedBox::new().height(BOTTOM_INSET).boxed(),
-            ]))
+            .box_child(
+                Column::new().children([
+                    Expanded::new().child(ZeroSizedBox).boxed(),
+                    Row::new()
+                        .children([
+                            Expanded::new().child(ZeroSizedBox).boxed(),
+                            stack.boxed(),
+                            SizedBox::new().width(RIGHT_INSET).boxed(),
+                        ])
+                        .boxed(),
+                    SizedBox::new().height(BOTTOM_INSET).boxed(),
+                ]),
+            )
             .boxed()
     }
 }

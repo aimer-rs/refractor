@@ -29,7 +29,10 @@ impl EarlyReturns {
     /// Looks for one in `node`, and in the nodes inside it that reach into `bytes`, and in no other: a long block is not read whole for
     /// a line of it.
     fn search<'tree>(node: Node<'tree>, bytes: &Range<usize>) -> Option<Node<'tree>> {
-        if node.kind() == "return_expression" && bytes.contains(&node.start_byte()) && Self::is_early(node) {
+        if node.kind() == "return_expression"
+            && bytes.contains(&node.start_byte())
+            && Self::is_early(node)
+        {
             return Some(node);
         }
         if node.kind() == "?" && bytes.contains(&node.start_byte()) && Self::is_try(node) {
@@ -61,9 +64,9 @@ impl EarlyReturns {
         match parent.kind() {
             "try_expression" => true,
             "token_tree" => {
-                let follows_an_expression = question
-                    .prev_sibling()
-                    .is_some_and(|before| !matches!(before.kind(), ":" | "+" | "," | "(" | "[" | "{" | "$"));
+                let follows_an_expression = question.prev_sibling().is_some_and(|before| {
+                    !matches!(before.kind(), ":" | "+" | "," | "(" | "[" | "{" | "$")
+                });
                 let mut above = parent.parent();
                 while let Some(node) = above {
                     match node.kind() {
@@ -89,7 +92,9 @@ impl EarlyReturns {
                 "block" if !Self::ends(parent, node) => return true,
                 "block" => {}
                 // Where it comes to the function, it ended it. The same of the text that is not in one, which is not a place to leave.
-                "function_item" | "closure_expression" | "async_block" | "source_file" => return false,
+                "function_item" | "closure_expression" | "async_block" | "source_file" => {
+                    return false;
+                }
                 _ => return true,
             }
             node = parent;

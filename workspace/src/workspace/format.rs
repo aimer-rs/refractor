@@ -148,7 +148,11 @@ fn format_without_server(
     let formatted = match language {
         Language::Toml => format_toml(&text.slice(0..text.len()), style.tab_spaces)?,
         // What is between the tags and the imports of MDX is not prose to be wrapped.
-        Language::Markdown if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mdx")) => {
+        Language::Markdown
+            if path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("mdx")) =>
+        {
             return Err("MDX is not formatted".to_owned());
         }
         Language::Markdown => format_markdown(&text.slice(0..text.len()), style.line_width)?,

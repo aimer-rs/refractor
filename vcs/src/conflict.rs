@@ -267,7 +267,9 @@ pub fn stage_resolved_file(dir: &Path, rel_path: &Path) -> Result<(), String> {
     if workdir.join(rel).exists() {
         index.add_path(rel).map_err(|e| e.to_string())?;
     } else {
-        index.remove_path(rel).map_err(|e| e.to_string())?;
+        index
+            .remove_path(rel)
+            .map_err(|e| e.to_string())?;
     }
     index.write().map_err(|e| e.to_string())
 }
@@ -337,7 +339,10 @@ mod tests {
             .branch("feature", &base_commit, false)
             .expect("feature branch");
         let feature_ref = feature_branch.into_reference();
-        let feature_name = feature_ref.name().expect("ref name").to_string();
+        let feature_name = feature_ref
+            .name()
+            .expect("ref name")
+            .to_string();
 
         // Commit ours on HEAD
         std::fs::write(scratch.0.join("app.rs"), "line1\nours\nline3\n").expect("write ours");
@@ -351,11 +356,16 @@ mod tests {
         }
 
         // Create theirs commit on feature branch
-        let theirs_blob = repo.blob(b"line1\ntheirs\nline3\n").expect("theirs blob");
+        let theirs_blob = repo
+            .blob(b"line1\ntheirs\nline3\n")
+            .expect("theirs blob");
         let mut tb = repo.treebuilder(None).expect("tb");
-        tb.insert("app.rs", theirs_blob, 0o100644).expect("insert");
+        tb.insert("app.rs", theirs_blob, 0o100644)
+            .expect("insert");
         let theirs_tree_id = tb.write().expect("write tree");
-        let theirs_tree = repo.find_tree(theirs_tree_id).expect("find tree");
+        let theirs_tree = repo
+            .find_tree(theirs_tree_id)
+            .expect("find tree");
         let theirs_oid = repo
             .commit(
                 Some(&feature_name),
@@ -434,7 +444,8 @@ mod tests {
         assert_eq!(parsed.ours_text, "top\nours_line\nbottom\n");
         assert_eq!(parsed.theirs_text, "top\ntheirs_line\nbottom\n");
 
-        let diff3 = "top\n<<<<<<< main\nours\n||||||| base\norig\n=======\ntheirs\n>>>>>>> topic\nbottom\n";
+        let diff3 =
+            "top\n<<<<<<< main\nours\n||||||| base\norig\n=======\ntheirs\n>>>>>>> topic\nbottom\n";
         assert!(has_conflict_markers(diff3));
         let parsed3 = parse_conflict_markers(diff3).expect("parse diff3");
         assert_eq!(parsed3.ours_label, "main");

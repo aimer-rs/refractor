@@ -16,13 +16,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
-        Tab::All,
-        Tab::Types,
-        Tab::Files,
-        Tab::Symbols,
-        Tab::Text,
-    ];
+    pub const ALL: [Tab; 5] = [Tab::All, Tab::Types, Tab::Files, Tab::Symbols, Tab::Text];
     /// How many names, and how many lines of text, the All tab lists at most: it is a glance over everything, and each of the
     /// other tabs is where to look at one kind further.
     pub const NAMES_IN_ALL: usize = 30;

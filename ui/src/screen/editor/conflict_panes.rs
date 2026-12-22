@@ -11,25 +11,25 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::input::{TextArea, TextEditingController};
 use aimer::style::TextStyle;
 use aimer::{
-    AnyWidget, Color, ContextMenuItem, CustomPaint, Dimension, FocusNode, ScrollAxis, ScrollBehavior,
-    ScrollController, Scrollable, SizedBox, Stack, Vec2d, Widget,
+    AnyWidget, Color, ContextMenuItem, CustomPaint, Dimension, FocusNode, ScrollAxis,
+    ScrollBehavior, ScrollController, Scrollable, SizedBox, Stack, Vec2d, Widget,
 };
 
+use crate::components::frame_watch::Scale;
 use crate::fonts;
 use crate::screen::editor::conflict_canvas::{
-    GutterAction, GutterSide, MergeColors, MergeResultBgPainter, MergeSidePanePainter,
-    MergeRows, hit_test_pane_actions, result_scroll_y,
+    GutterAction, GutterSide, MergeColors, MergeResultBgPainter, MergeRows, MergeSidePanePainter,
+    hit_test_pane_actions, result_scroll_y,
 };
 use crate::screen::editor::conflict_feed::{Follow, Follower, View, ViewFeed};
-use crate::components::frame_watch::Scale;
 use crate::screen::editor::conflict_selection::PaneHit;
 use crate::screen::editor::conflict_toolbar::ConflictTool;
 use crate::screen::editor::context_menu;
 use crate::screen::editor::diff_canvas::MONO_ADVANCE_RATIO;
+use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::diff_selection::{
     DiffPointerAction, DiffPointerLayer, DiffPointerState, DiffSelection,
 };
-use crate::screen::editor::diff_highlight::LineToken;
 use crate::screen::editor::pointer_track::PointerTrack;
 use crate::theme::CodeTheme;
 use refractor_text::merge::MergeModel;
@@ -199,7 +199,9 @@ pub(super) fn build_interactive_side_pane(
             scale: Rc::clone(&scale),
         };
         let on_action = selecting.on_action;
-        DiffPointerLayer::new(Rc::new(hit), selecting.pointer, move |action| on_action(side, action))
+        DiffPointerLayer::new(Rc::new(hit), selecting.pointer, move |action| {
+            on_action(side, action)
+        })
     };
     let painter = MergeSidePanePainter {
         model: Rc::clone(&model),
@@ -241,7 +243,14 @@ pub(super) fn build_interactive_side_pane(
         let pane_width = (bottom_right.x - top_left.x).max(1.0);
         let local_x = pointer.pos.x - top_left.x;
         let local_y = pointer.pos.y - top_left.y;
-        let hit = hit_test_pane_actions(&click_model.borrow(), side, pane_width, click_rows(), local_x, local_y);
+        let hit = hit_test_pane_actions(
+            &click_model.borrow(),
+            side,
+            pane_width,
+            click_rows(),
+            local_x,
+            local_y,
+        );
         let Some((region_id, action)) = hit else {
             return;
         };
@@ -256,14 +265,22 @@ pub(super) fn build_interactive_side_pane(
 
     let move_model = Rc::clone(&model);
     let move_hover = Rc::clone(&set_hovered);
-    let on_move: Rc<dyn Fn(Vec2d, (Vec2d, Vec2d))> = Rc::new(move |pos, (top_left, bottom_right)| {
-        let pane_width = (bottom_right.x - top_left.x).max(1.0);
-        let local_x = pos.x - top_left.x;
-        let local_y = pos.y - top_left.y;
-        let hit = hit_test_pane_actions(&move_model.borrow(), side, pane_width, pane_rows(), local_x, local_y)
-        .map(|(region_id, action)| (side, region_id, action));
-        move_hover(hit);
-    });
+    let on_move: Rc<dyn Fn(Vec2d, (Vec2d, Vec2d))> =
+        Rc::new(move |pos, (top_left, bottom_right)| {
+            let pane_width = (bottom_right.x - top_left.x).max(1.0);
+            let local_x = pos.x - top_left.x;
+            let local_y = pos.y - top_left.y;
+            let hit = hit_test_pane_actions(
+                &move_model.borrow(),
+                side,
+                pane_width,
+                pane_rows(),
+                local_x,
+                local_y,
+            )
+            .map(|(region_id, action)| (side, region_id, action));
+            move_hover(hit);
+        });
 
     let exit_hover = set_hovered;
     let v_scroll = vertical_scroll_layer(scroll_y_ctrl, content_height);
@@ -300,7 +317,9 @@ pub(super) fn build_interactive_side_pane(
                         .add_child(h_scroll)
                         .add_child(
                             GestureDetector::new().on_gesture(on_tap).child(
-                                PointerTrack::new(ptr).frame(frame).on_move(on_move),
+                                PointerTrack::new(ptr)
+                                    .frame(frame)
+                                    .on_move(on_move),
                             ),
                         )
                         .add_child(select_layer),
@@ -311,7 +330,10 @@ pub(super) fn build_interactive_side_pane(
 
 /// A transparent vertical `Scrollable` laid over a painted pane: it takes the wheel and the
 /// scroll bar, and the pane paints from the offset it reports.
-pub(super) fn vertical_scroll_layer(controller: ScrollController, content_height: f32) -> impl Widget {
+pub(super) fn vertical_scroll_layer(
+    controller: ScrollController,
+    content_height: f32,
+) -> impl Widget {
     Scrollable::new()
         .controller(controller)
         .axis(ScrollAxis::Vertical)

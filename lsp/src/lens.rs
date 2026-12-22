@@ -253,7 +253,9 @@ impl Loading {
                 return;
             }
             if let Some(resolved) = reply.as_ref().and_then(protocol::resolved_lens) {
-                let at = state.lsp.byte_of_for(&state.path, &state.text, resolved.at);
+                let at = state
+                    .lsp
+                    .byte_of_for(&state.path, &state.text, resolved.at);
                 state
                     .found
                     .push((at, resolved.kind, resolved.places));

@@ -8,7 +8,8 @@ use aimer::style::Theme;
 use aimer::text::Text;
 use aimer::time::Duration;
 use aimer::{
-    BoxAlignment, BuildContext, Expanded, ProviderContext, ProviderHandle, Row, State, StateView, StatefulWidget, Venus, Widget,
+    BoxAlignment, BuildContext, Expanded, ProviderContext, ProviderHandle, Row, State, StateView,
+    StatefulWidget, Venus, Widget,
 };
 use refractor_workspace::sudoku::Game;
 use refractor_workspace::workspace::Workspace;
@@ -43,7 +44,9 @@ impl SudokuClock {
     /// `time` that is left of a lock, rounded up to the second: the last second says `00:01`, and `00:00` is not seen on a game
     /// that is still locked.
     pub fn countdown(time: Duration) -> String {
-        Self::text(Duration::from_secs(time.as_secs() + u64::from(time.subsec_nanos() > 0)))
+        Self::text(Duration::from_secs(
+            time.as_secs() + u64::from(time.subsec_nanos() > 0),
+        ))
     }
 }
 
@@ -70,7 +73,9 @@ impl State<SudokuClock> for SudokuClockState {
         let store = ProviderHandle::<Workspace>::of(ctx);
         // What changes with a move, and not with the time, is asked for as the board is: the clock is drawn again when it changes.
         let (mistakes, locked) = ctx.select::<Workspace, (u8, bool)>(|space| {
-            space.sudoku().map_or((0, false), |game| (game.mistakes(), game.is_locked()))
+            space
+                .sudoku()
+                .map_or((0, false), |game| (game.mistakes(), game.is_locked()))
         });
 
         if !this.ticking.replace(true)
@@ -96,25 +101,41 @@ impl State<SudokuClock> for SudokuClockState {
         let (played, locked_for) = {
             let space = store.read();
             let game: Option<&Game> = space.sudoku();
-            (game.map_or(Duration::ZERO, Game::elapsed), game.and_then(Game::locked_for))
+            (
+                game.map_or(Duration::ZERO, Game::elapsed),
+                game.and_then(Game::locked_for),
+            )
         };
         let style = |color| fonts::ui().font_size(this.font).color(color);
         if let Some(left) = locked_for.filter(|_| locked) {
             // The whole line says it, in the color of what went wrong, and takes the place of the other: the board does not move.
-            return Row::new().vertical_alignment(BoxAlignment::Center).children([Text::new(format!(
-                "Out of mistakes. Continue in {}, or start a new game.",
-                SudokuClock::countdown(left)
-            ))
-            .text_style(style(theme.warning))
-            .boxed()]);
+            return Row::new()
+                .vertical_alignment(BoxAlignment::Center)
+                .children([Text::new(format!(
+                    "Out of mistakes. Continue in {}, or start a new game.",
+                    SudokuClock::countdown(left)
+                ))
+                .text_style(style(theme.warning))
+                .boxed()]);
         }
-        let count = if mistakes == 0 { theme.muted } else { theme.text };
-        Row::new().vertical_alignment(BoxAlignment::Center).children([
-            Expanded::new()
-                .child(Text::new(format!("Mistakes {mistakes}/{}", Game::MAX_MISTAKES)).text_style(style(count)))
-                .boxed(),
-            Text::new(SudokuClock::text(played)).text_style(style(theme.muted)).boxed(),
-        ])
+        let count = if mistakes == 0 {
+            theme.muted
+        } else {
+            theme.text
+        };
+        Row::new()
+            .vertical_alignment(BoxAlignment::Center)
+            .children([
+                Expanded::new()
+                    .child(
+                        Text::new(format!("Mistakes {mistakes}/{}", Game::MAX_MISTAKES))
+                            .text_style(style(count)),
+                    )
+                    .boxed(),
+                Text::new(SudokuClock::text(played))
+                    .text_style(style(theme.muted))
+                    .boxed(),
+            ])
     }
 }
 
@@ -132,7 +153,11 @@ mod tests {
         assert_eq!(text(59 * 60 + 59), "59:59");
         assert_eq!(text(3600), "1:00:00");
         assert_eq!(text(3600 + 2 * 60 + 3), "1:02:03");
-        assert_eq!(SudokuClock::text(Duration::from_millis(1999)), "00:01", "a part of a second is not shown");
+        assert_eq!(
+            SudokuClock::text(Duration::from_millis(1999)),
+            "00:01",
+            "a part of a second is not shown"
+        );
     }
 
     #[test]

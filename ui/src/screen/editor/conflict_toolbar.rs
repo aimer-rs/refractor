@@ -9,12 +9,12 @@ use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight, Icons, Row, SizedBox,
-    Widget, list,
-};
 use aimer::svg::StaticSvg;
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, Center, Color, Column, Container, Dimension, Expanded, FontWeight,
+    Icons, Row, SizedBox, Widget, list,
+};
 
 use crate::components::frame_watch::{Frame, FrameWatch};
 use crate::components::icon::icon;
@@ -531,12 +531,12 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+    use aimer::AimerApp;
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
     use aimer::time::Duration;
-    use aimer::AimerApp;
-    use aimer::quiver::HeadlessOptions;
 
     #[test]
     fn the_labels_are_full_where_there_is_room_and_short_where_there_is_not() {

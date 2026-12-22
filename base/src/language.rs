@@ -185,7 +185,10 @@ impl Language {
                 return lang;
             }
         }
-        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+        let Some(extension) = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+        else {
             return Self::PlainText;
         };
         Self::of_extension(extension)

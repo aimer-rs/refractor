@@ -38,7 +38,9 @@ impl Package {
         // A profile has its own `build`, and so has a profile of a target that is cross compiled for.
         folders_in(&target)
             .flat_map(|folder| {
-                let mut builds: Vec<PathBuf> = folders_in(&folder).map(|profile| profile.join("build")).collect();
+                let mut builds: Vec<PathBuf> = folders_in(&folder)
+                    .map(|profile| profile.join("build"))
+                    .collect();
                 builds.push(folder.join("build"));
                 builds
             })
@@ -50,7 +52,10 @@ impl Package {
     /// The last run of the build script among those in the folder `build`: when it was, and what it wrote to.
     fn last_run(&self, build: &Path) -> Option<(SystemTime, PathBuf)> {
         let run = |unit: PathBuf, said: &str| {
-            let at = std::fs::metadata(unit.join(said)).ok()?.modified().ok()?;
+            let at = std::fs::metadata(unit.join(said))
+                .ok()?
+                .modified()
+                .ok()?;
             Some((at, unit.join("out")))
         };
         // `build/<name>/<hash>/run/stdout`, as Cargo lays it out now.
@@ -74,7 +79,11 @@ fn folders_in(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| {
+            entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_dir())
+        })
         .map(|entry| entry.path())
 }
 
@@ -90,7 +99,10 @@ fn name_in(text: &str) -> Option<&str> {
             && let Some(value) = value.trim_start().strip_prefix('=')
         {
             let value = value.trim_start();
-            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let quote = value
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '"' | '\''))?;
             return value[1..].split(quote).next();
         }
     }

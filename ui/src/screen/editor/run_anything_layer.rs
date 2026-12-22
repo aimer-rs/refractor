@@ -14,11 +14,11 @@ use aimer::{
 
 use super::run_anything_popup::RunAnythingPopup;
 use super::search_layer::overlay_presentation;
+use crate::components::popup::Popup;
 use refractor_workspace::actions::{Action, Choices};
 use refractor_workspace::open_workspaces::OpenWorkspaces;
 use refractor_workspace::recent_workspaces::RecentWorkspaces;
 use refractor_workspace::workspace::Workspace;
-use crate::components::popup::Popup;
 
 /// Wraps its child and opens [`RunAnythingPopup`] on `DoubleCtrl`, on `Cmd+Shift+:` with the actions asked for, and
 /// on [`RunAnythingLayer::SWITCH_CHORD`] or a launch of the workspace's `run_launcher`.
@@ -158,7 +158,10 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
         };
 
         let launched = open.clone();
-        store.read().run_launcher().set(Rc::new(launched));
+        store
+            .read()
+            .run_launcher()
+            .set(Rc::new(launched));
         let open_actions = open.clone();
         let open_switcher = open.clone();
         let mut shortcuts = Shortcuts::new()
@@ -171,11 +174,10 @@ impl State<RunAnythingLayer> for RunAnythingLayerState {
             let open_actions = open_actions.clone();
             shortcuts = shortcuts.bind_str(chord, move || open_actions(Action::PREFIX.to_string()));
         }
-        shortcuts
-            .child(
-                Stack::new()
-                    .add_child(AnyWidget::from(this.child.clone().boxed()))
-                    .add_child(popup),
-            )
+        shortcuts.child(
+            Stack::new()
+                .add_child(AnyWidget::from(this.child.clone().boxed()))
+                .add_child(popup),
+        )
     }
 }

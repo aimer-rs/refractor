@@ -7,8 +7,8 @@ use aimer::quiver::{HeadlessAimerApp, HeadlessOptions};
 use aimer::style::AnimatedTheme;
 use aimer::time::Duration;
 use aimer::{
-    AimerApp, AnyWidget, BuildContext, Key, Provider, ProviderHandle, ProviderStore, State, StateView,
-    StatefulWidget, Widget, ZeroSizedBox,
+    AimerApp, AnyWidget, BuildContext, Key, Provider, ProviderHandle, ProviderStore, State,
+    StateView, StatefulWidget, Widget, ZeroSizedBox,
 };
 use refractor_base::scratch::Scratch;
 use refractor_base::settings::Settings;
@@ -44,7 +44,9 @@ impl State<Probe> for ProbeState {
     }
 
     fn init_state(&mut self) {
-        self.made_for = ProviderHandle::<Workspace>::of(BuildContext::current().get()).read().name();
+        self.made_for = ProviderHandle::<Workspace>::of(BuildContext::current().get())
+            .read()
+            .name();
     }
 
     fn adopt_config_from(&mut self, new: Self) {
@@ -52,8 +54,12 @@ impl State<Probe> for ProbeState {
     }
 
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
-        let shown = ProviderHandle::<Workspace>::of(ctx).read().name();
-        this.log.borrow_mut().push(format!("made for {} shows {shown}", this.made_for));
+        let shown = ProviderHandle::<Workspace>::of(ctx)
+            .read()
+            .name();
+        this.log
+            .borrow_mut()
+            .push(format!("made for {} shows {shown}", this.made_for));
         ZeroSizedBox
     }
 }
@@ -62,7 +68,9 @@ impl State<Probe> for ProbeState {
 fn the_screen_is_made_anew_for_the_workspace_that_is_shown() {
     let scratch = Scratch::new("workspace-host");
     let folder = |name: &str| {
-        let folder = std::fs::canonicalize(&scratch.0).unwrap().join(name);
+        let folder = std::fs::canonicalize(&scratch.0)
+            .unwrap()
+            .join(name);
         std::fs::create_dir_all(&folder).unwrap();
         folder
     };
@@ -81,12 +89,19 @@ fn the_screen_is_made_anew_for_the_workspace_that_is_shown() {
         .boxed();
     let mut app: HeadlessAimerApp<_> = AimerApp::start_headless_with(
         widget,
-        HeadlessOptions { size: PhysicalSize::new(400, 300), scale_factor: 1.0 },
+        HeadlessOptions {
+            size: PhysicalSize::new(400, 300),
+            scale_factor: 1.0,
+        },
     );
     app.pump_frames(3);
     assert_eq!(log.borrow().last().unwrap(), "made for first shows first");
 
-    OpenWorkspaces::adopt(&windows, second.clone(), ProviderStore::new(Workspace::new(second)));
+    OpenWorkspaces::adopt(
+        &windows,
+        second.clone(),
+        ProviderStore::new(Workspace::new(second)),
+    );
     app.pump_frames(6);
     assert_eq!(log.borrow().last().unwrap(), "made for second shows second");
 
@@ -106,14 +121,18 @@ fn the_screen_is_made_anew_for_the_workspace_that_is_shown() {
 fn the_keyboard_is_in_the_editor_of_the_workspace_that_was_switched_to() {
     let scratch = Scratch::new("workspace-host-focus");
     let folder = |name: &str| {
-        let folder = std::fs::canonicalize(&scratch.0).unwrap().join(name);
+        let folder = std::fs::canonicalize(&scratch.0)
+            .unwrap()
+            .join(name);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.txt"), "text\n").unwrap();
         folder
     };
     let workspace = |folder: &std::path::PathBuf| {
         let mut space = Workspace::new(folder.clone());
-        space.open(&folder.join("a.txt"), Rc::new(|| {})).unwrap();
+        space
+            .open(&folder.join("a.txt"), Rc::new(|| {}))
+            .unwrap();
         space
     };
     let (first, second) = (folder("first"), folder("second"));
@@ -131,15 +150,32 @@ fn the_keyboard_is_in_the_editor_of_the_workspace_that_was_switched_to() {
         .boxed();
     let mut app: HeadlessAimerApp<_> = AimerApp::start_headless_with(
         widget,
-        HeadlessOptions { size: PhysicalSize::new(1000, 600), scale_factor: 1.0 },
+        HeadlessOptions {
+            size: PhysicalSize::new(1000, 600),
+            scale_factor: 1.0,
+        },
     );
     app.pump_frames(3);
 
-    OpenWorkspaces::adopt(&windows, second.clone(), ProviderStore::new(workspace(&second)));
+    OpenWorkspaces::adopt(
+        &windows,
+        second.clone(),
+        ProviderStore::new(workspace(&second)),
+    );
     app.pump_frames(8);
 
-    let focus = windows.read().shown().read().active_document().unwrap().focus.clone();
-    assert!(focus.has_focus(), "the editor of the second takes what is typed");
+    let focus = windows
+        .read()
+        .shown()
+        .read()
+        .active_document()
+        .unwrap()
+        .focus
+        .clone();
+    assert!(
+        focus.has_focus(),
+        "the editor of the second takes what is typed"
+    );
     // Given up before the test ends: a node that still has the focus when its thread is torn down aborts it.
     focus.unfocus();
     app.pump_frames(3);
@@ -151,7 +187,9 @@ fn the_keyboard_is_in_the_editor_of_the_workspace_that_was_switched_to() {
 fn a_panel_keeps_the_size_it_was_dragged_to_when_the_workspace_is_switched() {
     let scratch = Scratch::new("workspace-host-sizes");
     let folder = |name: &str| {
-        let folder = std::fs::canonicalize(&scratch.0).unwrap().join(name);
+        let folder = std::fs::canonicalize(&scratch.0)
+            .unwrap()
+            .join(name);
         std::fs::create_dir_all(&folder).unwrap();
         folder
     };
@@ -170,16 +208,31 @@ fn a_panel_keeps_the_size_it_was_dragged_to_when_the_workspace_is_switched() {
         .boxed();
     let mut app: HeadlessAimerApp<_> = AimerApp::start_headless_with(
         widget,
-        HeadlessOptions { size: PhysicalSize::new(1000, 600), scale_factor: 1.0 },
+        HeadlessOptions {
+            size: PhysicalSize::new(1000, 600),
+            scale_factor: 1.0,
+        },
     );
     app.pump_frames(3);
 
     // The right edge of the file tree, dragged from where it is to where it is wanted.
     let mut drag = |app: &mut HeadlessAimerApp<_>, from: f64, to: f64| {
         let device_id = DeviceId::dummy();
-        let at = |x| WindowEvent::CursorMoved { device_id, position: PhysicalPosition::new(x, 300.0) };
-        let button = |state| WindowEvent::MouseInput { device_id, state, button: MouseButton::Left };
-        for event in [at(from), button(ElementState::Pressed), at(to), button(ElementState::Released)] {
+        let at = |x| WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(x, 300.0),
+        };
+        let button = |state| WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        };
+        for event in [
+            at(from),
+            button(ElementState::Pressed),
+            at(to),
+            button(ElementState::Released),
+        ] {
             app.send_window_event(event);
             app.pump_frames(1);
         }
@@ -187,9 +240,17 @@ fn a_panel_keeps_the_size_it_was_dragged_to_when_the_workspace_is_switched() {
     drag(&mut app, 299.0, 399.0);
     assert_eq!(Panel::Side.size(300.0), 400.0, "the drag is remembered");
 
-    OpenWorkspaces::adopt(&windows, second.clone(), ProviderStore::new(Workspace::new(second)));
+    OpenWorkspaces::adopt(
+        &windows,
+        second.clone(),
+        ProviderStore::new(Workspace::new(second)),
+    );
     app.pump_frames(8);
     drag(&mut app, 399.0, 449.0);
 
-    assert_eq!(Panel::Side.size(300.0), 450.0, "the edge was where it had been left");
+    assert_eq!(
+        Panel::Side.size(300.0),
+        450.0,
+        "the edge was where it had been left"
+    );
 }

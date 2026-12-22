@@ -1,8 +1,8 @@
 //! The blocks of a text, each written in its formatted shape. A quote and an item of a list hold blocks of their own, which
 //! are formatted from their lines without the quote mark or the indent, in the width that is left.
 
-use super::{prose, syntax, table};
 use super::syntax::SPACE;
+use super::{prose, syntax, table};
 
 /// How deep quotes and lists may be in each other. It bounds the recursion.
 const MAX_DEPTH: usize = 32;
@@ -22,7 +22,10 @@ enum Kind {
 impl Kind {
     /// Whether the block is set off with a blank line even where there was none.
     fn is_set_off(self) -> bool {
-        matches!(self, Kind::Heading | Kind::Rule | Kind::Fence | Kind::Table | Kind::List)
+        matches!(
+            self,
+            Kind::Heading | Kind::Rule | Kind::Fence | Kind::Table | Kind::List
+        )
     }
 }
 
@@ -37,7 +40,14 @@ struct Context {
 
 /// The lines of `lines` formatted, without blank lines at the start and the end.
 pub(super) fn format(lines: &[&str], width: usize) -> Result<Vec<String>, String> {
-    blocks(lines, Context { width, depth: 0, in_item: false })
+    blocks(
+        lines,
+        Context {
+            width,
+            depth: 0,
+            in_item: false,
+        },
+    )
 }
 
 fn blocks(lines: &[&str], context: Context) -> Result<Vec<String>, String> {
@@ -68,7 +78,10 @@ fn blocks(lines: &[&str], context: Context) -> Result<Vec<String>, String> {
         blank_before = false;
         at += used;
     }
-    while out.last().is_some_and(|line| line.trim_matches(SPACE).is_empty()) {
+    while out
+        .last()
+        .is_some_and(|line| line.trim_matches(SPACE).is_empty())
+    {
         out.pop();
     }
     Ok(out)
@@ -101,7 +114,13 @@ fn block(
         return Ok((Kind::Other, quote(lines, context, out)?));
     }
     if let Some(marker) = syntax::marker(line) {
-        let mark = marker.number.is_none().then(|| if previous_bullet == Some('-') { '*' } else { '-' });
+        let mark = marker.number.is_none().then(|| {
+            if previous_bullet == Some('-') {
+                '*'
+            } else {
+                '-'
+            }
+        });
         *bullet = mark;
         return Ok((Kind::List, list(lines, marker, mark, context, out)?));
     }
@@ -137,7 +156,11 @@ fn indented_code(lines: &[&str], out: &mut Vec<String>) -> usize {
         }
         used = at + 1;
     }
-    out.extend(lines[..used].iter().map(|line| (*line).to_owned()));
+    out.extend(
+        lines[..used]
+            .iter()
+            .map(|line| (*line).to_owned()),
+    );
     used
 }
 
@@ -150,7 +173,11 @@ fn fenced_code(lines: &[&str], fence: (u8, usize), out: &mut Vec<String>) -> usi
             out.push(line.trim_matches(SPACE).to_owned());
             return at + 1;
         }
-        let space = line.bytes().take(indent).take_while(|byte| *byte == b' ').count();
+        let space = line
+            .bytes()
+            .take(indent)
+            .take_while(|byte| *byte == b' ')
+            .count();
         out.push(line[space..].to_owned());
     }
     lines.len()
@@ -160,11 +187,21 @@ fn html(lines: &[&str], end: syntax::HtmlEnd, out: &mut Vec<String>) -> usize {
     let used = match end {
         syntax::HtmlEnd::On(mark) => lines
             .iter()
-            .position(|line| line.to_ascii_lowercase().contains(&mark.to_ascii_lowercase()))
+            .position(|line| {
+                line.to_ascii_lowercase()
+                    .contains(&mark.to_ascii_lowercase())
+            })
             .map_or(lines.len(), |at| at + 1),
-        syntax::HtmlEnd::Blank => lines.iter().position(|line| syntax::is_blank(line)).unwrap_or(lines.len()),
+        syntax::HtmlEnd::Blank => lines
+            .iter()
+            .position(|line| syntax::is_blank(line))
+            .unwrap_or(lines.len()),
     };
-    out.extend(lines[..used].iter().map(|line| (*line).to_owned()));
+    out.extend(
+        lines[..used]
+            .iter()
+            .map(|line| (*line).to_owned()),
+    );
     used
 }
 
@@ -177,7 +214,8 @@ fn definition(lines: &[&str], footnote: bool, out: &mut Vec<String>) -> usize {
             if syntax::is_blank(line) {
                 continue;
             }
-            let lazy = used == at && !syntax::interrupts(line) && syntax::definition(line).is_none();
+            let lazy =
+                used == at && !syntax::interrupts(line) && syntax::definition(line).is_none();
             if syntax::indent(line).0 < 4 && !lazy {
                 break;
             }
@@ -186,7 +224,11 @@ fn definition(lines: &[&str], footnote: bool, out: &mut Vec<String>) -> usize {
     } else {
         used = link_definition_len(lines);
     }
-    out.extend(lines[..used].iter().map(|line| line.trim_end_matches(SPACE).to_owned()));
+    out.extend(
+        lines[..used]
+            .iter()
+            .map(|line| line.trim_end_matches(SPACE).to_owned()),
+    );
     used
 }
 
@@ -194,17 +236,27 @@ fn definition(lines: &[&str], footnote: bool, out: &mut Vec<String>) -> usize {
 /// may go over several.
 fn link_definition_len(lines: &[&str]) -> usize {
     let mut used = 1;
-    let after = lines[0].split_once("]:").map_or("", |(_, after)| after.trim_matches(SPACE));
-    let (destination, mut title) = after.split_once([' ', '\t']).unwrap_or((after, ""));
+    let after = lines[0]
+        .split_once("]:")
+        .map_or("", |(_, after)| after.trim_matches(SPACE));
+    let (destination, mut title) = after
+        .split_once([' ', '\t'])
+        .unwrap_or((after, ""));
     if destination.is_empty()
         && let Some(line) = lines.get(used)
     {
-        title = line.trim_matches(SPACE).split_once([' ', '\t']).map_or("", |(_, title)| title);
+        title = line
+            .trim_matches(SPACE)
+            .split_once([' ', '\t'])
+            .map_or("", |(_, title)| title);
         used += 1;
     }
     let mut title = title.trim_matches(SPACE);
     if title.is_empty() {
-        match lines.get(used).map(|line| line.trim_matches(SPACE)) {
+        match lines
+            .get(used)
+            .map(|line| line.trim_matches(SPACE))
+        {
             Some(line) if line.starts_with(['"', '\'', '(']) => {
                 title = line;
                 used += 1;
@@ -218,7 +270,11 @@ fn link_definition_len(lines: &[&str]) -> usize {
         _ => return used,
     };
     let mut closed = title.len() > 1 && title.ends_with(close);
-    while !closed && let Some(line) = lines.get(used).filter(|line| !syntax::is_blank(line)) {
+    while !closed
+        && let Some(line) = lines
+            .get(used)
+            .filter(|line| !syntax::is_blank(line))
+    {
         closed = line.trim_end_matches(SPACE).ends_with(close);
         used += 1;
     }
@@ -247,10 +303,20 @@ fn paragraph(lines: &[&str], context: Context, out: &mut Vec<String>) -> (Kind, 
 
 /// Writes an underlined heading with `#`, where one line can say it.
 fn setext_heading(lines: &[&str], underline: &str, level: usize, out: &mut Vec<String>) {
-    let breaks = lines[..lines.len() - 1].iter().any(|line| prose::is_hard_break(line));
-    let content = lines.iter().map(|line| line.trim_matches(SPACE)).collect::<Vec<_>>().join(" ");
+    let breaks = lines[..lines.len() - 1]
+        .iter()
+        .any(|line| prose::is_hard_break(line));
+    let content = lines
+        .iter()
+        .map(|line| line.trim_matches(SPACE))
+        .collect::<Vec<_>>()
+        .join(" ");
     if breaks || content.ends_with('#') {
-        out.extend(lines.iter().map(|line| line.trim_start_matches(SPACE).to_owned()));
+        out.extend(
+            lines
+                .iter()
+                .map(|line| line.trim_start_matches(SPACE).to_owned()),
+        );
         out.push(underline.trim_matches(SPACE).to_owned());
     } else {
         out.push(heading(level, &content));
@@ -269,9 +335,9 @@ fn open_paragraph(lines: &[&str]) -> bool {
         }
     }
     fence.is_none()
-        && lines
-            .last()
-            .is_some_and(|line| !syntax::is_blank(line) && syntax::heading(line).is_none() && !syntax::is_rule(line))
+        && lines.last().is_some_and(|line| {
+            !syntax::is_blank(line) && syntax::heading(line).is_none() && !syntax::is_rule(line)
+        })
 }
 
 fn quote(lines: &[&str], context: Context, out: &mut Vec<String>) -> Result<usize, String> {
@@ -347,8 +413,14 @@ fn list(
         at += used;
         index += 1;
 
-        let blank = lines[at..].iter().take_while(|line| syntax::is_blank(line)).count();
-        match lines.get(at + blank).and_then(|line| syntax::marker(line)) {
+        let blank = lines[at..]
+            .iter()
+            .take_while(|line| syntax::is_blank(line))
+            .count();
+        match lines
+            .get(at + blank)
+            .and_then(|line| syntax::marker(line))
+        {
             Some(next) if next.same_list(&first) => {
                 if blank > 0 {
                     out.push(String::new());
@@ -363,7 +435,10 @@ fn list(
 
 /// The lines of the item that `lines` starts with, without its mark and indent, and how many they are, without the blank
 /// lines after it.
-fn item<'a>(lines: &[&'a str], marker: syntax::Marker<'_>) -> Result<(Vec<&'a str>, usize), String> {
+fn item<'a>(
+    lines: &[&'a str],
+    marker: syntax::Marker<'_>,
+) -> Result<(Vec<&'a str>, usize), String> {
     // What the mark is followed by, as a part of the line it is in.
     let first = &lines[0][lines[0].len() - marker.content.len()..];
     let mut content = vec![first];
@@ -376,7 +451,11 @@ fn item<'a>(lines: &[&'a str], marker: syntax::Marker<'_>) -> Result<(Vec<&'a st
         }
         let (columns, _) = syntax::indent(line);
         if columns >= marker.offset {
-            content.extend(lines[used..at].iter().map(|line| unindent(line, marker.offset)));
+            content.extend(
+                lines[used..at]
+                    .iter()
+                    .map(|line| unindent(line, marker.offset)),
+            );
             content.push(unindent(line, marker.offset));
         } else if !blank
             && syntax::marker(line).is_none()

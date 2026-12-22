@@ -1,17 +1,17 @@
 //! Parameter hint state: tracks when the caret is inside a function or macro call's arguments, asks the language server
 //! for `textDocument/signatureHelp`, and keeps the active signature's parameters for the caret popup to draw.
 
+use aimer::time::Duration;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::Venus;
 use aimer::input::TextEditingController;
 
+use crate::syntax::SyntaxHighlighter;
 use refractor_base::redraw::Redraw;
 use refractor_lsp::{Lsp, SignatureHelp};
-use crate::syntax::SyntaxHighlighter;
 
 struct Context {
     lsp: Lsp,

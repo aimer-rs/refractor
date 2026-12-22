@@ -103,8 +103,14 @@ impl StashTitle {
             message.strip_prefix("On ").and_then(split)
         };
         match parsed {
-            Some((branch, title)) => Self { title, branch: Some(branch) },
-            None => Self { title: message.to_owned(), branch: None },
+            Some((branch, title)) => Self {
+                title,
+                branch: Some(branch),
+            },
+            None => Self {
+                title: message.to_owned(),
+                branch: None,
+            },
         }
     }
 }
@@ -131,7 +137,10 @@ pub(super) fn submit_stash(prompt: &Rc<GitPrompt>, store: &ProviderHandle<Worksp
         "Could not stash",
         move || {
             let stash = git::stash_files(&root, &files, &message)?;
-            Ok(format!("Stashed \u{201c}{}\u{201d}", StashTitle::of(&stash.message).title))
+            Ok(format!(
+                "Stashed \u{201c}{}\u{201d}",
+                StashTitle::of(&stash.message).title
+            ))
         },
         |prompt| prompt.clear_message(),
     );
@@ -232,27 +241,53 @@ mod tests {
     use super::*;
 
     fn title(title: &str, branch: Option<&str>) -> StashTitle {
-        StashTitle { title: title.to_owned(), branch: branch.map(str::to_owned) }
+        StashTitle {
+            title: title.to_owned(),
+            branch: branch.map(str::to_owned),
+        }
     }
 
     #[test]
     fn a_stash_shows_what_was_written_and_the_branch_it_was_made_on() {
-        assert_eq!(StashTitle::of("On main: tidy the parser"), title("tidy the parser", Some("main")));
-        assert_eq!(StashTitle::of("On feature/x: a: b"), title("a: b", Some("feature/x")), "the first colon ends the branch");
-        assert_eq!(StashTitle::of("On main: "), title("On main: ", None), "nothing written: shown as it is");
+        assert_eq!(
+            StashTitle::of("On main: tidy the parser"),
+            title("tidy the parser", Some("main"))
+        );
+        assert_eq!(
+            StashTitle::of("On feature/x: a: b"),
+            title("a: b", Some("feature/x")),
+            "the first colon ends the branch"
+        );
+        assert_eq!(
+            StashTitle::of("On main: "),
+            title("On main: ", None),
+            "nothing written: shown as it is"
+        );
     }
 
     #[test]
     fn a_stash_made_without_a_message_shows_the_commit_it_was_made_on() {
-        assert_eq!(StashTitle::of("WIP on main: 1a2b3c4 Fix the gutter"), title("WIP 1a2b3c4 Fix the gutter", Some("main")));
-        assert_eq!(StashTitle::of("WIP on (no branch): 1a2b3c4 x"), title("WIP 1a2b3c4 x", Some("(no branch)")));
+        assert_eq!(
+            StashTitle::of("WIP on main: 1a2b3c4 Fix the gutter"),
+            title("WIP 1a2b3c4 Fix the gutter", Some("main"))
+        );
+        assert_eq!(
+            StashTitle::of("WIP on (no branch): 1a2b3c4 x"),
+            title("WIP 1a2b3c4 x", Some("(no branch)"))
+        );
     }
 
     #[test]
     fn a_message_git_did_not_write_is_shown_as_it_is() {
         assert_eq!(StashTitle::of("autostash"), title("autostash", None));
         assert_eq!(StashTitle::of(""), title("", None));
-        assert_eq!(StashTitle::of("Ön mäin: ünïcode"), title("Ön mäin: ünïcode", None));
-        assert_eq!(StashTitle::of("On mäin: ünïcode"), title("ünïcode", Some("mäin")));
+        assert_eq!(
+            StashTitle::of("Ön mäin: ünïcode"),
+            title("Ön mäin: ünïcode", None)
+        );
+        assert_eq!(
+            StashTitle::of("On mäin: ünïcode"),
+            title("ünïcode", Some("mäin"))
+        );
     }
 }

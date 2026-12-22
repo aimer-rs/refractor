@@ -18,20 +18,21 @@ use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, TextOverflow,
     Theme,
 };
-use aimer::{
-    Alignment, AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded, Icons, ProviderHandle,
-    Row, Shortcuts, SizedBox, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    Alignment, AnyWidget, BoxAlignment, BuildContext, Center, Color, Column, Container, Expanded,
+    Icons, ProviderHandle, Row, Shortcuts, SizedBox, State, StateUpdater, StateView,
+    StatefulWidget, Widget, ZeroSizedBox,
+};
 
-use refractor_workspace::workspace::{Workspace, notifier, refresh_status};
-use refractor_workspace::tree_ops::{NameVerdict, validate_name};
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::popup::Popup;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_workspace::tree_ops::{NameVerdict, validate_name};
 use refractor_workspace::tree_prompt::{TreeAsking, TreePrompt, TreePromptKind};
+use refractor_workspace::workspace::{Workspace, notifier, refresh_status};
 
 /// Width of the prompt card in logical pixels.
 const WIDTH: f32 = 380.0;

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use super::*;
-use refractor_lsp::{Place, Position};
 use crate::scratch::Scratch;
+use refractor_lsp::{Place, Position};
 
 fn numbered(count: usize) -> String {
     (1..=count)

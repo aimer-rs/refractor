@@ -6,16 +6,16 @@
 //! looked at now and then and written only when it is not what was last written, so typing costs one comparison of a few paths and
 //! numbers a second, and not a write.
 
+use aimer::time::Duration;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use aimer::time::Duration;
 
 use aimer::{ProviderHandle, Venus};
 use serde::{Deserialize, Serialize};
 
-use refractor_base::settings::Settings;
 use crate::feature_ticks::CrateFeatures;
 use crate::workspace::{Workspace, notifier};
+use refractor_base::settings::Settings;
 
 /// The name of the file that keeps what is of the folder `canonical`: the name of the folder, to be read by a person, and a
 /// hash of the whole path, to tell two folders of the same name apart.
@@ -218,7 +218,9 @@ impl Session {
     /// the folder, to be read by a person, and a hash of the whole path, to tell two folders of the same name apart.
     pub fn file_in(config: &Path, root: &Path) -> PathBuf {
         let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        config.join(Self::FOLDER).join(file_name_for(&canonical))
+        config
+            .join(Self::FOLDER)
+            .join(file_name_for(&canonical))
     }
 
     /// The file of the folder `root` for this user, beside the settings. `None` where there is no place for the settings.
@@ -383,7 +385,9 @@ mod tests {
         let mut space = Workspace::new(dir.0.clone());
         assert!(!Session::of(&space).show_ignored);
         assert!(
-            !Session::of(&space).to_toml().contains("show_ignored"),
+            !Session::of(&space)
+                .to_toml()
+                .contains("show_ignored"),
             "a session of the default is as small as it was"
         );
         space.set_show_ignored(true);

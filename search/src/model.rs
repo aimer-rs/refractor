@@ -5,12 +5,12 @@
 //! the language server is asked for the definitions. What each finds is put in the list as it arrives, and a result that is
 //! for what was typed before is dropped. Without a runtime to run them on (as in the tests) each runs where it is asked.
 
+use aimer::time::{Duration, Instant};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use aimer::time::{Duration, Instant};
 
 use aimer::Venus;
 

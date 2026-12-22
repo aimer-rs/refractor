@@ -7,9 +7,9 @@ use std::collections::HashSet;
 
 use serde_json::Value as Json;
 
-use refractor_lsp::ItemKind;
 use super::scan::{Entry, EntryKind};
 use super::schema::{Alt, Schema, Walk, describe, docs_of};
+use refractor_lsp::ItemKind;
 
 /// Where in a manifest the caret is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,7 +427,11 @@ mod tests {
     /// What choosing `label` at the `|` of `marked` writes, with the `|` where the caret is left.
     fn written(marked: &str, label: &str) -> String {
         let (found, _) = at(marked).expect("offered");
-        let item = found.items.iter().find(|item| item.label == label).expect("the label");
+        let item = found
+            .items
+            .iter()
+            .find(|item| item.label == label)
+            .expect("the label");
         let mut text = item.insert.clone();
         text.insert(item.caret.unwrap_or(text.len()), '|');
         text
@@ -454,7 +458,11 @@ mod tests {
             "[package]\ned|=\"2024\"",
             "[package]\ned|.workspace = true",
         ] {
-            let label = if marked.contains("ed|") { "edition" } else { "path" };
+            let label = if marked.contains("ed|") {
+                "edition"
+            } else {
+                "path"
+            };
             assert_eq!(written(marked, label), format!("{label}|"), "{marked:?}");
         }
     }

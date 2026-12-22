@@ -50,7 +50,11 @@ pub fn selected_text(selection: DiffSelection, model: &MergeModel) -> String {
 /// A selection of the whole of the pane `side` of `model`, or `None` for a pane with no lines.
 pub fn select_all(side: GutterSide, model: &MergeModel) -> Option<DiffSelection> {
     let lines = pane_lines(model, side);
-    DiffSelection::all_of(diff_side(side), lines.len(), lines.last().map_or(0, String::len))
+    DiffSelection::all_of(
+        diff_side(side),
+        lines.len(),
+        lines.last().map_or(0, String::len),
+    )
 }
 
 /// What a point of a side pane is: a glyph of a change (left to the pane's own press, as a
@@ -70,21 +74,20 @@ pub struct PaneHit {
 }
 
 impl PointerHit for PaneHit {
-    fn hit_test(&self, local: Vec2d, viewport: ResolvedSize, constrain_side: Option<DiffSide>) -> HitTarget {
+    fn hit_test(
+        &self,
+        local: Vec2d,
+        viewport: ResolvedSize,
+        constrain_side: Option<DiffSide>,
+    ) -> HitTarget {
         let model = self.model.borrow();
         let scroll_y = result_scroll_y(&self.scroll_live, self.scroll_result_y);
-        let rows = MergeRows::new(&model, scroll_y, self.line_height, self.scale.get()).side(self.side);
+        let rows =
+            MergeRows::new(&model, scroll_y, self.line_height, self.scale.get()).side(self.side);
         // A drag goes on over the glyphs, and a press on one is the glyph's.
         if constrain_side.is_none()
-            && hit_test_pane_actions(
-                &model,
-                self.side,
-                viewport.width,
-                rows,
-                local.x,
-                local.y,
-            )
-            .is_some()
+            && hit_test_pane_actions(&model, self.side, viewport.width, rows, local.x, local.y)
+                .is_some()
         {
             return HitTarget::Gutter;
         }
@@ -92,9 +95,15 @@ impl PointerHit for PaneHit {
         let Some(last) = lines.len().checked_sub(1) else {
             return HitTarget::Gutter;
         };
-        let row = rows.row_at(local.y).floor().clamp(0.0, last as f32) as usize;
+        let row = rows
+            .row_at(local.y)
+            .floor()
+            .clamp(0.0, last as f32) as usize;
         let code_x = CODE_PAD_LEFT
-            - snap_to_device(result_scroll_x(&self.scroll_x_live, self.scroll_x), self.scale.get());
+            - snap_to_device(
+                result_scroll_x(&self.scroll_x_live, self.scroll_x),
+                self.scale.get(),
+            );
         let byte = byte_at_x(&lines[row], local.x - code_x, self.char_width);
         HitTarget::Code {
             side: diff_side(self.side),
@@ -148,14 +157,26 @@ mod tests {
         let ours = hit(GutterSide::Left, 0.0);
         // Row 1, two characters and a little into "ours one".
         let x = CODE_PAD_LEFT + 2.4 * CHAR_W;
-        assert_eq!(ours.hit_test(Vec2d { x, y: 1.5 * LINE_H }, PANE, None), code(DiffSide::Left, 1, 2));
+        assert_eq!(
+            ours.hit_test(Vec2d { x, y: 1.5 * LINE_H }, PANE, None),
+            code(DiffSide::Left, 1, 2)
+        );
         // Scrolled two characters sideways, the same point is two characters further on.
         let scrolled = hit(GutterSide::Left, 2.0 * CHAR_W);
-        assert_eq!(scrolled.hit_test(Vec2d { x, y: 1.5 * LINE_H }, PANE, None), code(DiffSide::Left, 1, 4));
+        assert_eq!(
+            scrolled.hit_test(Vec2d { x, y: 1.5 * LINE_H }, PANE, None),
+            code(DiffSide::Left, 1, 4)
+        );
         // Below the last line is the last line; left of the text is its start.
-        assert_eq!(ours.hit_test(Vec2d { x: 1.0, y: 190.0 }, PANE, None), code(DiffSide::Left, 2, 0));
+        assert_eq!(
+            ours.hit_test(Vec2d { x: 1.0, y: 190.0 }, PANE, None),
+            code(DiffSide::Left, 2, 0)
+        );
         let theirs = hit(GutterSide::Right, 0.0);
-        assert_eq!(theirs.hit_test(Vec2d { x: 1.0, y: 5.0 }, PANE, None), code(DiffSide::Right, 0, 0));
+        assert_eq!(
+            theirs.hit_test(Vec2d { x: 1.0, y: 5.0 }, PANE, None),
+            code(DiffSide::Right, 0, 0)
+        );
     }
 
     #[test]
@@ -164,7 +185,10 @@ mod tests {
         // The conflict's accept glyph, at the right edge of row 1 (see the canvas's hit test).
         let glyph = Vec2d { x: 262.0, y: 28.0 };
         assert_eq!(ours.hit_test(glyph, PANE, None), HitTarget::Gutter);
-        assert_eq!(ours.hit_test(glyph, PANE, Some(DiffSide::Left)), code(DiffSide::Left, 1, 8));
+        assert_eq!(
+            ours.hit_test(glyph, PANE, Some(DiffSide::Left)),
+            code(DiffSide::Left, 1, 8)
+        );
     }
 
     #[test]

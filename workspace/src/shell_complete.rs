@@ -25,7 +25,9 @@ const MAX_CANDIDATES: usize = 200;
 
 /// Programs that print a help text for `<program> <subcommand> --help` and do nothing else. `git` and `npm` open a manual, and `just`
 /// would run a recipe, so they are not here.
-const DEEP_HELP_PROGRAMS: [&str; 8] = ["cargo", "rustup", "gh", "docker", "kubectl", "brew", "uv", "aimer"];
+const DEEP_HELP_PROGRAMS: [&str; 8] = [
+    "cargo", "rustup", "gh", "docker", "kubectl", "brew", "uv", "aimer",
+];
 
 /// How many words of a command (the program and its subcommands) are asked for their help.
 const MAX_HELP_DEPTH: usize = 3;
@@ -115,9 +117,19 @@ impl Word {
         }
         if in_word {
             let open_quote = quote.filter(|_| quote_starts_word);
-            Word { start, text, open_quote, before }
+            Word {
+                start,
+                text,
+                open_quote,
+                before,
+            }
         } else {
-            Word { start: line.len(), text: String::new(), open_quote: None, before }
+            Word {
+                start: line.len(),
+                text: String::new(),
+                open_quote: None,
+                before,
+            }
         }
     }
 
@@ -173,7 +185,25 @@ fn push_written(text: &mut String, c: char, quote: Option<char>, is_home: bool) 
             let special = c.is_whitespace()
                 || matches!(
                     c,
-                    '\'' | '"' | '\\' | '$' | '&' | '|' | ';' | '<' | '>' | '(' | ')' | '*' | '?' | '[' | ']' | '{' | '}' | '#' | '!' | '`'
+                    '\'' | '"'
+                        | '\\'
+                        | '$'
+                        | '&'
+                        | '|'
+                        | ';'
+                        | '<'
+                        | '>'
+                        | '('
+                        | ')'
+                        | '*'
+                        | '?'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '#'
+                        | '!'
+                        | '`'
                 )
                 || (c == '~' && !is_home);
             if special {
@@ -249,14 +279,19 @@ pub fn fish_complete(line: &str, cwd: &Path) -> Option<Vec<Candidate>> {
             }
         }
     }
-    let bytes = receiver.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
+    let bytes = receiver
+        .recv_timeout(Duration::from_millis(500))
+        .unwrap_or_default();
     let mut found = parse_fish(&String::from_utf8_lossy(&bytes));
     found.truncate(MAX_CANDIDATES);
     Some(found)
 }
 
 /// The longest start that every one of `values` has, when it is longer than `typed` and `typed` is the start of all of them.
-pub fn common_extension<'a>(typed: &str, values: impl IntoIterator<Item = &'a str>) -> Option<String> {
+pub fn common_extension<'a>(
+    typed: &str,
+    values: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
     let mut values = values.into_iter();
     let first = values.next()?;
     let mut shared = first.len();
@@ -289,11 +324,17 @@ pub fn parse_help_options(output: &str) -> Vec<(String, String)> {
             .map_or((line, ""), |(spec, description)| (spec, description.trim()));
         let names: Vec<&str> = spec
             .split(", ")
-            .map(|part| part.split([' ', '=', '[', '<', ',']).next().unwrap_or(""))
+            .map(|part| {
+                part.split([' ', '=', '[', '<', ','])
+                    .next()
+                    .unwrap_or("")
+            })
             .filter(|name| name.starts_with('-') && name.len() > 1)
             .collect();
         // `--release` before `-r`: the long one is what is read, and is what is typed first when it is not remembered.
-        let (long, short): (Vec<&str>, Vec<&str>) = names.into_iter().partition(|name| name.starts_with("--"));
+        let (long, short): (Vec<&str>, Vec<&str>) = names
+            .into_iter()
+            .partition(|name| name.starts_with("--"));
         for name in long.into_iter().chain(short) {
             if seen.insert(name) {
                 found.push((name.to_owned(), description.to_owned()));
@@ -346,12 +387,17 @@ pub fn help_path(before: &[String]) -> Vec<String> {
 }
 
 /// The byte range of `word` that a match of `ranges` (in the value) falls on once the value is written (see [`Inserted`]).
-pub fn shift_ranges(ranges: &[Range<usize>], inserted: &Inserted, start: usize) -> Vec<Range<usize>> {
+pub fn shift_ranges(
+    ranges: &[Range<usize>],
+    inserted: &Inserted,
+    start: usize,
+) -> Vec<Range<usize>> {
     let last = inserted.offsets.len().saturating_sub(1);
     ranges
         .iter()
         .map(|range| {
-            (start + inserted.offsets[range.start.min(last)])..(start + inserted.offsets[range.end.min(last)])
+            (start + inserted.offsets[range.start.min(last)])
+                ..(start + inserted.offsets[range.end.min(last)])
         })
         .collect()
 }
@@ -387,11 +433,19 @@ mod tests {
         assert_eq!(w.before, ["cargo", "build"]);
         assert_eq!(w.open_quote, None);
         let w = word("cargo ");
-        assert_eq!((w.start, w.text.as_str(), w.index()), (6, "", 1), "after a space the word is empty and at the end");
+        assert_eq!(
+            (w.start, w.text.as_str(), w.index()),
+            (6, "", 1),
+            "after a space the word is empty and at the end"
+        );
         let w = word("");
         assert_eq!((w.start, w.text.as_str(), w.index()), (0, "", 0));
         let w = word("   ca");
-        assert_eq!((w.start, w.text.as_str(), w.index()), (3, "ca", 0), "spaces before the program are no word");
+        assert_eq!(
+            (w.start, w.text.as_str(), w.index()),
+            (3, "ca", 0),
+            "spaces before the program are no word"
+        );
     }
 
     #[test]
@@ -400,17 +454,30 @@ mod tests {
         assert_eq!((w.start, w.text.as_str()), (3, "my dir/a"));
         assert_eq!(w.before, ["ls"]);
         let w = word(r#"ls "my dir/a"#);
-        assert_eq!((w.start, w.text.as_str(), w.open_quote), (3, "my dir/a", Some('"')));
+        assert_eq!(
+            (w.start, w.text.as_str(), w.open_quote),
+            (3, "my dir/a", Some('"'))
+        );
         let w = word("ls 'my dir/a");
         assert_eq!((w.text.as_str(), w.open_quote), ("my dir/a", Some('\'')));
         let w = word(r#"ls "a\"b"#);
-        assert_eq!(w.text, "a\"b", "an escaped quote inside double quotes is a letter");
+        assert_eq!(
+            w.text, "a\"b",
+            "an escaped quote inside double quotes is a letter"
+        );
         let w = word(r#"ls "a\nb"#);
-        assert_eq!(w.text, "a\\nb", "other backslashes stay inside double quotes");
+        assert_eq!(
+            w.text, "a\\nb",
+            "other backslashes stay inside double quotes"
+        );
         let w = word(r"ls 'a\b");
         assert_eq!(w.text, "a\\b", "nothing is escaped inside single quotes");
         let w = word(r#"git commit -m "fix it" --am"#);
-        assert_eq!(w.before, ["git", "commit", "-m", "fix it"], "a closed quote is one word, without its quotes");
+        assert_eq!(
+            w.before,
+            ["git", "commit", "-m", "fix it"],
+            "a closed quote is one word, without its quotes"
+        );
         assert_eq!(w.text, "--am");
     }
 
@@ -418,25 +485,50 @@ mod tests {
     fn a_quote_that_does_not_open_the_word_is_not_the_one_to_close() {
         let w = word(r#"cargo build --manifest-path="my dir/"#);
         assert_eq!(w.text, "--manifest-path=my dir/");
-        assert_eq!(w.open_quote, None, "it was opened in the middle of the word");
+        assert_eq!(
+            w.open_quote, None,
+            "it was opened in the middle of the word"
+        );
         let w = word(r#"ls "a"b"#);
-        assert_eq!((w.text.as_str(), w.open_quote), ("ab", None), "a closed quote is no open one");
+        assert_eq!(
+            (w.text.as_str(), w.open_quote),
+            ("ab", None),
+            "a closed quote is no open one"
+        );
         let w = word("ls ''");
-        assert_eq!((w.start, w.text.as_str(), w.open_quote), (3, "", None), "an empty quote is a word");
+        assert_eq!(
+            (w.start, w.text.as_str(), w.open_quote),
+            (3, "", None),
+            "an empty quote is a word"
+        );
         assert_eq!(w.before, ["ls"]);
     }
 
     #[test]
     fn a_separator_starts_a_new_command() {
-        for line in ["cargo build && git ch", "cargo build; git ch", "cargo build | git ch", "cargo build || git ch", "cargo build & git ch"] {
+        for line in [
+            "cargo build && git ch",
+            "cargo build; git ch",
+            "cargo build | git ch",
+            "cargo build || git ch",
+            "cargo build & git ch",
+        ] {
             let w = word(line);
             assert_eq!((w.text.as_str(), w.index()), ("ch", 1), "{line}");
             assert_eq!(w.before, ["git"], "{line}");
         }
         let w = word("echo a && ");
-        assert_eq!((w.text.as_str(), w.index(), w.start), ("", 0, 10), "after a separator the program is next");
+        assert_eq!(
+            (w.text.as_str(), w.index(), w.start),
+            ("", 0, 10),
+            "after a separator the program is next"
+        );
         let w = word(r#"echo "a && b" c"#);
-        assert_eq!(w.before, ["echo", "a && b"], "a separator in quotes is a letter");
+        assert_eq!(
+            w.before,
+            ["echo", "a && b"],
+            "a separator in quotes is a letter"
+        );
         let w = word(r"echo a\;b");
         assert_eq!(w.text, "a;b", "an escaped separator is a letter");
     }
@@ -468,28 +560,67 @@ mod tests {
         assert_eq!(written("my dir/", "ls m"), r"my\ dir/");
         assert_eq!(written("it's.txt", "ls i"), r"it\'s.txt");
         assert_eq!(written("a&b;c|d", "x a"), r"a\&b\;c\|d");
-        assert_eq!(written("$HOME (x) [y] {z} *?", "x $"), r"\$HOME\ \(x\)\ \[y\]\ \{z\}\ \*\?");
-        assert_eq!(written("--release", "cargo build --r"), "--release", "a flag is written as it is");
-        assert_eq!(written("--manifest-path=my dir/", "x --m"), r"--manifest-path=my\ dir/", "= is not special");
-        assert_eq!(written("~/Documents/", "ls ~/D"), "~/Documents/", "a ~ that the user typed is kept");
-        assert_eq!(written("~odd", "ls o"), r"\~odd", "a ~ that the user did not type is a letter of a name");
+        assert_eq!(
+            written("$HOME (x) [y] {z} *?", "x $"),
+            r"\$HOME\ \(x\)\ \[y\]\ \{z\}\ \*\?"
+        );
+        assert_eq!(
+            written("--release", "cargo build --r"),
+            "--release",
+            "a flag is written as it is"
+        );
+        assert_eq!(
+            written("--manifest-path=my dir/", "x --m"),
+            r"--manifest-path=my\ dir/",
+            "= is not special"
+        );
+        assert_eq!(
+            written("~/Documents/", "ls ~/D"),
+            "~/Documents/",
+            "a ~ that the user typed is kept"
+        );
+        assert_eq!(
+            written("~odd", "ls o"),
+            r"\~odd",
+            "a ~ that the user did not type is a letter of a name"
+        );
         assert_eq!(written("日本 語", "ls 日"), r"日本\ 語");
         assert_eq!(written("", "ls "), "");
     }
 
     #[test]
     fn a_word_opened_with_a_quote_is_written_in_it_and_closed_unless_it_is_a_folder() {
-        assert_eq!(written("my dir/a b.txt", r#"ls "my"#), r#""my dir/a b.txt""#);
-        assert_eq!(written("my dir/", r#"ls "my"#), r#""my dir/"#, "a folder is left open for what is next");
+        assert_eq!(
+            written("my dir/a b.txt", r#"ls "my"#),
+            r#""my dir/a b.txt""#
+        );
+        assert_eq!(
+            written("my dir/", r#"ls "my"#),
+            r#""my dir/"#,
+            "a folder is left open for what is next"
+        );
         assert_eq!(written("a b", "ls 'a"), "'a b'");
-        assert_eq!(written("it's", "ls 'i"), r"'it'\''s'", "a single quote leaves the quotes and comes back");
+        assert_eq!(
+            written("it's", "ls 'i"),
+            r"'it'\''s'",
+            "a single quote leaves the quotes and comes back"
+        );
         assert_eq!(written(r#"a"b$c\d"#, r#"ls "a"#), r#""a\"b\$c\\d""#);
         assert_eq!(written("x", "ls x"), "x", "an unquoted word is not quoted");
     }
 
     #[test]
     fn a_written_value_says_the_same_thing_when_it_is_read_again() {
-        for value in ["my dir/a b.txt", "it's.txt", r#"a"b"#, "a&b;c", r"back\slash", "日本 語", "$x `y`", "tab\there"] {
+        for value in [
+            "my dir/a b.txt",
+            "it's.txt",
+            r#"a"b"#,
+            "a&b;c",
+            r"back\slash",
+            "日本 語",
+            "$x `y`",
+            "tab\there",
+        ] {
             for line in ["ls m", r#"ls "m"#, "ls 'm"] {
                 let w = word(line);
                 let text = insertion(value, &w).text;
@@ -506,12 +637,21 @@ mod tests {
         assert_eq!(made.text, r"my\ dir");
         assert_eq!(made.offsets.len(), "my dir".len() + 1);
         assert_eq!(made.offsets[0], 0);
-        assert_eq!(made.offsets[2], 2, "the offset of the space is where its backslash is");
-        assert_eq!(made.offsets[3], 4, "the letter after it, past the backslash and the space");
+        assert_eq!(
+            made.offsets[2], 2,
+            "the offset of the space is where its backslash is"
+        );
+        assert_eq!(
+            made.offsets[3], 4,
+            "the letter after it, past the backslash and the space"
+        );
         assert_eq!(*made.offsets.last().expect("an end"), made.text.len());
         let made = insertion("a b", &word(r#"ls ""#));
         assert_eq!(made.text, r#""a b""#);
-        assert_eq!(made.offsets[0], 1, "the opening quote is before the first letter");
+        assert_eq!(
+            made.offsets[0], 1,
+            "the opening quote is before the first letter"
+        );
         assert_eq!(made.offsets[3], 4, "the closing quote is after the last");
         let made = insertion("日本", &word("ls "));
         assert_eq!(made.offsets, [0, 0, 0, 3, 3, 3, 6]);
@@ -533,28 +673,73 @@ mod tests {
         assert_eq!(
             parse_fish(out),
             vec![
-                Candidate { value: "--release".into(), description: "Build artifacts in release mode".into() },
-                Candidate { value: "--release-x".into(), description: String::new() },
-                Candidate { value: "b".into(), description: "alias: build".into() },
-                Candidate { value: "my dir/".into(), description: String::new() },
+                Candidate {
+                    value: "--release".into(),
+                    description: "Build artifacts in release mode".into()
+                },
+                Candidate {
+                    value: "--release-x".into(),
+                    description: String::new()
+                },
+                Candidate {
+                    value: "b".into(),
+                    description: "alias: build".into()
+                },
+                Candidate {
+                    value: "my dir/".into(),
+                    description: String::new()
+                },
             ]
         );
         assert_eq!(parse_fish(""), vec![]);
-        assert_eq!(parse_fish("a\r\nb\tc d\r\n")[1].description, "c d", "CRLF is taken off");
-        assert_eq!(parse_fish("a\tb\tc")[0].description, "b\tc", "only the first tab splits");
+        assert_eq!(
+            parse_fish("a\r\nb\tc d\r\n")[1].description,
+            "c d",
+            "CRLF is taken off"
+        );
+        assert_eq!(
+            parse_fish("a\tb\tc")[0].description,
+            "b\tc",
+            "only the first tab splits"
+        );
     }
 
     #[test]
     fn a_common_extension_is_the_longest_start_that_all_share_and_the_word_has_not_got() {
-        assert_eq!(common_extension("--re", ["--release", "--remap", "--registry"]).as_deref(), Some("--re"), "nothing more is shared");
-        assert_eq!(common_extension("--rel", ["--release", "--release-x"]).as_deref(), Some("--release"));
-        assert_eq!(common_extension("b", ["build"]).as_deref(), Some("build"), "one value is all of it");
+        assert_eq!(
+            common_extension("--re", ["--release", "--remap", "--registry"]).as_deref(),
+            Some("--re"),
+            "nothing more is shared"
+        );
+        assert_eq!(
+            common_extension("--rel", ["--release", "--release-x"]).as_deref(),
+            Some("--release")
+        );
+        assert_eq!(
+            common_extension("b", ["build"]).as_deref(),
+            Some("build"),
+            "one value is all of it"
+        );
         assert_eq!(common_extension("", ["abc", "abd"]).as_deref(), Some("ab"));
-        assert_eq!(common_extension("x", ["abc", "abd"]), None, "the word is not the start of them");
-        assert_eq!(common_extension("ab", ["abc", "abd"]).as_deref(), Some("ab"));
+        assert_eq!(
+            common_extension("x", ["abc", "abd"]),
+            None,
+            "the word is not the start of them"
+        );
+        assert_eq!(
+            common_extension("ab", ["abc", "abd"]).as_deref(),
+            Some("ab")
+        );
         assert_eq!(common_extension("a", []), None);
-        assert_eq!(common_extension("日", ["日本語", "日本人"]).as_deref(), Some("日本"), "it is cut at a letter, not in the middle of one");
-        assert_eq!(common_extension("e", ["e\u{301}a", "e\u{301}b"]).as_deref(), Some("e\u{301}"));
+        assert_eq!(
+            common_extension("日", ["日本語", "日本人"]).as_deref(),
+            Some("日本"),
+            "it is cut at a letter, not in the middle of one"
+        );
+        assert_eq!(
+            common_extension("e", ["e\u{301}a", "e\u{301}b"]).as_deref(),
+            Some("e\u{301}")
+        );
     }
 
     #[test]
@@ -573,9 +758,29 @@ Commands:
   run    not a flag
 ";
         let found = parse_help_options(help);
-        let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["--release", "-r", "--manifest-path", "--package", "-p", "--jobs", "-j", "--help", "-h", "--no-desc"]);
-        assert_eq!(found[0].1, "Build artifacts in release mode, with optimizations");
+        let names: Vec<&str> = found
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "--release",
+                "-r",
+                "--manifest-path",
+                "--package",
+                "-p",
+                "--jobs",
+                "-j",
+                "--help",
+                "-h",
+                "--no-desc"
+            ]
+        );
+        assert_eq!(
+            found[0].1,
+            "Build artifacts in release mode, with optimizations"
+        );
         assert_eq!(found[2].1, "Path to Cargo.toml");
         assert_eq!(found[9].1, "");
         assert_eq!(parse_help_options(""), vec![]);
@@ -594,9 +799,15 @@ Commands:
     #[test]
     fn fish_is_not_asked_what_it_would_run() {
         let dir = std::env::temp_dir();
-        assert_eq!(fish_complete("echo (touch /tmp/refractor-subst) ", &dir), Some(Vec::new()).filter(|_| fish_program().is_some()));
+        assert_eq!(
+            fish_complete("echo (touch /tmp/refractor-subst) ", &dir),
+            Some(Vec::new()).filter(|_| fish_program().is_some())
+        );
         assert!(!Path::new("/tmp/refractor-subst").exists());
-        assert_eq!(fish_complete("echo `x` ", &dir), Some(Vec::new()).filter(|_| fish_program().is_some()));
+        assert_eq!(
+            fish_complete("echo `x` ", &dir),
+            Some(Vec::new()).filter(|_| fish_program().is_some())
+        );
     }
 
     #[test]
@@ -608,7 +819,13 @@ Commands:
         scratch.file("my dir/a b.txt", "");
         scratch.file("plain.txt", "");
         let found = fish_complete("ls my", &scratch.0).expect("fish was found");
-        assert_eq!(found.iter().map(|c| c.value.as_str()).collect::<Vec<_>>(), ["my dir/"]);
+        assert_eq!(
+            found
+                .iter()
+                .map(|c| c.value.as_str())
+                .collect::<Vec<_>>(),
+            ["my dir/"]
+        );
         let found = fish_complete(r"ls my\ dir/", &scratch.0).expect("fish was found");
         assert_eq!(found[0].value, "my dir/a b.txt", "the value is not escaped");
         let found = fish_complete("ls pl", &scratch.0).expect("fish was found");

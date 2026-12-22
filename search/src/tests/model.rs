@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::*;
-use refractor_lsp::Lsp;
 use crate::Kind;
 use crate::scratch::Scratch;
+use refractor_lsp::Lsp;
 
 /// A server that is not there, which answers at once that it cannot say.
 fn no_server(root: PathBuf) -> Lsp {
@@ -266,11 +266,19 @@ fn a_folder_in_the_query_keeps_the_text_to_it() {
     search.set_query("needle");
     assert_eq!(search.hits().len(), 4);
     search.set_query("in:src needle");
-    let details: Vec<_> = search.hits().iter().map(|hit| hit.detail.clone()).collect();
+    let details: Vec<_> = search
+        .hits()
+        .iter()
+        .map(|hit| hit.detail.clone())
+        .collect();
     assert_eq!(details, ["src/body/mod.rs:1", "src/request.rs:2"]);
     // The text is not searched for with the folder in it.
     search.set_query("needle in:tests");
-    let details: Vec<_> = search.hits().iter().map(|hit| hit.detail.clone()).collect();
+    let details: Vec<_> = search
+        .hits()
+        .iter()
+        .map(|hit| hit.detail.clone())
+        .collect();
     assert_eq!(details, ["tests/request_test.rs:1"]);
 }
 
@@ -292,7 +300,11 @@ fn the_all_tab_keeps_files_and_text_to_the_folder() {
     let dir = scoped_project();
     let search = search(&dir);
     search.set_query("in:tests request");
-    let details: Vec<_> = search.hits().iter().map(|hit| hit.detail.clone()).collect();
+    let details: Vec<_> = search
+        .hits()
+        .iter()
+        .map(|hit| hit.detail.clone())
+        .collect();
     assert_eq!(details, ["tests"], "{details:?}");
 }
 
@@ -346,12 +358,19 @@ fn a_position_after_the_name_still_goes_with_a_folder() {
 #[test]
 fn symbols_are_kept_to_the_folder() {
     use refractor_lsp::{Place, Position, Symbol, SymbolKind};
-    let at = Position { line: 0, character: 0 };
+    let at = Position {
+        line: 0,
+        character: 0,
+    };
     let symbol = |path: &str| Symbol {
         name: "Request".to_owned(),
         kind: SymbolKind::Struct,
         container: None,
-        place: Place { path: PathBuf::from(path), at, end: at },
+        place: Place {
+            path: PathBuf::from(path),
+            at,
+            end: at,
+        },
     };
     let symbols = || {
         vec![
@@ -362,11 +381,19 @@ fn symbols_are_kept_to_the_folder() {
         ]
     };
     let paths = |kept: Vec<Symbol>| -> Vec<PathBuf> {
-        kept.into_iter().map(|symbol| symbol.place.path).collect()
+        kept.into_iter()
+            .map(|symbol| symbol.place.path)
+            .collect()
     };
     let root = std::path::Path::new("/p");
     let src = Search::inside(&root.join("src"), symbols());
-    assert_eq!(paths(src), [PathBuf::from("/p/src/body/lib.rs"), PathBuf::from("/p/src/lib.rs")]);
+    assert_eq!(
+        paths(src),
+        [
+            PathBuf::from("/p/src/body/lib.rs"),
+            PathBuf::from("/p/src/lib.rs")
+        ]
+    );
     assert_eq!(paths(Search::inside(root, symbols())).len(), 4);
 }
 

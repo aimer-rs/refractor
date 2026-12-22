@@ -31,7 +31,9 @@ pub fn commit_changed_files(dir: &Path, commit_id: &str) -> Result<Vec<ChangedFi
         .workdir()
         .ok_or_else(|| "bare repository".to_string())?;
     let oid = Oid::from_str(commit_id).map_err(|e| e.to_string())?;
-    let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+    let commit = repo
+        .find_commit(oid)
+        .map_err(|e| e.to_string())?;
     let new_tree = commit.tree().map_err(|e| e.to_string())?;
     let old_tree = commit
         .parent(0)
@@ -81,7 +83,11 @@ pub fn working_tree_diff_content(
         .workdir()
         .ok_or_else(|| "bare repository".to_string())?;
 
-    let (left_label, left_bytes) = match repo.head().ok().and_then(|h| h.peel_to_commit().ok()) {
+    let (left_label, left_bytes) = match repo
+        .head()
+        .ok()
+        .and_then(|h| h.peel_to_commit().ok())
+    {
         Some(head_commit) => {
             let short = short_oid(head_commit.id());
             let bytes = head_commit
@@ -117,7 +123,9 @@ pub fn commit_diff_content(
 ) -> Result<DiffFileContent, String> {
     let repo = open_repo(dir)?;
     let oid = Oid::from_str(commit_id).map_err(|e| e.to_string())?;
-    let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+    let commit = repo
+        .find_commit(oid)
+        .map_err(|e| e.to_string())?;
     let right_label = short_oid(oid);
     let right_tree = commit.tree().map_err(|e| e.to_string())?;
     let right_bytes = read_blob_from_tree(&repo, &right_tree, rel_path).unwrap_or_default();
@@ -143,7 +151,11 @@ fn short_oid(oid: Oid) -> String {
     full.get(..8).unwrap_or(&full).to_string()
 }
 
-fn read_blob_from_tree(repo: &git2::Repository, tree: &Tree<'_>, rel_path: &Path) -> Option<Vec<u8>> {
+fn read_blob_from_tree(
+    repo: &git2::Repository,
+    tree: &Tree<'_>,
+    rel_path: &Path,
+) -> Option<Vec<u8>> {
     let entry = tree.get_path(rel_path).ok()?;
     let blob = repo.find_blob(entry.id()).ok()?;
     Some(blob.content().to_vec())
@@ -188,7 +200,9 @@ mod tests {
         let file = scratch.0.join(name);
         std::fs::write(&file, content).expect("write initial file");
         let mut index = repo.index().expect("index");
-        index.add_path(Path::new(name)).expect("add path");
+        index
+            .add_path(Path::new(name))
+            .expect("add path");
         let tree_id = index.write_tree().expect("write tree");
         let tree = repo.find_tree(tree_id).expect("find tree");
         let sig = git2::Signature::now("Test", "test@example.com").expect("sig");
@@ -201,8 +215,11 @@ mod tests {
     #[test]
     fn working_tree_diff_reads_head_and_disk_or_live_buffer() {
         let (scratch, first_oid) = init_repo_with_file("wt_diff", "hello.rs", "fn main() {}\n");
-        std::fs::write(scratch.0.join("hello.rs"), "fn main() { println!(\"hi\"); }\n")
-            .expect("modify file");
+        std::fs::write(
+            scratch.0.join("hello.rs"),
+            "fn main() { println!(\"hi\"); }\n",
+        )
+        .expect("modify file");
 
         let disk = working_tree_diff_content(&scratch.0, Path::new("hello.rs"), None)
             .expect("load disk diff");
@@ -216,12 +233,9 @@ mod tests {
             }
         );
 
-        let live = working_tree_diff_content(
-            &scratch.0,
-            Path::new("hello.rs"),
-            Some("fn unsaved() {}\n"),
-        )
-        .expect("load live diff");
+        let live =
+            working_tree_diff_content(&scratch.0, Path::new("hello.rs"), Some("fn unsaved() {}\n"))
+                .expect("load live diff");
         assert_eq!(
             live,
             DiffFileContent::Text {
@@ -240,8 +254,12 @@ mod tests {
         std::fs::write(scratch.0.join("a.rs"), "let a = 2;\n").expect("edit a.rs");
         std::fs::write(scratch.0.join("b.rs"), "let b = 3;\n").expect("add b.rs");
         let mut index = repo.index().expect("index");
-        index.add_path(Path::new("a.rs")).expect("add a");
-        index.add_path(Path::new("b.rs")).expect("add b");
+        index
+            .add_path(Path::new("a.rs"))
+            .expect("add a");
+        index
+            .add_path(Path::new("b.rs"))
+            .expect("add b");
         let tree_id = index.write_tree().expect("write tree");
         let tree = repo.find_tree(tree_id).expect("find tree");
         let parent = repo

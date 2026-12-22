@@ -39,33 +39,56 @@ fn type_kinds_have_distinct_colors_and_unsafe_tokens_get_a_golden_rounded_backgr
         "interface",
     ]
     .iter()
-    .map(|kind| scheme.rule_of(kind, &[]).expect(kind).look.color)
+    .map(|kind| {
+        scheme
+            .rule_of(kind, &[])
+            .expect(kind)
+            .look
+            .color
+    })
     .collect();
     for (i, color) in colors.iter().enumerate() {
         assert!(
-            colors.iter().skip(i + 1).all(|other| other != color),
+            colors
+                .iter()
+                .skip(i + 1)
+                .all(|other| other != color),
             "every type kind has its own color: {colors:?}"
         );
     }
 
     // Unsafe modifier applies a high-contrast golden rounded pill on meaningful tokens, but not on punctuation.
-    let unsafe_fn = scheme.style_for("function", &["unsafe"]).unwrap();
+    let unsafe_fn = scheme
+        .style_for("function", &["unsafe"])
+        .unwrap();
     assert_eq!(unsafe_fn.color, Some(scheme.unsafe_foreground()));
     assert_eq!(unsafe_fn.background_color, Some(scheme.unsafe_background()));
     assert_eq!(unsafe_fn.background_radius, Some(Scheme::UNSAFE_RADIUS));
 
-    let unsafe_kw = scheme.style_for("keyword", &["unsafe"]).unwrap();
+    let unsafe_kw = scheme
+        .style_for("keyword", &["unsafe"])
+        .unwrap();
     assert_eq!(unsafe_kw.color, Some(scheme.unsafe_foreground()));
     assert_eq!(unsafe_kw.font_weight, Some(FontWeight::Bold));
     assert_eq!(unsafe_kw.background_color, Some(scheme.unsafe_background()));
 
-    let unsafe_op = scheme.style_for("operator", &["unsafe"]).unwrap();
+    let unsafe_op = scheme
+        .style_for("operator", &["unsafe"])
+        .unwrap();
     assert_eq!(unsafe_op.color, Some(scheme.unsafe_foreground()));
     assert_eq!(unsafe_op.background_color, Some(scheme.unsafe_background()));
     assert_eq!(unsafe_op.background_radius, Some(Scheme::UNSAFE_RADIUS));
 
-    assert!(scheme.style_for("parenthesis", &["unsafe"]).is_none());
-    assert!(scheme.style_for("punctuation", &["unsafe"]).is_none());
+    assert!(
+        scheme
+            .style_for("parenthesis", &["unsafe"])
+            .is_none()
+    );
+    assert!(
+        scheme
+            .style_for("punctuation", &["unsafe"])
+            .is_none()
+    );
 }
 
 #[test]
@@ -148,14 +171,7 @@ fn the_rule_that_asks_for_the_most_modifiers_of_those_a_token_has_is_the_one() {
 
 #[test]
 fn what_no_rule_is_for_is_left_to_the_grammar() {
-    for kind in [
-        "string",
-        "comment",
-        "number",
-        "operator",
-        "unknownKind",
-        "",
-    ] {
+    for kind in ["string", "comment", "number", "operator", "unknownKind", ""] {
         assert!(dark(kind, &[]).is_none(), "{kind}");
         assert!(
             Scheme::for_mode(ThemeMode::Dark)
@@ -217,10 +233,15 @@ fn a_module_and_a_crate_have_a_color_of_their_own_in_both_modes() {
         let rule = scheme
             .rule_of("namespace", &[])
             .unwrap_or_else(|| panic!("{mode:?}: a module has a rule"));
-        assert!(!rule.look.bold && !rule.look.underline, "{mode:?}: it is a color and nothing else");
+        assert!(
+            !rule.look.bold && !rule.look.underline,
+            "{mode:?}: it is a color and nothing else"
+        );
         // A crate is a namespace with more to say about it, and is not told from a module.
         assert_eq!(
-            scheme.rule_of("namespace", &["crateRoot", "library"]).map(|rule| rule.look.color),
+            scheme
+                .rule_of("namespace", &["crateRoot", "library"])
+                .map(|rule| rule.look.color),
             Some(rule.look.color),
             "{mode:?}"
         );
@@ -235,10 +256,22 @@ fn a_module_and_a_crate_have_a_color_of_their_own_in_both_modes() {
         assert!(scheme.style_for("namespace", &[]).is_some());
         // Far enough from every other color, and farther from the blue of a method, which a path leads to: a `time::` that looks like a
         // `from_millis(` is read as one.
-        for other in scheme.rules.iter().filter(|other| other.kind != "namespace") {
-            let floor = if matches!(other.kind, "function" | "method") { 100.0 } else { 45.0 };
+        for other in scheme
+            .rules
+            .iter()
+            .filter(|other| other.kind != "namespace")
+        {
+            let floor = if matches!(other.kind, "function" | "method") {
+                100.0
+            } else {
+                45.0
+            };
             let distance = distance(rule.look.color, other.look.color);
-            assert!(distance >= floor, "{mode:?}: a module is {distance:.0} from {} and must be {floor} at least", other.kind);
+            assert!(
+                distance >= floor,
+                "{mode:?}: a module is {distance:.0} from {} and must be {floor} at least",
+                other.kind
+            );
         }
     }
 }
@@ -254,7 +287,10 @@ fn distance(a: Color, b: Color) -> f32 {
 /// white of the dark page. On a white page it is the dark of the ink, which is what white is there: white itself would be gone.
 #[test]
 fn a_static_is_bold_and_white_on_the_dark_page_and_as_dark_as_the_ink_on_the_light_one() {
-    for (mode, ink) in [(ThemeMode::Dark, rgb(255, 255, 255)), (ThemeMode::Light, rgb(24, 24, 32))] {
+    for (mode, ink) in [
+        (ThemeMode::Dark, rgb(255, 255, 255)),
+        (ThemeMode::Light, rgb(24, 24, 32)),
+    ] {
         let scheme = Scheme::for_mode(mode);
         for (kind, modifiers) in [
             ("static", &[][..]),
@@ -264,17 +300,33 @@ fn a_static_is_bold_and_white_on_the_dark_page_and_as_dark_as_the_ink_on_the_lig
             ("variable", &["static", "mutable"][..]),
             ("variable", &["declaration", "static"][..]),
         ] {
-            let look = scheme.rule_of(kind, modifiers).unwrap_or_else(|| panic!("{mode:?} {kind} {modifiers:?}")).look;
+            let look = scheme
+                .rule_of(kind, modifiers)
+                .unwrap_or_else(|| panic!("{mode:?} {kind} {modifiers:?}"))
+                .look;
             assert_eq!(look.color, ink, "{mode:?} {kind} {modifiers:?}");
             assert!(look.bold, "{mode:?} {kind} {modifiers:?} is bold");
-            assert_eq!(look.underline, modifiers.contains(&"mutable"), "{mode:?} {kind} {modifiers:?}: only a mutable one is underlined");
+            assert_eq!(
+                look.underline,
+                modifiers.contains(&"mutable"),
+                "{mode:?} {kind} {modifiers:?}: only a mutable one is underlined"
+            );
         }
     }
     // It is read on the page it is on: the light one is far from white, and the dark one is far from black.
     let light = scheme_color(ThemeMode::Light).to_rgba();
-    assert!([light.0, light.1, light.2].iter().all(|channel| *channel < 80), "{light:?}");
+    assert!(
+        [light.0, light.1, light.2]
+            .iter()
+            .all(|channel| *channel < 80),
+        "{light:?}"
+    );
 }
 
 fn scheme_color(mode: ThemeMode) -> Color {
-    Scheme::for_mode(mode).rule_of("static", &[]).expect("a rule").look.color
+    Scheme::for_mode(mode)
+        .rule_of("static", &[])
+        .expect("a rule")
+        .look
+        .color
 }

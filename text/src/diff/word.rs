@@ -91,7 +91,11 @@ pub fn inline_diff(left: &str, right: &str) -> (Vec<Range<usize>>, Vec<Range<usi
     (left_ranges, right_ranges)
 }
 
-pub(crate) fn intern_str<'a>(map: &mut HashMap<&'a str, u32>, next_id: &mut u32, s: &'a str) -> u32 {
+pub(crate) fn intern_str<'a>(
+    map: &mut HashMap<&'a str, u32>,
+    next_id: &mut u32,
+    s: &'a str,
+) -> u32 {
     *map.entry(s).or_insert_with(|| {
         let id = *next_id;
         *next_id += 1;
@@ -281,8 +285,18 @@ mod tests {
         let left = "    AimerApp, ChildBuilder, Column,";
         let right = "    AimerApp, BuildContextRetain, Column,";
         let (l, r) = inline_diff(left, right);
-        assert_eq!(l.iter().map(|rg| &left[rg.clone()]).collect::<Vec<_>>(), vec!["ChildBuilder"]);
-        assert_eq!(r.iter().map(|rg| &right[rg.clone()]).collect::<Vec<_>>(), vec!["BuildContextRetain"]);
+        assert_eq!(
+            l.iter()
+                .map(|rg| &left[rg.clone()])
+                .collect::<Vec<_>>(),
+            vec!["ChildBuilder"]
+        );
+        assert_eq!(
+            r.iter()
+                .map(|rg| &right[rg.clone()])
+                .collect::<Vec<_>>(),
+            vec!["BuildContextRetain"]
+        );
     }
 
     #[test]
@@ -298,7 +312,17 @@ mod tests {
             assert!(right.is_char_boundary(rg.start));
             assert!(right.is_char_boundary(rg.end));
         }
-        assert_eq!(l.iter().map(|rg| &left[rg.clone()]).collect::<Vec<_>>(), vec!["世界"]);
-        assert_eq!(r.iter().map(|rg| &right[rg.clone()]).collect::<Vec<_>>(), vec!["宇宙"]);
+        assert_eq!(
+            l.iter()
+                .map(|rg| &left[rg.clone()])
+                .collect::<Vec<_>>(),
+            vec!["世界"]
+        );
+        assert_eq!(
+            r.iter()
+                .map(|rg| &right[rg.clone()])
+                .collect::<Vec<_>>(),
+            vec!["宇宙"]
+        );
     }
 }

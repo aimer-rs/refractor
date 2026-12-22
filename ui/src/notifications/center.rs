@@ -3,11 +3,11 @@
 
 use aimer::input::button::Button;
 use aimer::style::{FontWeight, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, ProviderContext, ProviderHandle, Row,
-    Scrollable, SizedBox, Stack, StatelessWidget, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, ProviderContext,
+    ProviderHandle, Row, Scrollable, SizedBox, Stack, StatelessWidget, Widget, ZeroSizedBox,
+};
 use refractor_workspace::notifications::Notification;
 use refractor_workspace::workspace::Workspace;
 
@@ -42,7 +42,12 @@ impl NotificationCenter {
         let total: f32 = items
             .iter()
             .map(|item| {
-                let lines = item.message.chars().count().div_ceil(Self::LINE_CHARS).max(1);
+                let lines = item
+                    .message
+                    .chars()
+                    .count()
+                    .div_ceil(Self::LINE_CHARS)
+                    .max(1);
                 let bar = if item.loading { Self::BAR_HEIGHT } else { 0.0 };
                 Self::ROW_CHROME + lines as f32 * Self::LINE_HEIGHT + bar
             })
@@ -55,7 +60,8 @@ impl StatelessWidget for NotificationCenter {
     fn build(&self, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
-        let items = ctx.select::<Workspace, Vec<Notification>>(|space| space.notifications.items().to_vec());
+        let items = ctx
+            .select::<Workspace, Vec<Notification>>(|space| space.notifications.items().to_vec());
         // What can be cleared: what is over. What is going on stays, and is told how it ended.
         let can_clear = items.iter().any(|item| !item.loading);
 
@@ -187,10 +193,16 @@ mod tests {
     #[test]
     fn the_list_is_as_tall_as_what_is_in_it_and_no_taller_than_it_may_be() {
         let one = NotificationCenter::list_height(&notifications(&["short"]));
-        assert_eq!(one, NotificationCenter::ROW_CHROME + NotificationCenter::LINE_HEIGHT);
+        assert_eq!(
+            one,
+            NotificationCenter::ROW_CHROME + NotificationCenter::LINE_HEIGHT
+        );
         let long = "x".repeat(NotificationCenter::LINE_CHARS * 2 + 1);
         let three_lines = NotificationCenter::list_height(&notifications(&[&long]));
-        assert_eq!(three_lines, NotificationCenter::ROW_CHROME + 3.0 * NotificationCenter::LINE_HEIGHT);
+        assert_eq!(
+            three_lines,
+            NotificationCenter::ROW_CHROME + 3.0 * NotificationCenter::LINE_HEIGHT
+        );
         let two = NotificationCenter::list_height(&notifications(&["a", "b"]));
         assert_eq!(two, 2.0 * one, "each row is its own");
         let mut going = Notifications::default();
@@ -201,7 +213,10 @@ mod tests {
             "what is going on has a bar under it"
         );
         let many: Vec<&str> = vec!["a"; 100];
-        assert_eq!(NotificationCenter::list_height(&notifications(&many)), NotificationCenter::LIST_MAX_HEIGHT);
+        assert_eq!(
+            NotificationCenter::list_height(&notifications(&many)),
+            NotificationCenter::LIST_MAX_HEIGHT
+        );
         assert_eq!(NotificationCenter::list_height(&[]), 0.0);
         let accented = "é".repeat(NotificationCenter::LINE_CHARS);
         assert_eq!(

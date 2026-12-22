@@ -8,19 +8,17 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use aimer::canvas::{
-    Canvas, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode,
-};
+use aimer::canvas::{Canvas, FontStyle, Rect, TextHorizontalAlign, TextOverflowMode};
 use aimer::events::pointer::PointerButton;
 use aimer::input::gesture::GestureEvent;
 use aimer::input::gesture::gesture_detector::GestureDetector;
-use aimer::{CanvasPainter, Color, CustomPaint, Dimension, ResolvedSize, Vec2d, Widget};
 use aimer::svg::SvgDocument;
+use aimer::{CanvasPainter, Color, CustomPaint, Dimension, ResolvedSize, Vec2d, Widget};
 
-use refractor_git::log::{LogCommit, RefKind};
-use refractor_git::log_graph::GraphRow;
 use crate::fonts;
 use crate::theme::CodeTheme;
+use refractor_git::log::{LogCommit, RefKind};
+use refractor_git::log_graph::GraphRow;
 
 /// Fixed height of one commit row in logical pixels (declared via `FlexList::item_extent`).
 pub const COMMIT_ROW_HEIGHT: f32 = 26.0;
@@ -392,7 +390,10 @@ fn truncate_to_width(s: &str, max_px: f32, avg_char_px: f32) -> String {
     if count <= max_chars {
         return s.to_owned();
     }
-    let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+    let mut out: String = s
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect();
     out.push('\u{2026}');
     out
 }

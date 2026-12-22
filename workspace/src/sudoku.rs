@@ -133,7 +133,10 @@ impl Game {
             difficulty,
             notes: [0; CELLS],
             notes_mode: false,
-            timing: Timing { played: Duration::ZERO, now: Instant::now() },
+            timing: Timing {
+                played: Duration::ZERO,
+                now: Instant::now(),
+            },
             mistakes: 0,
             locked_until: None,
         }
@@ -183,12 +186,15 @@ impl Game {
 
     /// How much longer the game is locked for, as of the last [`sync`](Self::sync).
     pub fn locked_for(&self) -> Option<Duration> {
-        self.locked_until.map(|until| until.saturating_duration_since(self.timing.now))
+        self.locked_until
+            .map(|until| until.saturating_duration_since(self.timing.now))
     }
 
     /// Whether `cell` has a digit of the player's that is not the one of the solution.
     pub fn is_wrong(&self, cell: usize) -> bool {
-        self.cells.get(cell).is_some_and(|digit| *digit != 0 && !self.given[cell] && *digit != self.solution[cell])
+        self.cells
+            .get(cell)
+            .is_some_and(|digit| *digit != 0 && !self.given[cell] && *digit != self.solution[cell])
     }
 
     /// The boxes of three by three that are completed, as the bits 0 to 8 of a number, the box at the top left being bit 0 and the one
@@ -202,7 +208,10 @@ impl Game {
     /// one does not celebrate it.
     pub fn progress(&self) -> Progress {
         let done = |cells: [usize; 9]| {
-            cells.iter().all(|cell| self.cells[*cell] == self.solution[*cell]) && cells.iter().any(|cell| !self.given[*cell])
+            cells
+                .iter()
+                .all(|cell| self.cells[*cell] == self.solution[*cell])
+                && cells.iter().any(|cell| !self.given[*cell])
         };
         let mask = |line: fn(u8) -> Line| {
             (0..9u8).fold(0u16, |mask, n| {
@@ -210,7 +219,12 @@ impl Game {
                 mask | (u16::from(done(cells)) << n)
             })
         };
-        Progress { rows: mask(Line::Row), columns: mask(Line::Column), boxes: mask(Line::Box), solved: self.is_solved() && self.given.iter().any(|given| !given) }
+        Progress {
+            rows: mask(Line::Row),
+            columns: mask(Line::Column),
+            boxes: mask(Line::Box),
+            solved: self.is_solved() && self.given.iter().any(|given| !given),
+        }
     }
 
     /// The digit in `cell`, or 0 if it is empty (or `cell` is not on the board).
@@ -225,7 +239,10 @@ impl Game {
 
     /// How many digits came with the puzzle.
     pub fn clues(&self) -> usize {
-        self.given.iter().filter(|given| **given).count()
+        self.given
+            .iter()
+            .filter(|given| **given)
+            .count()
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -282,13 +299,20 @@ impl Game {
     /// What a digit does when it is entered: in the [notes mode](Self::notes_mode) it is noted in the selected cell (or taken out of the
     /// notes of it, when it is there), and out of it, it is put in the cell. Returns whether the game changed.
     pub fn enter(&mut self, digit: u8) -> bool {
-        if self.notes_mode { self.note(digit) } else { self.set_digit(digit) }
+        if self.notes_mode {
+            self.note(digit)
+        } else {
+            self.set_digit(digit)
+        }
     }
 
     /// Notes `digit` (1 to 9) in the selected cell, or takes the note out if it is there. A note is for a cell that is empty: one that has
     /// a digit, or that came with the puzzle, has none, and with no cell selected there is nowhere to put it.
     fn note(&mut self, digit: u8) -> bool {
-        let Some(cell) = self.selected.filter(|cell| !self.given[*cell] && self.cells[*cell] == 0) else {
+        let Some(cell) = self
+            .selected
+            .filter(|cell| !self.given[*cell] && self.cells[*cell] == 0)
+        else {
             return false;
         };
         if !(1..=9).contains(&digit) || self.is_locked() {
@@ -300,7 +324,11 @@ impl Game {
 
     /// Whether `digit` is noted in `cell`. A cell that is not on the board has no notes.
     pub fn has_note(&self, cell: usize, digit: u8) -> bool {
-        (1..=9).contains(&digit) && self.notes.get(cell).is_some_and(|notes| notes & (1 << digit) != 0)
+        (1..=9).contains(&digit)
+            && self
+                .notes
+                .get(cell)
+                .is_some_and(|notes| notes & (1 << digit) != 0)
     }
 
     /// Whether the digits that are entered are noted: they are put in the cell otherwise.
@@ -356,7 +384,9 @@ impl Game {
     pub fn conflicts(&self, cell: usize) -> bool {
         let digit = self.digit(cell);
         digit != 0
-            && (0..CELLS).any(|other| other != cell && self.cells[other] == digit && shares_a_unit(cell, other))
+            && (0..CELLS).any(|other| {
+                other != cell && self.cells[other] == digit && shares_a_unit(cell, other)
+            })
     }
 
     /// How many more of `digit` are to go on the board: 9 less those that are on it. 0 for what is no digit.
@@ -364,7 +394,12 @@ impl Game {
         if !(1..=9).contains(&digit) {
             return 0;
         }
-        9usize.saturating_sub(self.cells.iter().filter(|cell| **cell == digit).count())
+        9usize.saturating_sub(
+            self.cells
+                .iter()
+                .filter(|cell| **cell == digit)
+                .count(),
+        )
     }
 
     /// Whether every cell has the digit of the solution. The puzzle has one, so this is the board being full and breaking no rule.
@@ -390,14 +425,18 @@ impl Line {
         match self {
             Line::Row(row) => usize::from(row) * 9 + k,
             Line::Column(column) => k * 9 + usize::from(column),
-            Line::Box(square) => (usize::from(square) / 3 * 3 + k / 3) * 9 + usize::from(square) % 3 * 3 + k % 3,
+            Line::Box(square) => {
+                (usize::from(square) / 3 * 3 + k / 3) * 9 + usize::from(square) % 3 * 3 + k % 3
+            }
             Line::Board => k,
         }
     }
 
     /// The cells of the line, in the order it is read.
     pub fn cells(self) -> Vec<usize> {
-        (0..if self == Line::Board { CELLS } else { 9 }).map(|k| self.cell(k)).collect()
+        (0..if self == Line::Board { CELLS } else { 9 })
+            .map(|k| self.cell(k))
+            .collect()
     }
 }
 
@@ -430,7 +469,9 @@ impl Progress {
 pub fn shares_a_unit(a: usize, b: usize) -> bool {
     let (a_row, a_column) = (a / 9, a % 9);
     let (b_row, b_column) = (b / 9, b % 9);
-    a_row == b_row || a_column == b_column || (a_row / 3 == b_row / 3 && a_column / 3 == b_column / 3)
+    a_row == b_row
+        || a_column == b_column
+        || (a_row / 3 == b_row / 3 && a_column / 3 == b_column / 3)
 }
 
 /// A source of numbers that is the same for the same seed: all that a puzzle needs of chance, so there is no crate for it.
@@ -567,7 +608,9 @@ impl Search {
         let Some((cell, candidates)) = self.most_constrained() else {
             return true;
         };
-        let mut digits: Vec<u8> = (1..=9u8).filter(|digit| candidates & (1 << digit) != 0).collect();
+        let mut digits: Vec<u8> = (1..=9u8)
+            .filter(|digit| candidates & (1 << digit) != 0)
+            .collect();
         rng.shuffle(&mut digits);
         for digit in digits {
             self.put(cell, digit);

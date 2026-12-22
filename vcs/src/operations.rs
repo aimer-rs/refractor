@@ -504,12 +504,18 @@ mod tests {
         let scratch_b = Scratch::new("diverge_b");
         let _repo_b = Repository::clone(remote_url, &scratch_b.0).expect("clone b");
         scratch_b.file("remote.txt", "from remote");
-        commit(&scratch_b.0, &[PathBuf::from("remote.txt")], "Remote commit 1")
-            .expect("remote commit");
+        commit(
+            &scratch_b.0,
+            &[PathBuf::from("remote.txt")],
+            "Remote commit 1",
+        )
+        .expect("remote commit");
         push(&scratch_b.0, Some("origin"), Some(&base_info.branch)).expect("push remote commit");
 
         // Fetch in repo_a so refs/remotes/origin/<branch> sees the incoming commit.
-        let mut remote = repo_a.find_remote("origin").expect("find origin");
+        let mut remote = repo_a
+            .find_remote("origin")
+            .expect("find origin");
         remote
             .fetch(&[&base_info.branch], None, None)
             .expect("fetch origin");

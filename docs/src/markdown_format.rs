@@ -62,7 +62,10 @@ fn front_matter_len(lines: &[&str]) -> usize {
         return 0;
     };
     // A rule at the start of a file is followed by a blank line; front matter is not.
-    if lines.get(1).is_none_or(|line| line.trim().is_empty()) {
+    if lines
+        .get(1)
+        .is_none_or(|line| line.trim().is_empty())
+    {
         return 0;
     }
     lines[1..]

@@ -39,8 +39,7 @@ pub(super) struct TerminalLinkOverlay {
 }
 
 impl TerminalLinkOverlay {
-    const MEASURE_SAMPLE_100: &'static str =
-        "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
+    const MEASURE_SAMPLE_100: &'static str = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -172,7 +171,8 @@ impl RawTerminalLinkOverlay {
         } else {
             self.font_size * 0.82
         };
-        self.cell_metrics.set((cell_w, cell_h, baseline));
+        self.cell_metrics
+            .set((cell_w, cell_h, baseline));
         (cell_w, cell_h, baseline)
     }
 
@@ -188,14 +188,15 @@ impl RawTerminalLinkOverlay {
         let scanned = self.session.with_terminal(|term| {
             let cwd = term.cwd().and_then(parse_osc7_cwd);
             let rows = term.rows();
-            let live_cursor = (term.viewport_offset() == 0 && term.modes().cursor_visible)
-                .then(|| term.cursor());
+            let live_cursor =
+                (term.viewport_offset() == 0 && term.modes().cursor_visible).then(|| term.cursor());
             let mut found = Vec::new();
             for vis_row in 0..rows {
                 let Some(row) = term.visible_row(vis_row) else {
                     continue;
                 };
-                for mut item in links_in_row(row, vis_row, cwd.as_deref(), workspace_root, &mut cache)
+                for mut item in
+                    links_in_row(row, vis_row, cwd.as_deref(), workspace_root, &mut cache)
                 {
                     if let Some(cursor) = live_cursor {
                         if cursor.row == vis_row
@@ -230,7 +231,9 @@ impl RawTerminalLinkOverlay {
         }
         let col = (local_x / cell_w).floor() as usize;
         let row = (local_y / cell_h).floor() as usize;
-        let (rows, cols) = self.session.with_terminal(|t| (t.rows(), t.cols()));
+        let (rows, cols) = self
+            .session
+            .with_terminal(|t| (t.rows(), t.cols()));
         (row < rows && col < cols).then_some((row, col))
     }
 
@@ -596,7 +599,11 @@ mod tests {
         };
 
         let cwd = format!("\x1b]7;{}\x07", root.0.display());
-        assert_eq!(show(&format!("{cwd}notes.txt\r\n")), 1, "the link is decorated");
+        assert_eq!(
+            show(&format!("{cwd}notes.txt\r\n")),
+            1,
+            "the link is decorated"
+        );
         assert_eq!(show("\x1b[2J\x1b[H"), 0, "no link is left to decorate");
     }
 }

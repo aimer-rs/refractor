@@ -8,9 +8,17 @@ use super::syntax::SPACE;
 pub(super) fn width(text: &str) -> usize {
     text.chars()
         .map(|c| match u32::from(c) {
-            0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x200B..=0x200F | 0x20D0..=0x20FF => 0,
+            0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200B..=0x200F
+            | 0x20D0..=0x20FF => 0,
             0xFE00..=0xFE0F | 0xFE20..=0xFE2F => 0,
-            0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F => 2,
+            0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F => 2,
             0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD => 2,
             _ => 1,
         })
@@ -24,27 +32,44 @@ pub(super) fn is_hard_break(line: &str) -> bool {
 
 /// Whether `text` ends with a backslash that is not itself escaped.
 fn ends_escaping(text: &str) -> bool {
-    text.bytes().rev().take_while(|byte| *byte == b'\\').count() % 2 == 1
+    text.bytes()
+        .rev()
+        .take_while(|byte| *byte == b'\\')
+        .count()
+        % 2
+        == 1
 }
 
 /// Writes the lines of a paragraph, joined and wrapped at `width`. A line break that is shown stays, and so do the lines
 /// whose breaks mean something to what reads Markdown: math between `$$`, the `:::` of a callout and the `[!NOTE]` of an
 /// alert.
 pub(super) fn wrap(lines: &[&str], width: usize, out: &mut Vec<String>) {
-    if lines.iter().any(|line| line.trim_start_matches(SPACE).starts_with("$$")) {
-        out.extend(lines.iter().map(|line| line.trim_end_matches(SPACE).to_owned()));
+    if lines
+        .iter()
+        .any(|line| line.trim_start_matches(SPACE).starts_with("$$"))
+    {
+        out.extend(
+            lines
+                .iter()
+                .map(|line| line.trim_end_matches(SPACE).to_owned()),
+        );
         return;
     }
     let mut segment = String::new();
     for (at, line) in lines.iter().enumerate() {
         let last = at + 1 == lines.len();
         let text = line.trim_matches(SPACE);
-        let alone = text.starts_with(":::") || (at == 0 && text.starts_with("[!") && text.ends_with(']'));
+        let alone =
+            text.starts_with(":::") || (at == 0 && text.starts_with("[!") && text.ends_with(']'));
         if alone {
             fill(&segment, width, "", out);
             segment.clear();
             let broken = !last && line.ends_with("  ");
-            out.push(if broken { format!("{text}  ") } else { text.to_owned() });
+            out.push(if broken {
+                format!("{text}  ")
+            } else {
+                text.to_owned()
+            });
             continue;
         }
         if !segment.is_empty() {
@@ -108,7 +133,9 @@ fn may_start_a_line(word: &str) -> bool {
     let all = |mark: u8| word.bytes().all(|byte| byte == mark);
     let number = word
         .strip_suffix(['.', ')'])
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()));
+        .is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        });
     !(number
         || word == "+"
         || all(b'-')
@@ -116,7 +143,9 @@ fn may_start_a_line(word: &str) -> bool {
         || all(b'_')
         || all(b'=')
         || (word.len() <= 6 && all(b'#'))
-        || ["```", "~~~", ">", "|", ":-", ":|", ":::", "$$"].iter().any(|start| word.starts_with(start))
+        || ["```", "~~~", ">", "|", ":-", ":|", ":::", "$$"]
+            .iter()
+            .any(|start| word.starts_with(start))
         || (word.starts_with("[^") && word.contains("]:"))
         || syntax::html(word).is_some_and(|(_, interrupts)| interrupts))
 }
@@ -150,7 +179,12 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 
 /// Where the code span that starts at `at` ends, or the end of its backticks where nothing closes them.
 fn code_end(bytes: &[u8], at: usize) -> usize {
-    let run = |from: usize| bytes[from..].iter().take_while(|byte| **byte == b'`').count();
+    let run = |from: usize| {
+        bytes[from..]
+            .iter()
+            .take_while(|byte| **byte == b'`')
+            .count()
+    };
     let length = run(at);
     let mut next = at + length;
     while next < bytes.len() {
@@ -174,7 +208,8 @@ fn tag_end(text: &str, at: usize) -> usize {
         return at + 1;
     }
     let close = if rest.starts_with("!--") { "-->" } else { ">" };
-    rest.find(close).map_or(at + 1, |end| at + 1 + end + close.len())
+    rest.find(close)
+        .map_or(at + 1, |end| at + 1 + end + close.len())
 }
 
 /// Where the link that starts with the `[` at `at` ends, or the byte after it where it is not one.

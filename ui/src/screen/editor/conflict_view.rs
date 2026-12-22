@@ -10,17 +10,16 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use aimer::animation::{AnimatedPaint, AnimationController, PaintPresentation, curves};
+use aimer::canvas::FontStyle;
 use aimer::input::input::TextHighlighter;
 use aimer::input::{ControllerListener, TextEditingController, TextEditingValue};
-use aimer::canvas::FontStyle;
 use aimer::style::Theme;
 use aimer::time::Duration;
 use aimer::{
     AnyWidget, BuildContext, Column, Container, ContextMenu, ContextMenuItem, ContextMenuShape,
-    CustomPaint, Dimension, Expanded, FocusNode, Focusable,
-    ProviderContext, ProviderHandle, Row, ScrollAxis, ScrollController,
-    Shortcuts, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Vec2d,
-    Widget, ZeroSizedBox,
+    CustomPaint, Dimension, Expanded, FocusNode, Focusable, ProviderContext, ProviderHandle, Row,
+    ScrollAxis, ScrollController, Shortcuts, SizedBox, Stack, State, StateUpdater, StateView,
+    StatefulWidget, Vec2d, Widget, ZeroSizedBox,
 };
 
 use crate::components::frame_watch::{Frame, FrameWatch, Scale};
@@ -35,26 +34,26 @@ use crate::screen::editor::conflict_panes::{
     PaneSelecting, ResultPane, build_interactive_side_pane, build_result_pane, edit_as_text_item,
     vertical_scroll_layer,
 };
-use crate::screen::editor::conflict_selection::{diff_side, pane_lines, select_all, selected_text};
-use crate::screen::editor::context_menu;
-use crate::screen::editor::diff_selection::{
-    DiffPointerAction, DiffPointerState, DiffSelection, DiffSide,
-};
 use crate::screen::editor::conflict_scroll::attach_scroll_sync;
+use crate::screen::editor::conflict_selection::{diff_side, pane_lines, select_all, selected_text};
 use crate::screen::editor::conflict_toolbar::{
     ConflictToolbarActions, conflict_subheader, conflict_toolbar,
 };
+use crate::screen::editor::context_menu;
 use crate::screen::editor::diff_canvas::{DiffRenderData, MONO_ADVANCE_RATIO};
-use crate::screen::editor::diff_paint::CodeMetrics;
-use crate::screen::editor::diff_toolbar::{TOOLBAR_HEIGHT, tooltip_pill};
 use crate::screen::editor::diff_highlight::{LineToken, highlight_lines};
+use crate::screen::editor::diff_paint::CodeMetrics;
+use crate::screen::editor::diff_selection::{
+    DiffPointerAction, DiffPointerState, DiffSelection, DiffSide,
+};
+use crate::screen::editor::diff_toolbar::{TOOLBAR_HEIGHT, tooltip_pill};
 use crate::screen::editor::diff_view::pulse_intensity;
 use crate::theme::CodeTheme;
 use refractor_base::language::Language;
 use refractor_base::settings::{Settings, ThemeMode};
+use refractor_git as git;
 use refractor_text::merge::MergeModel;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
-use refractor_git as git;
 use refractor_workspace::workspace::{Workspace, notifier, open_git_commit, refresh_status};
 
 /// Line height multiplier of JetBrains Mono, used until [`LineHeightProbe`] has measured the real one.
@@ -213,8 +212,14 @@ impl State<ConflictView> for ConflictViewState {
             let new_text = new_model.result_text();
             *self.model.borrow_mut() = new_model;
             self.set_controller_text(&new_text);
-            let first_conflict = self.model.borrow().conflict_region_ids().first().copied();
-            self.feed.begin_file(&self.model.borrow(), first_conflict);
+            let first_conflict = self
+                .model
+                .borrow()
+                .conflict_region_ids()
+                .first()
+                .copied();
+            self.feed
+                .begin_file(&self.model.borrow(), first_conflict);
             self.pulse_controller.reset();
             for scroller in self.vertical_scrollers() {
                 scroller.jump_to(Vec2d::ZERO);
@@ -229,9 +234,10 @@ impl State<ConflictView> for ConflictViewState {
     fn build(this: StateView<Self>, ctx: &BuildContext) -> impl Widget {
         let theme = *CodeTheme::of(ctx);
         let store = ProviderHandle::<Workspace>::of(ctx);
-        let (theme_mode, font_size, tab_spaces) = ctx.select::<Settings, (ThemeMode, f32, usize)>(
-            |s| (s.theme(), s.font_size() as f32, s.tab_spaces() as usize),
-        );
+        let (theme_mode, font_size, tab_spaces) =
+            ctx.select::<Settings, (ThemeMode, f32, usize)>(|s| {
+                (s.theme(), s.font_size() as f32, s.tab_spaces() as usize)
+            });
         let code_metrics = Self::code_metrics(ctx, font_size);
         let line_height = code_metrics.line_height;
         let colors = MergeColors::for_theme(theme_mode, &theme);
@@ -289,7 +295,8 @@ impl State<ConflictView> for ConflictViewState {
                 let m = this.model.borrow();
                 let ours = DiffRenderData::compute_max_cols(&m.ours_lines);
                 let theirs = DiffRenderData::compute_max_cols(&m.theirs_lines);
-                this.side_cols.set(Some((this.revision, ours, theirs)));
+                this.side_cols
+                    .set(Some((this.revision, ours, theirs)));
                 (ours, theirs)
             }
         };
@@ -349,7 +356,10 @@ impl State<ConflictView> for ConflictViewState {
                     .map(|r| r.result_range.start as f32)
                     .unwrap_or(0.0);
                 let target_y = ((target_row - 3.0).max(0.0)) * line_height;
-                scroll.jump_to(Vec2d { x: 0.0, y: target_y });
+                scroll.jump_to(Vec2d {
+                    x: 0.0,
+                    y: target_y,
+                });
                 pulse_controller.reset();
                 pulse_controller.forward_from_first_tick();
                 feed.set_current(Some(region_id));
@@ -422,7 +432,10 @@ impl State<ConflictView> for ConflictViewState {
                         .map(|r| (r.id, r.result_range.start as f32))
                     {
                         let target_y = ((first_unresolved.1 - 3.0).max(0.0)) * line_height;
-                        scroll.jump_to(Vec2d { x: 0.0, y: target_y });
+                        scroll.jump_to(Vec2d {
+                            x: 0.0,
+                            y: target_y,
+                        });
                         pulse_controller.reset();
                         pulse_controller.forward_from_first_tick();
                         feed.set_current(Some(first_unresolved.0));
@@ -446,7 +459,8 @@ impl State<ConflictView> for ConflictViewState {
                         refresh_status(&store);
                         // The last conflict of a merge is staged: what is left is its commit, in the Git panel.
                         let root = store.read().root.clone();
-                        if git::merge_in_progress(&root).is_some_and(|merge| merge.unresolved == 0) {
+                        if git::merge_in_progress(&root).is_some_and(|merge| merge.unresolved == 0)
+                        {
                             open_git_commit(&store);
                         }
                     }
@@ -499,13 +513,8 @@ impl State<ConflictView> for ConflictViewState {
             })
         };
 
-        let subheader = conflict_subheader(
-            theme,
-            &this.rel_path,
-            &this.ours_label,
-            &this.theirs_label,
-        )
-        .boxed();
+        let subheader =
+            conflict_subheader(theme, &this.rel_path, &this.ours_label, &this.theirs_label).boxed();
 
         // Every pointer move asks; only a change of the glyph under the pointer wakes the side panes.
         let set_hovered: Rc<dyn Fn(Option<(GutterSide, usize, GutterAction)>)> = {
@@ -534,7 +543,11 @@ impl State<ConflictView> for ConflictViewState {
             })
         };
         let select_all_in: Rc<dyn Fn(GutterSide)> = {
-            let (feed, model, focus) = (Rc::clone(&feed), Rc::clone(&this.model), this.panes_focus.clone());
+            let (feed, model, focus) = (
+                Rc::clone(&feed),
+                Rc::clone(&this.model),
+                this.panes_focus.clone(),
+            );
             Rc::new(move |side| {
                 focus.request_focus();
                 feed.set_selection(select_all(side, &model.borrow()));
@@ -550,18 +563,25 @@ impl State<ConflictView> for ConflictViewState {
             );
             Rc::new(move |side, pos| {
                 focus.request_focus();
-                let has_selection = feed
-                    .view()
-                    .selection
-                    .is_some_and(|selection| !selection.is_empty() && selection.side == diff_side(side));
+                let has_selection = feed.view().selection.is_some_and(|selection| {
+                    !selection.is_empty() && selection.side == diff_side(side)
+                });
                 let (copy, all) = (Rc::clone(&copy), Rc::clone(&all));
                 let items = vec![
                     ContextMenuItem::new("Copy")
                         .enabled(has_selection)
-                        .hint(if cfg!(target_os = "macos") { "\u{2318}C" } else { "Ctrl+C" })
+                        .hint(if cfg!(target_os = "macos") {
+                            "\u{2318}C"
+                        } else {
+                            "Ctrl+C"
+                        })
                         .on_select(move || copy()),
                     ContextMenuItem::new("Select All")
-                        .hint(if cfg!(target_os = "macos") { "\u{2318}A" } else { "Ctrl+A" })
+                        .hint(if cfg!(target_os = "macos") {
+                            "\u{2318}A"
+                        } else {
+                            "Ctrl+A"
+                        })
                         .on_select(move || all(side)),
                     edit_as_text_item(&edit),
                 ];
@@ -574,7 +594,11 @@ impl State<ConflictView> for ConflictViewState {
             })
         };
         let on_pane_action: Rc<dyn Fn(GutterSide, DiffPointerAction)> = {
-            let (feed, model, focus) = (Rc::clone(&feed), Rc::clone(&this.model), this.panes_focus.clone());
+            let (feed, model, focus) = (
+                Rc::clone(&feed),
+                Rc::clone(&this.model),
+                this.panes_focus.clone(),
+            );
             Rc::new(move |pane, action| match action {
                 DiffPointerAction::Press {
                     side,
@@ -585,13 +609,26 @@ impl State<ConflictView> for ConflictViewState {
                     focus.request_focus();
                     let selection = {
                         let model = model.borrow();
-                        let line = pane_lines(&model, pane).get(pos.row).map_or("", String::as_str);
-                        DiffSelection::pressed(side, pos, click_count, shift, feed.view().selection, line)
+                        let line = pane_lines(&model, pane)
+                            .get(pos.row)
+                            .map_or("", String::as_str);
+                        DiffSelection::pressed(
+                            side,
+                            pos,
+                            click_count,
+                            shift,
+                            feed.view().selection,
+                            line,
+                        )
                     };
                     feed.set_selection(Some(selection));
                 }
                 DiffPointerAction::Drag { side, pos } => {
-                    if let Some(dragged) = feed.view().selection.and_then(|cur| cur.dragged(side, pos)) {
+                    if let Some(dragged) = feed
+                        .view()
+                        .selection
+                        .and_then(|cur| cur.dragged(side, pos))
+                    {
                         feed.set_selection(Some(dragged));
                     }
                 }
@@ -801,21 +838,36 @@ impl State<ConflictView> for ConflictViewState {
         // Copy and Select All of `Ours` and `Theirs`, while they have the focus: bound beside the
         // `Result` text and not around it, which has its own.
         let pane_keys = {
-            let (feed, copy, all) = (Rc::clone(&feed), Rc::clone(&copy_selection), Rc::clone(&select_all_in));
+            let (feed, copy, all) = (
+                Rc::clone(&feed),
+                Rc::clone(&copy_selection),
+                Rc::clone(&select_all_in),
+            );
             Shortcuts::new()
                 .bind_str("CmdOrCtrl+C", move || copy())
                 .bind_str("CmdOrCtrl+A", move || {
-                    let side = match feed.view().selection.map(|selection| selection.side) {
+                    let side = match feed
+                        .view()
+                        .selection
+                        .map(|selection| selection.side)
+                    {
                         Some(DiffSide::Right) => GutterSide::Right,
                         _ => GutterSide::Left,
                     };
                     all(side)
                 })
-                .child(Focusable::new().node(this.panes_focus.clone()).child(ZeroSizedBox::new()))
+                .child(
+                    Focusable::new()
+                        .node(this.panes_focus.clone())
+                        .child(ZeroSizedBox::new()),
+                )
         };
         // Zero-sized, at the top of the column: laid over the view, the focusable took every press
         // and the `Result` text could not be focused.
-        let pane_keys = SizedBox::new().width(0.0).height(0.0).box_child(pane_keys);
+        let pane_keys = SizedBox::new()
+            .width(0.0)
+            .height(0.0)
+            .box_child(pane_keys);
 
         // The hovered toolbar icon's tooltip, under it: the icon says where it is in the window, and
         // the view where it is, so the tooltip lines up however wide the status before the icon is.
@@ -826,7 +878,9 @@ impl State<ConflictView> for ConflictViewState {
                 let Some((tool, icon_x)) = view.tool else {
                     return ZeroSizedBox::new().boxed();
                 };
-                let left = view_frame.get().map_or(icon_x, |(start, _)| icon_x - start.x);
+                let left = view_frame
+                    .get()
+                    .map_or(icon_x, |(start, _)| icon_x - start.x);
                 // Padding and not `Positioned`: the follower is the stack's child, and a
                 // `Positioned` below it is not placed by the stack.
                 Container::new()
@@ -853,19 +907,17 @@ impl State<ConflictView> for ConflictViewState {
             })
             .child(
                 FrameWatch::new(
-                view_frame,
-                Stack::new()
-                    .add_child(
-                        Container::new().color(theme.editor).child(
+                    view_frame,
+                    Stack::new()
+                        .add_child(Container::new().color(theme.editor).child(
                             Column::new().children([
                                 pane_keys.boxed(),
                                 toolbar.boxed(),
                                 subheader,
                                 Expanded::new().child(body).boxed(),
                             ]),
-                        ),
-                    )
-                    .add_child(tooltip),
+                        ))
+                        .add_child(tooltip),
                 )
                 .scale(Rc::clone(&this.scale)),
             )
@@ -927,14 +979,19 @@ impl ConflictViewState {
         // selection moved, and the model would then read the whole file for nothing.
         let seen: RefCell<Option<TextEditingValue>> = RefCell::new(None);
         let listener = self.result_controller.listen(move |value| {
-            let unchanged = seen.borrow().as_ref().is_some_and(|seen| seen.same_text(value));
+            let unchanged = seen
+                .borrow()
+                .as_ref()
+                .is_some_and(|seen| seen.same_text(value));
             // Remembered for a programmatic edit too, or undoing it back to the text before it
             // would be taken for no change.
             *seen.borrow_mut() = Some(value.clone());
             if prog.get() || unchanged {
                 return;
             }
-            let edit = model.borrow_mut().sync_result_text(&value.text());
+            let edit = model
+                .borrow_mut()
+                .sync_result_text(&value.text());
             if let Some(edit) = edit {
                 feed.text_changed(&model.borrow(), Some(edit.lines), edit.layout_changed);
             }
@@ -948,11 +1005,7 @@ impl ConflictViewState {
     }
 }
 
-fn replace_all_text(
-    controller: &TextEditingController,
-    programmatic: &Cell<bool>,
-    new_text: &str,
-) {
+fn replace_all_text(controller: &TextEditingController, programmatic: &Cell<bool>, new_text: &str) {
     let old_len = controller.snapshot().len();
     programmatic.set(true);
     controller.replace_range(0..old_len, new_text);

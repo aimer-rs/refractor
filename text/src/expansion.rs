@@ -55,11 +55,20 @@ impl Expansions {
     /// Shows the macro that starts at the byte `anchor` of `text` as `parts`, which are what each macro used there
     /// expands to. One that is shown on some of the same lines is shown as written again. Does nothing where no macro
     /// starts there.
-    pub fn show(&self, text: &TextSnapshot, syntax: &SyntaxHighlighter, anchor: usize, parts: &[String]) {
+    pub fn show(
+        &self,
+        text: &TextSnapshot,
+        syntax: &SyntaxHighlighter,
+        anchor: usize,
+        parts: &[String],
+    ) {
         let Some(lines) = site_at(text, syntax, anchor).map(|site| lines_of(text, &site)) else {
             return;
         };
-        let code: Vec<&str> = parts.iter().map(|part| part.trim_end()).collect();
+        let code: Vec<&str> = parts
+            .iter()
+            .map(|part| part.trim_end())
+            .collect();
         let mut kept = self.kept.borrow_mut();
         kept.move_to(text);
         kept.open.retain(|(other, _)| {
@@ -92,7 +101,10 @@ impl Expansions {
     pub fn anchors(&self, text: &TextSnapshot) -> Vec<usize> {
         let mut kept = self.kept.borrow_mut();
         kept.move_to(text);
-        kept.open.iter().map(|(anchor, _)| *anchor).collect()
+        kept.open
+            .iter()
+            .map(|(anchor, _)| *anchor)
+            .collect()
     }
 
     /// What is drawn for the expanded macros of `text`, in the order of the text, with no line in two of them. One whose
@@ -106,7 +118,12 @@ impl Expansions {
 
     /// The byte where the macro starts that is shown expanded from line `line` of `text`, if one is. Its cost is that
     /// of the macros that are open, and nothing is written out.
-    pub fn starting_on(&self, text: &TextSnapshot, syntax: &SyntaxHighlighter, line: usize) -> Option<usize> {
+    pub fn starting_on(
+        &self,
+        text: &TextSnapshot,
+        syntax: &SyntaxHighlighter,
+        line: usize,
+    ) -> Option<usize> {
         // The margin asks this of every line it draws: nothing is done where nothing is expanded.
         if self.is_empty() {
             return None;
@@ -120,18 +137,25 @@ impl Expansions {
     /// Whether an edit that removes the bytes `removed` of `text` (or inserts at `removed.start`, when the range is
     /// empty) would change lines that are not drawn. That is one that lands on them, and one that takes the line break
     /// at their edge so that the code beside them joins them.
-    pub fn protects(&self, text: &TextSnapshot, syntax: &SyntaxHighlighter, removed: Range<usize>) -> bool {
-        self.sites(text, syntax).iter().any(|(site, _)| {
-            let lines = lines_of(text, site);
-            if removed.start > lines.end || removed.end < lines.start {
-                return false;
-            }
-            // Whole lines before the block can go, with the line break that ends them.
-            let whole_lines_before = !removed.is_empty()
-                && removed.end == lines.start
-                && text.line_to_byte(text.byte_to_line(removed.start)) == removed.start;
-            !whole_lines_before
-        })
+    pub fn protects(
+        &self,
+        text: &TextSnapshot,
+        syntax: &SyntaxHighlighter,
+        removed: Range<usize>,
+    ) -> bool {
+        self.sites(text, syntax)
+            .iter()
+            .any(|(site, _)| {
+                let lines = lines_of(text, site);
+                if removed.start > lines.end || removed.end < lines.start {
+                    return false;
+                }
+                // Whole lines before the block can go, with the line break that ends them.
+                let whole_lines_before = !removed.is_empty()
+                    && removed.end == lines.start
+                    && text.line_to_byte(text.byte_to_line(removed.start)) == removed.start;
+                !whole_lines_before
+            })
     }
 
     /// Whether Backspace (`backwards`) or Delete with the selection `selection` would change lines that are not drawn.
@@ -151,7 +175,9 @@ impl Expansions {
             let Some(before) = caret.checked_sub(1) else {
                 return false;
             };
-            let crlf = text.byte_at(before) == Some(b'\n') && before >= 1 && text.byte_at(before - 1) == Some(b'\r');
+            let crlf = text.byte_at(before) == Some(b'\n')
+                && before >= 1
+                && text.byte_at(before - 1) == Some(b'\r');
             before - usize::from(crlf)..caret
         } else {
             if caret >= text.len() {
@@ -225,7 +251,12 @@ fn site_at(text: &TextSnapshot, syntax: &SyntaxHighlighter, anchor: usize) -> Op
 /// The bytes of the whole lines that `site` replaces, without the last line break.
 fn lines_of(text: &TextSnapshot, site: &MacroSite) -> Range<usize> {
     let first = text.byte_to_line(site.replaces.start);
-    let last = text.byte_to_line(site.replaces.end.saturating_sub(1).max(site.replaces.start));
+    let last = text.byte_to_line(
+        site.replaces
+            .end
+            .saturating_sub(1)
+            .max(site.replaces.start),
+    );
     line_bytes(text, first).start..line_bytes(text, last).end
 }
 

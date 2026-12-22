@@ -30,7 +30,9 @@ impl LocalWorkspace {
     pub fn of(dir: &Path) -> Option<Self> {
         let (root, manifest) = dir.ancestors().find_map(|folder| {
             let manifest = read(folder)?;
-            manifest.contains_key("workspace").then(|| (folder, manifest))
+            manifest
+                .contains_key("workspace")
+                .then(|| (folder, manifest))
         })?;
         let workspace = manifest.get("workspace")?.as_table()?;
         let listed = |key: &str| {
@@ -41,7 +43,9 @@ impl LocalWorkspace {
                 .flatten()
                 .filter_map(toml::Value::as_str)
         };
-        let excluded: Vec<PathBuf> = listed("exclude").map(|path| normal(&root.join(path))).collect();
+        let excluded: Vec<PathBuf> = listed("exclude")
+            .map(|path| normal(&root.join(path)))
+            .collect();
         let mut folders = vec![normal(root)];
         for member in listed("members") {
             // A `*` in the last name stands for the folders there are.
@@ -53,7 +57,12 @@ impl LocalWorkspace {
                             .into_iter()
                             .flatten()
                             .flatten()
-                            .filter(|entry| entry.file_name().to_string_lossy().starts_with(start))
+                            .filter(|entry| {
+                                entry
+                                    .file_name()
+                                    .to_string_lossy()
+                                    .starts_with(start)
+                            })
                             .map(|entry| normal(&entry.path())),
                     );
                 }
@@ -71,7 +80,11 @@ impl LocalWorkspace {
                 .map(|path| normal(&root.join(path)))
                 .filter(|folder| folder.starts_with(root)),
         );
-        folders.retain(|folder| !excluded.iter().any(|out| folder.starts_with(out)));
+        folders.retain(|folder| {
+            !excluded
+                .iter()
+                .any(|out| folder.starts_with(out))
+        });
         folders.sort();
         folders.dedup();
         let mut crates: Vec<LocalCrate> = folders
@@ -138,7 +151,9 @@ fn parse(text: &str) -> Option<toml::Table> {
             at -= 1;
         }
         let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
-        let end = text[at..].find('\n').map_or(text.len(), |end| at + end);
+        let end = text[at..]
+            .find('\n')
+            .map_or(text.len(), |end| at + end);
         // Left out before, or not on a line: there is nothing more to leave out.
         if text[start..end].trim().is_empty() {
             return None;
@@ -171,13 +186,20 @@ pub(super) fn relative(from: &Path, to: &Path) -> String {
         .zip(to.components())
         .take_while(|(a, b)| a == b)
         .count();
-    let up = from.components().skip(shared).map(|_| "..".to_owned());
+    let up = from
+        .components()
+        .skip(shared)
+        .map(|_| "..".to_owned());
     let down = to
         .components()
         .skip(shared)
         .map(|part| part.as_os_str().to_string_lossy().into_owned());
     let way: Vec<String> = up.chain(down).collect();
-    if way.is_empty() { ".".to_owned() } else { way.join("/") }
+    if way.is_empty() {
+        ".".to_owned()
+    } else {
+        way.join("/")
+    }
 }
 
 #[cfg(test)]
@@ -187,7 +209,13 @@ mod tests {
 
     fn names(dir: &Path) -> Vec<String> {
         LocalWorkspace::of(dir)
-            .map(|workspace| workspace.crates.into_iter().map(|local| local.name).collect())
+            .map(|workspace| {
+                workspace
+                    .crates
+                    .into_iter()
+                    .map(|local| local.name)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -210,10 +238,21 @@ mod tests {
     #[test]
     fn a_line_that_is_half_typed_does_not_hide_the_crates() {
         let root = "[workspace]\nmembers = [\"a\", \"b\"]\n\n[workspace.dependencies]\n";
-        for typed in ["fir", "fir\n", "x = \"1.", "x = { path = \"a\"", "é =\r\n", "x = 1\nx = 2\nfir", "[workspace.dep"] {
+        for typed in [
+            "fir",
+            "fir\n",
+            "x = \"1.",
+            "x = { path = \"a\"",
+            "é =\r\n",
+            "x = 1\nx = 2\nfir",
+            "[workspace.dep",
+        ] {
             let scratch = Scratch::new("cargo-local-typed");
             scratch.file("Cargo.toml", &format!("{root}{typed}"));
-            scratch.file("a/Cargo.toml", "[package]\nname = \"a\"\n[dependencies]\nfir");
+            scratch.file(
+                "a/Cargo.toml",
+                "[package]\nname = \"a\"\n[dependencies]\nfir",
+            );
             scratch.file("b/Cargo.toml", "[package]\nname = \"b\"\n");
             assert_eq!(names(&scratch.0), ["a", "b"], "{typed:?}");
         }
@@ -238,13 +277,22 @@ mod tests {
     #[test]
     fn members_may_be_patterns_and_excluded_and_the_way_between_them_is_relative() {
         let scratch = Scratch::new("cargo-local-members");
-        scratch.file("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/old\"]\n");
+        scratch.file(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/old\"]\n",
+        );
         for name in ["new", "old"] {
-            scratch.file(&format!("crates/{name}/Cargo.toml"), &format!("[package]\nname = \"{name}\"\n"));
+            scratch.file(
+                &format!("crates/{name}/Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\n"),
+            );
         }
         assert_eq!(names(&scratch.0.join("crates/new")), ["new"]);
         assert_eq!(relative(Path::new("/w/a/b"), Path::new("/w/c")), "../../c");
         assert_eq!(relative(Path::new("/w/a"), Path::new("/w/a")), ".");
-        assert_eq!(relative(Path::new("/w/./a/../b"), Path::new("/w/b/\u{e9}")), "\u{e9}");
+        assert_eq!(
+            relative(Path::new("/w/./a/../b"), Path::new("/w/b/\u{e9}")),
+            "\u{e9}"
+        );
     }
 }

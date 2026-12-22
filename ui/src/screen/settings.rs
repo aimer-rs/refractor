@@ -14,14 +14,16 @@ use self::sidebar::SettingsSidebar;
 use self::stepper::Stepper;
 use crate::components::pad::pad;
 use crate::components::rule;
-use refractor_base::settings::{AutoSave, Formatter, LinkedErrorVisual, Settings, TestRunner, ThemeMode};
 use crate::theme::CodeTheme;
 use aimer::style::Theme;
-use aimer::{
-    AnyWidget, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderContext, ProviderHandle, Row,
-    Scrollable, SizedBox, State, StateView, StatefulWidget, Widget,
-};
 use aimer::svg::StaticSvg;
+use aimer::{
+    AnyWidget, BuildContext, Column, Container, Dimension, Expanded, Icons, ProviderContext,
+    ProviderHandle, Row, Scrollable, SizedBox, State, StateView, StatefulWidget, Widget,
+};
+use refractor_base::settings::{
+    AutoSave, Formatter, LinkedErrorVisual, Settings, TestRunner, ThemeMode,
+};
 use std::rc::Rc;
 
 /// A category of settings shown in the left navigation rail.
@@ -114,17 +116,19 @@ impl State<SettingsPage> for SettingsPageState {
         SizedBox::new()
             .width(Dimension::Percent(100.0))
             .height(Dimension::Percent(100.0))
-            .box_child(
-                Row::new().children([
-                    SettingsSidebar::new(section, on_select).boxed(),
-                    rule::vertical(theme.divider).boxed(),
-                    Expanded::new().child(right_pane).boxed(),
-                ]),
-            )
+            .box_child(Row::new().children([
+                SettingsSidebar::new(section, on_select).boxed(),
+                rule::vertical(theme.divider).boxed(),
+                Expanded::new().child(right_pane).boxed(),
+            ]))
     }
 }
 
-fn section_content(section: SettingsSection, ctx: &BuildContext, theme: CodeTheme) -> Column<AnyWidget> {
+fn section_content(
+    section: SettingsSection,
+    ctx: &BuildContext,
+    theme: CodeTheme,
+) -> Column<AnyWidget> {
     let store = ProviderHandle::<Settings>::of(ctx);
     let mut rows: Vec<AnyWidget> = vec![section_heading(section.label(), theme).boxed()];
     rows.extend(match section {
@@ -142,8 +146,8 @@ fn editor_rows(
     store: ProviderHandle<Settings>,
     theme: CodeTheme,
 ) -> Vec<AnyWidget> {
-    let (font_size, tab_spaces, line_width, formatter) =
-        ctx.select::<Settings, (u32, usize, usize, Formatter)>(|settings| {
+    let (font_size, tab_spaces, line_width, formatter) = ctx
+        .select::<Settings, (u32, usize, usize, Formatter)>(|settings| {
             (
                 settings.font_size(),
                 settings.tab_spaces(),
@@ -186,7 +190,10 @@ fn editor_rows(
     .step(10);
 
     let formatter_way = Choice::new(
-        Formatter::ALL.iter().map(|way| way.label()).collect(),
+        Formatter::ALL
+            .iter()
+            .map(|way| way.label())
+            .collect(),
         Formatter::ALL
             .iter()
             .position(|candidate| *candidate == formatter)
@@ -235,14 +242,16 @@ fn saving_rows(
     store: ProviderHandle<Settings>,
     theme: CodeTheme,
 ) -> Vec<AnyWidget> {
-    let (auto_save, auto_save_delay) =
-        ctx.select::<Settings, (AutoSave, u64)>(|settings| {
-            (settings.auto_save(), settings.auto_save_delay_ms())
-        });
+    let (auto_save, auto_save_delay) = ctx.select::<Settings, (AutoSave, u64)>(|settings| {
+        (settings.auto_save(), settings.auto_save_delay_ms())
+    });
 
     let save_store = store;
     let save_way = Choice::new(
-        AutoSave::ALL.iter().map(|way| way.label()).collect(),
+        AutoSave::ALL
+            .iter()
+            .map(|way| way.label())
+            .collect(),
         AutoSave::ALL
             .iter()
             .position(|candidate| *candidate == auto_save)
@@ -256,8 +265,7 @@ fn saving_rows(
 
     let save_delay = Stepper::new(
         auto_save_delay as i64,
-        *Settings::AUTO_SAVE_DELAYS_MS.start() as i64
-            ..=*Settings::AUTO_SAVE_DELAYS_MS.end() as i64,
+        *Settings::AUTO_SAVE_DELAYS_MS.start() as i64..=*Settings::AUTO_SAVE_DELAYS_MS.end() as i64,
         "ms",
         Rc::new(move |delay| {
             change(&store, |settings| {
@@ -290,15 +298,19 @@ fn rust_rows(
     store: ProviderHandle<Settings>,
     theme: CodeTheme,
 ) -> Vec<AnyWidget> {
-    let (visual, auto_nav, runner) = ctx.select::<Settings, (LinkedErrorVisual, bool, TestRunner)>(|settings| {
-        (
-            settings.linked_error_visual(),
-            settings.cargo_auto_navigate_first_error(),
-            settings.test_runner(),
-        )
-    });
+    let (visual, auto_nav, runner) =
+        ctx.select::<Settings, (LinkedErrorVisual, bool, TestRunner)>(|settings| {
+            (
+                settings.linked_error_visual(),
+                settings.cargo_auto_navigate_first_error(),
+                settings.test_runner(),
+            )
+        });
     let linked_visual = Choice::new(
-        LinkedErrorVisual::ALL.iter().map(|way| way.label()).collect(),
+        LinkedErrorVisual::ALL
+            .iter()
+            .map(|way| way.label())
+            .collect(),
         LinkedErrorVisual::ALL
             .iter()
             .position(|candidate| *candidate == visual)
@@ -311,7 +323,10 @@ fn rust_rows(
     );
 
     let test_runner = Choice::new(
-        TestRunner::ALL.iter().map(|runner| runner.label()).collect(),
+        TestRunner::ALL
+            .iter()
+            .map(|runner| runner.label())
+            .collect(),
         TestRunner::ALL
             .iter()
             .position(|candidate| *candidate == runner)
@@ -376,11 +391,7 @@ fn appearance_rows(
             .iter()
             .position(|candidate| *candidate == mode)
             .unwrap_or(0),
-        Rc::new(move |index| {
-            change(&store, |settings| {
-                settings.set_theme(ThemeMode::ALL[index])
-            })
-        }),
+        Rc::new(move |index| change(&store, |settings| settings.set_theme(ThemeMode::ALL[index]))),
     );
 
     vec![
@@ -393,4 +404,3 @@ fn appearance_rows(
         .boxed(),
     ]
 }
-

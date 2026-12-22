@@ -8,21 +8,20 @@ use std::rc::Rc;
 use aimer::input::button::Button;
 use aimer::input::mouse_region::MouseRegion;
 use aimer::style::{LayoutSpacing, TextOverflow, Theme};
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons, Key, ProviderContext,
-    ProviderHandle, Row as Line, SizedBox, State, StateView, StatefulWidget, Widget, list,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Column, Container, Dimension, Expanded, Icons,
+    Key, ProviderContext, ProviderHandle, Row as Line, SizedBox, State, StateView, StatefulWidget,
+    Widget, list,
+};
 
 use super::file_row::change_color;
-use super::tree_view::{
-    AnimatedCollapse, FolderAnimation, chevron, chevron_spacer, row_shell,
-};
+use super::tree_view::{AnimatedCollapse, FolderAnimation, chevron, chevron_spacer, row_shell};
 use crate::components::icon::{icon, material};
 use crate::file_icons::{file_icon, folder_icon};
 use crate::fonts;
-use refractor_git::{Change, CommitFileEntry, GitPrompt};
 use crate::theme::CodeTheme;
+use refractor_git::{Change, CommitFileEntry, GitPrompt};
 use refractor_workspace::workspace::Workspace;
 
 /// Aggregate checkbox state for a folder in the Git changes tree.
@@ -459,15 +458,15 @@ impl State<GitTreeRow> for GitTreeRowState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use refractor_git::operations::ChangedFile;
     use crate::screen::editor::tree_view::ROW_HEIGHT;
-    use refractor_base::scratch::Scratch;
+    use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
     use aimer::style::AnimatedTheme;
-    use aimer::{AimerApp, Provider};
-    use aimer::quiver::HeadlessOptions;
     use aimer::time::Duration;
+    use aimer::{AimerApp, Provider};
+    use refractor_base::scratch::Scratch;
+    use refractor_git::operations::ChangedFile;
 
     fn entry(path: &str, change: Change, selected: bool) -> CommitFileEntry {
         CommitFileEntry {
@@ -549,7 +548,9 @@ mod tests {
 
     #[test]
     fn clicking_folder_in_git_tree_animates_collapse_and_expand_heights() {
-        fn collapse_height<W: Widget + 'static>(app: &aimer::quiver::HeadlessAimerApp<W>) -> Option<f32> {
+        fn collapse_height<W: Widget + 'static>(
+            app: &aimer::quiver::HeadlessAimerApp<W>,
+        ) -> Option<f32> {
             app.interaction_rects()
                 .into_iter()
                 .find_map(|(name, rect)| {
@@ -627,7 +628,9 @@ mod tests {
             "collapse should pass through intermediate heights, got {collapse_heights:?}"
         );
         assert!(
-            collapse_heights.windows(2).all(|w| w[1] <= w[0]),
+            collapse_heights
+                .windows(2)
+                .all(|w| w[1] <= w[0]),
             "collapse heights should decrease monotonically, got {collapse_heights:?}"
         );
         assert_eq!(collapse_heights.last().copied(), Some(0.0));

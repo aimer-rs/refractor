@@ -5,13 +5,14 @@ use crate::fonts;
 use crate::theme::CodeTheme;
 use aimer::input::{ControllerListener, TextEditingController};
 use aimer::style::{LayoutSpacing, TextAlign, Theme};
-use aimer::time::Duration;
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key, PanController, PanListener,
-    PanRegion, Row, SizedBox, State, StateUpdater, StateView, StatefulWidget, Venus, Widget, ZeroSizedBox,
-};
 use aimer::svg::{Svg, SvgDocument};
 use aimer::text::Text;
+use aimer::time::Duration;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Column, Container, Dimension, Expanded, Key,
+    PanController, PanListener, PanRegion, Row, SizedBox, State, StateUpdater, StateView,
+    StatefulWidget, Venus, Widget, ZeroSizedBox,
+};
 use refractor_text::document::Document;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -61,7 +62,8 @@ struct SvgPreviewState {
 
 impl SvgPreviewState {
     fn parse(controller: &TextEditingController) -> Result<SvgDocument, String> {
-        SvgDocument::from_svg(controller.value().text().as_bytes()).map_err(|error| error.to_string())
+        SvgDocument::from_svg(controller.value().text().as_bytes())
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -86,9 +88,13 @@ impl State<SvgPreview> for SvgPreviewState {
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
         let redraw = updater.clone();
-        self.zoom_listener = Some(zoom_controls::follow(&self.controller, &self.buttons, move || {
-            redraw.try_set_state(|state| state.changes += 1);
-        }));
+        self.zoom_listener = Some(zoom_controls::follow(
+            &self.controller,
+            &self.buttons,
+            move || {
+                redraw.try_set_state(|state| state.changes += 1);
+            },
+        ));
         let controller = self.document.controller.clone();
         let generation = Rc::clone(&self.generation);
         let last = RefCell::new(controller.value());
@@ -135,11 +141,13 @@ impl State<SvgPreview> for SvgPreviewState {
         let small = fonts::ui().font_size(12).color(theme.muted);
         let picture: AnyWidget = match &this.shown {
             Some(picture) => PanRegion::new(this.controller.clone()).box_child(
-                Container::new().padding(LayoutSpacing::all(MARGIN)).child(
-                    Svg::new(picture.clone())
-                        .width(Dimension::Percent(100.0))
-                        .height(Dimension::Percent(100.0)),
-                ),
+                Container::new()
+                    .padding(LayoutSpacing::all(MARGIN))
+                    .child(
+                        Svg::new(picture.clone())
+                            .width(Dimension::Percent(100.0))
+                            .height(Dimension::Percent(100.0)),
+                    ),
             ),
             None => Container::new()
                 .padding(LayoutSpacing::all(24))
@@ -154,7 +162,11 @@ impl State<SvgPreview> for SvgPreviewState {
         let message = this.error.clone().unwrap_or_default();
         Column::new().children([
             Expanded::new()
-                .child(Container::new().color(theme.editor).child(picture))
+                .child(
+                    Container::new()
+                        .color(theme.editor)
+                        .child(picture),
+                )
                 .boxed(),
             SizedBox::new()
                 .width(Dimension::Percent(100.0))
@@ -172,7 +184,11 @@ impl State<SvgPreview> for SvgPreviewState {
                                             fonts::ui().font_size(12).color(theme.warning),
                                         ))
                                         .boxed(),
-                                    ZoomControls::new(this.controller.clone(), this.buttons.clone()).boxed(),
+                                    ZoomControls::new(
+                                        this.controller.clone(),
+                                        this.buttons.clone(),
+                                    )
+                                    .boxed(),
                                 ]),
                         ),
                 )

@@ -13,21 +13,22 @@ use aimer::input::input::TextField;
 use aimer::style::{
     BorderRadius, BorderSlice, BorderStyle, BoxBorder, BoxDecoration, LayoutSpacing, Theme,
 };
-use aimer::{
-    AnyWidget, BoxAlignment, BuildContext, Color, Container, Expanded, Icons, Key, Positioned, ProviderHandle, Row,
-    SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Widget, ZeroSizedBox,
-};
 use aimer::text::Text;
+use aimer::{
+    AnyWidget, BoxAlignment, BuildContext, Color, Container, Expanded, Icons, Key, Positioned,
+    ProviderHandle, Row, SizedBox, Stack, State, StateUpdater, StateView, StatefulWidget, Widget,
+    ZeroSizedBox,
+};
 
 use super::lsp_badge::{LspBadge, RIGHT as BADGE_RIGHT, TOP as BADGE_TOP};
-use refractor_text::find::FindState;
-use refractor_workspace::workspace::Workspace;
 use crate::components::icon::icon;
 use crate::components::pad::pad;
 use crate::components::popup::Popup;
 use crate::fonts;
 use crate::theme::CodeTheme;
 use aimer::Center;
+use refractor_text::find::FindState;
+use refractor_workspace::workspace::Workspace;
 
 /// Distance of the floating Find bar from the top and right edges of the editor area.
 pub const TOP: u32 = 10;

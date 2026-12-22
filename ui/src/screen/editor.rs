@@ -23,8 +23,8 @@ mod editor_area;
 mod feature_marker;
 mod file_row;
 mod file_tree;
-mod folder_key;
 mod find_bar;
+mod folder_key;
 mod git_conflict_row;
 mod git_log_branches;
 mod git_log_details;
@@ -42,8 +42,8 @@ mod image_preview;
 mod linked_error;
 mod lsp_badge;
 mod macro_marker;
-pub(crate) mod panel_sizes;
 mod pane;
+pub(crate) mod panel_sizes;
 mod param_hint_bubble;
 mod pointer_track;
 mod problem_section;
@@ -86,10 +86,10 @@ mod zoom_controls;
 
 use self::editor_area::EditorArea;
 use self::go_to_line_card::GoToLineCard;
+use self::panel_sizes::Panel;
 use self::run_anything_layer::RunAnythingLayer;
 use self::search_layer::SearchLayer;
 use self::side_panel::{SidePanel, edge};
-use self::panel_sizes::Panel;
 use self::status_bar::StatusBar;
 use self::terminal_close_card::TerminalCloseCard;
 use self::tree_prompt_card::TreePromptCard;
@@ -353,12 +353,12 @@ mod tests {
 
     #[test]
     fn titlebar_strip_presses_are_unclaimed_while_body_presses_still_clear_tree_selection() {
+        use aimer::quiver::HeadlessOptions;
         use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
         use aimer::quiver::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
         use aimer::style::AnimatedTheme;
         use aimer::time::Duration;
         use aimer::{AimerApp, AnyWidget, Provider};
-        use aimer::quiver::HeadlessOptions;
         use std::cell::{Cell, RefCell};
         use std::rc::Rc;
 
@@ -420,9 +420,7 @@ mod tests {
         );
         app.pump_frames(2);
 
-        let store = (*store_slot
-            .borrow())
-            .expect("workspace store");
+        let store = (*store_slot.borrow()).expect("workspace store");
         let tree_focus = store.read().tree_focus();
         let device_id = DeviceId::dummy();
         let click = |app: &mut aimer::quiver::HeadlessAimerApp<_>, x: f64, y: f64| {

@@ -19,8 +19,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use aimer::Container;
-use aimer::markdown::MarkdownTheme;
 use aimer::input::input::{TextEmbed, TextSnapshot};
+use aimer::markdown::MarkdownTheme;
 use aimer::style::LayoutSpacing;
 
 mod links;
@@ -501,7 +501,8 @@ impl DocRenderer {
     /// indent the block has, which is where its bar goes.
     pub fn bar_indent(&self, text: &TextSnapshot, number: usize) -> Option<usize> {
         let (block, indent) = self.block_with_indent(text, number)?;
-        self.is_rendered(block.first_line).then_some(indent)
+        self.is_rendered(block.first_line)
+            .then_some(indent)
     }
 
     /// The block that holds line `number` and the indent of its first line, kept for the text so that

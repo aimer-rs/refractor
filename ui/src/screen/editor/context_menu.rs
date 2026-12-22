@@ -2,7 +2,6 @@
 //! name, going to where it is defined and renaming it, after them. Which rows there are is [`crate::editor_menu`]'s to say; this does what
 //! each of them is for.
 
-use refractor_text::syntax::{MacroKind, SyntaxHighlighter};
 use crate::components::marker::tinted;
 use crate::components::popup::Popup;
 use crate::editor_menu::{Action, Facts, Layout, Row, layout, name_of};
@@ -16,8 +15,9 @@ use crate::theme::CodeTheme;
 use crate::usages::Usages;
 use aimer::input::TextEditingController;
 use aimer::input::input::{ContextMenuExtras, ContextMenuRequest, FieldSpot, HoverSpot};
-use aimer::style::{LayoutSpacing};
+use aimer::style::LayoutSpacing;
 use aimer::{ContextMenuItem, ContextMenuStyle};
+use refractor_text::syntax::{MacroKind, SyntaxHighlighter};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -460,7 +460,10 @@ mod tests {
     fn the_file_tree_menu_items_have_icons_hints_and_lines_between_their_groups() {
         let noop: Rc<dyn Fn(refractor_workspace::tree_menu::Action)> = Rc::new(|_| {});
         let on_row = tree_items(CodeTheme::dark(), 1, true, false, Rc::clone(&noop));
-        assert_eq!(on_row.len(), refractor_workspace::tree_menu::Action::ALL.len());
+        assert_eq!(
+            on_row.len(),
+            refractor_workspace::tree_menu::Action::ALL.len()
+        );
         assert!(on_row.iter().all(|item| item.is_enabled()));
         let has_icon: Vec<bool> = on_row
             .iter()
@@ -468,7 +471,9 @@ mod tests {
             .collect();
         assert_eq!(
             has_icon,
-            [false, false, false, false, false, false, true, true, true, true, true]
+            [
+                false, false, false, false, false, false, true, true, true, true, true
+            ]
         );
         // Every row has the keys that do the same, but the search in a folder, which has none: it is for the pointer.
         assert!(

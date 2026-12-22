@@ -399,7 +399,10 @@ mod tests {
     #[test]
     fn goto_definition_on_dependency_crate_name_jumps_to_its_lib_rs() {
         let scratch = refractor_base::scratch::Scratch::new("cargo-nav-dep-lib");
-        scratch.file("foo/Cargo.toml", "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n");
+        scratch.file(
+            "foo/Cargo.toml",
+            "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n",
+        );
         let foo_lib = scratch.file("foo/src/lib.rs", "pub fn hi() {}\n");
         scratch.file(
             "custom/Cargo.toml",

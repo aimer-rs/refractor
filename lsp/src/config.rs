@@ -49,7 +49,10 @@ impl ServerConfig {
         Self {
             id: id.into(),
             program: program.into(),
-            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            args: args
+                .iter()
+                .map(|arg| (*arg).to_owned())
+                .collect(),
             extensions: extensions
                 .iter()
                 .map(|ext| ext.to_ascii_lowercase())
@@ -165,8 +168,12 @@ impl ServerConfig {
 
     /// Converts a user-configured [`LspServerSetting`] into a [`ServerConfig`].
     pub fn from_setting(setting: &LspServerSetting) -> Self {
-        let is_ra = setting.name.eq_ignore_ascii_case("rust-analyzer")
-            || setting.name.eq_ignore_ascii_case("Rust Language Server")
+        let is_ra = setting
+            .name
+            .eq_ignore_ascii_case("rust-analyzer")
+            || setting
+                .name
+                .eq_ignore_ascii_case("Rust Language Server")
             || setting.command.ends_with("rust-analyzer");
         let mut extensions: Vec<String> = Vec::new();
         let mut language_ids: Vec<(String, String)> = Vec::new();
@@ -182,7 +189,10 @@ impl ServerConfig {
                 if ext.is_empty() {
                     continue;
                 }
-                if !extensions.iter().any(|existing| existing == &ext) {
+                if !extensions
+                    .iter()
+                    .any(|existing| existing == &ext)
+                {
                     extensions.push(ext.clone());
                 }
                 let lang = mapping.language_id.trim();
@@ -194,7 +204,11 @@ impl ServerConfig {
             extensions = setting
                 .extensions
                 .iter()
-                .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+                .map(|ext| {
+                    ext.trim()
+                        .trim_start_matches('.')
+                        .to_ascii_lowercase()
+                })
                 .filter(|ext| !ext.is_empty())
                 .collect();
         }
@@ -334,7 +348,10 @@ mod tests {
         assert_eq!(ts.language_id(Path::new("/app/index.ts")), "typescript");
         assert_eq!(ts.language_id(Path::new("/app/App.tsx")), "typescriptreact");
         assert_eq!(ts.language_id(Path::new("/app/util.js")), "javascript");
-        assert_eq!(ts.language_id(Path::new("/app/View.JSX")), "javascriptreact");
+        assert_eq!(
+            ts.language_id(Path::new("/app/View.JSX")),
+            "javascriptreact"
+        );
 
         let clangd = defaults
             .iter()

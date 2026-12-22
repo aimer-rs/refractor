@@ -1,8 +1,6 @@
 //! The screen of one workspace: its editor, or the welcome screen, with what is said to the user over it.
 
-use aimer::{
-    AnyWidget, BuildContext, ProviderContext, StatelessWidget, Widget,
-};
+use aimer::{AnyWidget, BuildContext, ProviderContext, StatelessWidget, Widget};
 use refractor_workspace::workspace::Workspace;
 
 use super::menu_commands::MenuCommands;

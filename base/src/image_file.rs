@@ -96,7 +96,10 @@ fn webp_size(start: &[u8]) -> Option<(u32, u32)> {
         // 14 bits for each side, after the frame tag and the start code.
         b"VP8 " => {
             let size = body.get(6..10)?;
-            Some((u32::from(le16(&size[..2]) as u16 & 0x3fff), u32::from(le16(&size[2..]) as u16 & 0x3fff)))
+            Some((
+                u32::from(le16(&size[..2]) as u16 & 0x3fff),
+                u32::from(le16(&size[2..]) as u16 & 0x3fff),
+            ))
         }
         // A signature byte, then the sides less one in 14 bits each.
         b"VP8L" => {
@@ -151,7 +154,9 @@ fn jpeg_size(reader: &mut (impl Read + Seek)) -> Option<(u32, u32)> {
         if length < 2 {
             return None;
         }
-        reader.seek(SeekFrom::Current(length - 2)).ok()?;
+        reader
+            .seek(SeekFrom::Current(length - 2))
+            .ok()?;
     }
     None
 }
@@ -169,11 +174,19 @@ fn read_up_to(reader: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
 }
 
 fn be32(bytes: &[u8]) -> u32 {
-    u32::from_be_bytes(bytes[..4].try_into().expect("four bytes were given"))
+    u32::from_be_bytes(
+        bytes[..4]
+            .try_into()
+            .expect("four bytes were given"),
+    )
 }
 
 fn le16(bytes: &[u8]) -> u32 {
-    u32::from(u16::from_le_bytes(bytes[..2].try_into().expect("two bytes were given")))
+    u32::from(u16::from_le_bytes(
+        bytes[..2]
+            .try_into()
+            .expect("two bytes were given"),
+    ))
 }
 
 /// A size in bytes as a person reads it: `512 B`, `1.5 KB`, `3.0 MB`.
@@ -210,7 +223,17 @@ mod tests {
 
     #[test]
     fn extensions_say_which_files_are_pictures_whatever_their_case() {
-        for name in ["a.png", "a.PNG", "dir.d/a.JpG", "a.jpeg", "a.gif", "a.webp", "a.bmp", "a.ico", "a.tiff"] {
+        for name in [
+            "a.png",
+            "a.PNG",
+            "dir.d/a.JpG",
+            "a.jpeg",
+            "a.gif",
+            "a.webp",
+            "a.bmp",
+            "a.ico",
+            "a.tiff",
+        ] {
             assert!(is_image(Path::new(name)), "{name}");
         }
         for name in ["a.svg", "a.rs", "png", "a", ".png.txt", "a.pngx", ""] {
@@ -224,7 +247,11 @@ mod tests {
     fn a_png_says_its_size_in_the_first_chunk() {
         assert_eq!(
             header(&png(640, 480)),
-            Some(ImageHeader { format: "PNG", width: 640, height: 480 })
+            Some(ImageHeader {
+                format: "PNG",
+                width: 640,
+                height: 480
+            })
         );
     }
 
@@ -235,7 +262,11 @@ mod tests {
         bytes.extend(200u16.to_le_bytes());
         assert_eq!(
             header(&bytes),
-            Some(ImageHeader { format: "GIF", width: 300, height: 200 })
+            Some(ImageHeader {
+                format: "GIF",
+                width: 300,
+                height: 200
+            })
         );
     }
 
@@ -247,7 +278,11 @@ mod tests {
         bytes.extend((-16i32).to_le_bytes());
         assert_eq!(
             header(&bytes),
-            Some(ImageHeader { format: "BMP", width: 32, height: 16 })
+            Some(ImageHeader {
+                format: "BMP",
+                width: 32,
+                height: 16
+            })
         );
     }
 
@@ -256,7 +291,11 @@ mod tests {
         let bytes = [0, 0, 1, 0, 1, 0, 0, 48, 0, 0];
         assert_eq!(
             header(&bytes),
-            Some(ImageHeader { format: "ICO", width: 256, height: 48 })
+            Some(ImageHeader {
+                format: "ICO",
+                width: 256,
+                height: 48
+            })
         );
     }
 
@@ -272,7 +311,11 @@ mod tests {
         bytes.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
         assert_eq!(
             header(&bytes),
-            Some(ImageHeader { format: "JPEG", width: 640, height: 480 })
+            Some(ImageHeader {
+                format: "JPEG",
+                width: 640,
+                height: 480
+            })
         );
     }
 
@@ -297,7 +340,11 @@ mod tests {
         lossy.extend(240u16.to_le_bytes());
         assert_eq!(
             header(&riff(b"VP8 ", &lossy)),
-            Some(ImageHeader { format: "WebP", width: 320, height: 240 })
+            Some(ImageHeader {
+                format: "WebP",
+                width: 320,
+                height: 240
+            })
         );
         // Lossless: a signature byte, then width - 1 and height - 1 in 14 bits each.
         let packed = (99u32) | (49u32 << 14);
@@ -305,7 +352,11 @@ mod tests {
         lossless.extend(packed.to_le_bytes());
         assert_eq!(
             header(&riff(b"VP8L", &lossless)),
-            Some(ImageHeader { format: "WebP", width: 100, height: 50 })
+            Some(ImageHeader {
+                format: "WebP",
+                width: 100,
+                height: 50
+            })
         );
         // Extended: flags, then width - 1 and height - 1 in 24 bits each.
         let mut extended = vec![0; 4];
@@ -313,7 +364,11 @@ mod tests {
         extended.extend(&255u32.to_le_bytes()[..3]);
         assert_eq!(
             header(&riff(b"VP8X", &extended)),
-            Some(ImageHeader { format: "WebP", width: 512, height: 256 })
+            Some(ImageHeader {
+                format: "WebP",
+                width: 512,
+                height: 256
+            })
         );
     }
 
@@ -332,7 +387,11 @@ mod tests {
         std::fs::write(&path, png(7, 9)).unwrap();
         assert_eq!(
             header_at(&path),
-            Some(ImageHeader { format: "PNG", width: 7, height: 9 })
+            Some(ImageHeader {
+                format: "PNG",
+                width: 7,
+                height: 9
+            })
         );
         assert_eq!(header_at(&scratch.0.join("missing.png")), None);
     }

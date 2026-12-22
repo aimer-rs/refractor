@@ -4,13 +4,17 @@
 use super::chase::{self, Chaser};
 use aimer::animation::AnimatedBuilder;
 use aimer::style::TextStyle;
-use aimer::{AnyWidget, BuildContext, Key, State, StateView, StatefulWidget, Widget};
 use aimer::text::Text;
+use aimer::{AnyWidget, BuildContext, Key, State, StateView, StatefulWidget, Widget};
 
 /// `message` and, after it, `fraction` as a percentage: `Indexing` and `0.474` are `Indexing 47%`.
 pub fn with_percent(message: &str, fraction: f32) -> String {
     let percent = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32;
-    if message.is_empty() { format!("{percent}%") } else { format!("{message} {percent}%") }
+    if message.is_empty() {
+        format!("{percent}%")
+    } else {
+        format!("{message} {percent}%")
+    }
 }
 
 /// A message and, when it is known how far what it tells of has got, the percentage after it, which glides to what it is told as the
@@ -30,7 +34,9 @@ impl ProgressText {
         Self {
             key: None,
             message: message.into(),
-            fraction: fraction.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, 1.0)),
+            fraction: fraction
+                .filter(|value| value.is_finite())
+                .map(|value| value.clamp(0.0, 1.0)),
             style,
             wrapped: false,
         }
@@ -95,15 +101,24 @@ impl State<ProgressText> for ProgressTextState {
     fn build(this: StateView<Self>, _ctx: &BuildContext) -> impl Widget {
         let text = |said: String, style: &TextStyle, wrapped: bool| -> AnyWidget {
             let text = Text::new(said).text_style(style.clone());
-            if wrapped { text.wrapped().boxed() } else { text.boxed() }
+            if wrapped {
+                text.wrapped().boxed()
+            } else {
+                text.boxed()
+            }
         };
         match this.fraction {
             None => text(this.message.clone(), &this.style, this.wrapped),
             Some(_) => {
                 let (from, to) = this.number.span();
-                let (message, style, wrapped) = (this.message.clone(), this.style.clone(), this.wrapped);
+                let (message, style, wrapped) =
+                    (this.message.clone(), this.style.clone(), this.wrapped);
                 AnimatedBuilder::new(this.number.controller(), move |progress| {
-                    text(with_percent(&message, chase::glide(from, to, progress)), &style, wrapped)
+                    text(
+                        with_percent(&message, chase::glide(from, to, progress)),
+                        &style,
+                        wrapped,
+                    )
                 })
                 .boxed()
             }
@@ -116,7 +131,11 @@ mod tests {
     use super::*;
 
     fn state(fraction: Option<f32>) -> ProgressTextState {
-        ProgressTextState::create(ProgressText::new("Indexing", fraction, TextStyle::default()))
+        ProgressTextState::create(ProgressText::new(
+            "Indexing",
+            fraction,
+            TextStyle::default(),
+        ))
     }
 
     #[test]
@@ -144,10 +163,19 @@ mod tests {
     fn the_number_glides_to_a_new_fraction_instead_of_changing_with_it() {
         let mut shown = state(Some(0.2));
         shown.adopt_config_from(state(Some(0.9)));
-        assert_eq!(shown.said(), "Indexing 20%", "a glide has not gone yet when it is told");
+        assert_eq!(
+            shown.said(),
+            "Indexing 20%",
+            "a glide has not gone yet when it is told"
+        );
         shown.number.controller().set_value(0.3);
         let number = |shown: &ProgressTextState| -> i32 {
-            shown.said().trim_start_matches("Indexing ").trim_end_matches('%').parse().expect("a number")
+            shown
+                .said()
+                .trim_start_matches("Indexing ")
+                .trim_end_matches('%')
+                .parse()
+                .expect("a number")
         };
         let early = number(&shown);
         assert!(early > 20 && early < 90, "{early}");

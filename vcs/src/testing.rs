@@ -18,14 +18,26 @@ pub fn stopped_merge(tag: &str) -> Scratch {
 pub(crate) fn stopped_merge_ids(tag: &str) -> (Scratch, git2::Oid, git2::Oid) {
     let scratch = Scratch::new(tag);
     let repo = Repository::init(&scratch.0).expect("init repo");
-    let base = commit_files(&repo, &[("app.rs", "a\nbase\nc\n"), ("other.txt", "one\n")], "base", &[]);
+    let base = commit_files(
+        &repo,
+        &[("app.rs", "a\nbase\nc\n"), ("other.txt", "one\n")],
+        "base",
+        &[],
+    );
     let base = repo.find_commit(base).expect("base");
-    repo.branch("feature", &base, false).expect("feature branch");
+    repo.branch("feature", &base, false)
+        .expect("feature branch");
     let ours = commit_files(&repo, &[("app.rs", "a\nours\nc\n")], "ours", &[&base]);
     // `master` or `main`, whatever the machine's git configuration names the first branch.
-    let home = repo.head().expect("head").name().expect("branch name").to_owned();
+    let home = repo
+        .head()
+        .expect("head")
+        .name()
+        .expect("branch name")
+        .to_owned();
 
-    repo.set_head("refs/heads/feature").expect("switch to feature");
+    repo.set_head("refs/heads/feature")
+        .expect("switch to feature");
     repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
         .expect("checkout feature");
     let theirs = commit_files(
@@ -38,9 +50,15 @@ pub(crate) fn stopped_merge_ids(tag: &str) -> (Scratch, git2::Oid, git2::Oid) {
     repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
         .expect("checkout ours");
 
-    let annotated = repo.find_annotated_commit(theirs).expect("annotated");
-    repo.merge(&[&annotated], None, None).expect("merge stops on the conflict");
-    assert!(repo.index().expect("index").has_conflicts(), "the merge must stop on app.rs");
+    let annotated = repo
+        .find_annotated_commit(theirs)
+        .expect("annotated");
+    repo.merge(&[&annotated], None, None)
+        .expect("merge stops on the conflict");
+    assert!(
+        repo.index().expect("index").has_conflicts(),
+        "the merge must stop on app.rs"
+    );
     (scratch, ours, theirs)
 }
 
