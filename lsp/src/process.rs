@@ -2,8 +2,11 @@
 //! so that nothing waits for the server on the thread of the interface. What it says is left in a
 //! mailbox, which wakes the task that waits on it.
 
+use aimer::time::{Duration, Instant};
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +14,6 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
-use aimer::time::{Duration, Instant};
 
 use super::transport::{self, Incoming};
 
@@ -113,6 +115,11 @@ impl Server {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+
+        #[cfg(target_os = "windows")]
+        {
+            child = child.show_windows(0)
+        }
         let id = child.id();
         let stdin = child
             .stdin
@@ -272,12 +279,12 @@ fn exit_status(child: &Mutex<Child>, time: Duration) -> Option<String> {
 mod tests {
     use super::*;
     use crate::transport;
+    use aimer::time::{Duration, Instant};
     use serde_json::json;
     use std::future::Future;
     use std::pin::pin;
     use std::task::Wake;
     use std::thread;
-    use aimer::time::{Duration, Instant};
 
     struct Unpark(thread::Thread);
 

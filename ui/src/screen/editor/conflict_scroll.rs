@@ -22,10 +22,12 @@ pub fn attach_scroll_sync(
     let along = move |offset: Vec2d| match axis {
         ScrollAxis::Vertical => offset.y,
         ScrollAxis::Horizontal => offset.x,
+        ScrollAxis::Both => unreachable!("scroll sync follows one axis; callers pass Vertical or Horizontal"),
     };
     let at = move |position: f32| match axis {
         ScrollAxis::Vertical => Vec2d { x: 0.0, y: position },
         ScrollAxis::Horizontal => Vec2d { x: position, y: 0.0 },
+        ScrollAxis::Both => unreachable!("scroll sync follows one axis; callers pass Vertical or Horizontal"),
     };
     let set_to: Rc<Vec<Cell<f32>>> = Rc::new(scrollers.iter().map(|_| Cell::new(0.0)).collect());
     for (index, source) in scrollers.iter().enumerate() {

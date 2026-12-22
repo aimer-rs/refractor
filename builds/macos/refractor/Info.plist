@@ -79,7 +79,7 @@
     <!-- aimer:documents:end -->
     <!-- aimer:version:start: generated from [package] in Aimer.toml, edits between the markers are overwritten -->
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>26.0.1</string>
     <!-- aimer:version:end -->
 </dict>
 </plist>

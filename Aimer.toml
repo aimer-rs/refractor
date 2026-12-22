@@ -1,6 +1,6 @@
 [package]
 name = "Refractor"
-version = "0.1.0"
+version = "26.0.1"
 description = "A code editor built with the Aimer framework"
 author = "Cottons29"
 group = "rs.aimer.refractor"
