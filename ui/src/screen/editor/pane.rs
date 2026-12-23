@@ -1,3 +1,4 @@
+use super::color_picker_popup;
 use super::completion_caret::CompletionCaret;
 use super::context_menu::{EditorMenu, show_target_menu};
 use super::definition::{find_definition, go_to_definition_or_usages};
@@ -13,6 +14,7 @@ use super::usages_card::UsagesCard;
 use crate::components::marker::tinted;
 use crate::components::popup::Popup;
 use crate::fonts;
+use crate::color_squares::ColorSquares;
 use crate::hints::{HintColors, Hints};
 use crate::hover::{self, HoverCell};
 use crate::indent_guides::{Block, GuideStyle, IndentGuides};
@@ -25,8 +27,8 @@ use crate::theme::CodeTheme;
 use crate::usages::{LinkColors, Taken, Usages};
 use aimer::events::element::NamedKey;
 use aimer::input::input::{
-    CaretMark, CaretMarks, GutterMarker, GutterMarkers, LineBar, LineBars, LineLabels,
-    LineNumberAlign, LineNumbers, TextHighlighter, TextHover,
+    CaretMark, CaretMarks, GutterMarker, GutterMarkers, HighlightContext, LineBar, LineBars,
+    LineLabels, LineNumberAlign, LineNumbers, TextHighlighter, TextHover,
 };
 use aimer::input::input::{FieldSpot, HoverSpot, TextSnapshot};
 use aimer::input::{ControllerListener, TextArea, TextEditingController};
@@ -41,9 +43,12 @@ use refractor_base::settings::{LinkedErrorVisual, Settings, ThemeMode};
 use refractor_cargo::highlight::TomlHighlighter;
 use refractor_text::auto_indent::AutoIndent;
 use refractor_text::auto_pair::AutoPair;
+use refractor_text::auto_tag::AutoTag;
+use refractor_text::block_comment::BlockComment;
 use refractor_text::completion::Completer;
 use refractor_text::document::Document;
 use refractor_text::find::{highlight_occurrences, occurrence_query};
+use refractor_text::indent_unit::IndentUnit;
 use refractor_text::line_comment::LineComment;
 use refractor_text::param_hint::ParamHintCell;
 use refractor_text::syntax::{SyntaxHighlighter, SyntaxPalette};
@@ -110,6 +115,10 @@ struct EditorPaneState {
     usages_listener: Option<ControllerListener>,
     /// The inferred types and the other notes the server has for the lines, drawn in them. Made with the pane too.
     hints: Rc<Hints>,
+    /// The squares of the colors that are written in the text, in the margin. Made with the pane too, for a language that has them.
+    squares: Option<Rc<ColorSquares>>,
+    /// Reads the colors again when the text has settled, for as long as the pane is on screen.
+    squares_listener: Option<ControllerListener>,
     /// The colors of names that only the server knows, drawn over the grammar's. Made with the pane too.
     semantic: Rc<Semantic>,
     /// The macros that are shown expanded. Made with the pane; which are open is kept in the document.
@@ -154,9 +163,13 @@ impl State<EditorPane> for EditorPaneState {
         }
         // What the server said when the document was last shown is drawn until it says otherwise.
         let answers = widget.document.kept_by_view::<PaneAnswers>();
+        let squares = ColorSquares::is_for(&widget.document)
+            .then(|| ColorSquares::new(Rc::clone(&widget.document), Rc::clone(&completer)));
         Self {
             completer,
             document: widget.document,
+            squares,
+            squares_listener: None,
             updater: Rc::default(),
             toggles: 0,
             listener: None,
@@ -289,6 +302,21 @@ impl State<EditorPane> for EditorPaneState {
                     state.toggles += 1
                 }));
         }
+        if let Some(squares) = &self.squares {
+            squares.on_change(Popup::redraw_watcher(updater.clone(), |state| {
+                state.toggles += 1
+            }));
+            let (squares, watched) = (Rc::clone(squares), self.document.controller.clone());
+            squares.schedule(aimer::time::Duration::ZERO);
+            let last = RefCell::new(watched.value());
+            self.squares_listener = Some(watched.clone().listen(move |_| {
+                let now = watched.value();
+                if !now.same_text(&last.borrow()) {
+                    *last.borrow_mut() = now;
+                    squares.schedule(ColorSquares::EDIT_DELAY);
+                }
+            }));
+        }
         // Closures made by the first build hold this cell, which is empty until now.
         *self.updater.borrow_mut() = Some(updater);
     }
@@ -308,6 +336,8 @@ impl State<EditorPane> for EditorPaneState {
                     settings.linked_error_visual(),
                 )
             });
+        // A page goes on with the indent it has.
+        let unit = Rc::new(IndentUnit::new(this.document.language, tab_spaces));
         // Said before anything of the problems is asked for: the lines, the notes and the margin all go by it.
         this.problem_lines.set_visual(
             if this.document.language == Language::Rust {
@@ -398,7 +428,7 @@ impl State<EditorPane> for EditorPaneState {
                     .gaps(16, 16),
             )
             .current_line(theme.current_line)
-            .tab_spaces(tab_spaces)
+            .tab_spaces(unit.of(&this.snapshots.of(&this.document.controller)))
             .padding([8, 0])
             // The room above the first line and under the last is a margin of the text, which scrolls through it: clipped at the
             // padding it was a dead band of the view, and a rendered block was cut off a few pixels short of the bar below.
@@ -436,7 +466,9 @@ impl State<EditorPane> for EditorPaneState {
             area = area.read_only(guarded);
             // Prose is not code: a bracket or a quote typed in markdown is typed as it is, and so is a line made in it.
             let pairs = this.document.language != Language::Markdown;
-            let paired = controller.clone();
+            // In a page `<` and `>` are the brackets of a tag, which closes itself with another tag.
+            let tags = this.document.language == Language::Html;
+            let (paired, tag_syntax) = (controller.clone(), syntax.clone());
             let (guard, controller, snapshots) =
                 (syntax.clone(), controller, Rc::clone(&this.snapshots));
             let completer = Rc::clone(&this.completer);
@@ -448,6 +480,13 @@ impl State<EditorPane> for EditorPaneState {
             );
             let fix_card = Rc::clone(&this.hover);
             let expanded = Rc::clone(&this.document);
+            let (key_unit, line_unit, line_snapshots, line_controller) = (
+                Rc::clone(&unit),
+                Rc::clone(&unit),
+                Rc::clone(&this.snapshots),
+                controller.clone(),
+            );
+            let page_syntax = syntax.clone();
             area = area.on_key(move |key, modifiers| {
                 if modifiers.command() && !modifiers.shift && !modifiers.alt {
                     match key {
@@ -521,12 +560,16 @@ impl State<EditorPane> for EditorPaneState {
                     && !guarded
                     && !(modifiers.alt || modifiers.ctrl || modifiers.meta)
                 {
-                    return AutoIndent::apply_shift(&controller, tab_spaces, modifiers.shift);
+                    let spaces = key_unit.of(&snapshots.of(&controller));
+                    return AutoIndent::apply_shift(&controller, spaces, modifiers.shift);
                 }
                 let backwards = match key {
                     // Return between an opener and its closer puts the closer on a line of its own.
                     NamedKey::Enter => {
-                        return edits && AutoIndent::apply_return(&controller, tab_spaces);
+                        let spaces = key_unit.of(&snapshots.of(&controller));
+                        return edits
+                            && (tags && AutoTag::apply_return(&controller, &page_syntax, spaces)
+                                || AutoIndent::apply_return(&controller, spaces));
                     }
                     NamedKey::Backspace => true,
                     NamedKey::Delete => false,
@@ -554,7 +597,13 @@ impl State<EditorPane> for EditorPaneState {
             });
             if pairs {
                 // A bracket or a quote that is typed closes itself, and is stepped over when it is typed again.
-                area = area.on_text_input(move |typed| AutoPair::apply_typed(&paired, typed));
+                area = area.on_text_input(move |typed| {
+                    if tags && AutoTag::owns(typed) {
+                        AutoTag::apply_typed(&paired, &tag_syntax, typed)
+                    } else {
+                        AutoPair::apply_typed(&paired, typed)
+                    }
+                });
             }
             // What the grammar colors, with semantic tokens overlaid, unused code grayed out,
             // and find matches (or caret/selection occurrences) highlighted in place without
@@ -619,12 +668,15 @@ impl State<EditorPane> for EditorPaneState {
                 is_rust
                     .then(|| refractor_docs::doc_comments::continuation(before))
                     .flatten()
-                    .or_else(|| pairs.then(|| AutoIndent::continuation(before, tab_spaces)))
+                    .or_else(|| {
+                        let spaces = line_unit.of(&line_snapshots.of(&line_controller));
+                        pairs.then(|| AutoIndent::continuation(before, spaces))
+                    })
             });
-            area = area.line_bars(line_bars(&this, mode, font_size, tab_spaces));
+            area = area.line_bars(line_bars(&this, mode, font_size, unit));
             if pairs {
-                // The bracket the caret is beside is boxed with the one it matches, in the color of how deep they are, and the
-                // two are marked for a moment when the caret comes to them.
+                // The bracket the caret is beside is boxed with the one it matches, and a tag with the one that
+                // closes it, in the color of how deep they are, and the two are marked for a moment when the caret comes to them.
                 let (marked, palette) = (syntax.clone(), SyntaxPalette::for_mode(mode));
                 area = area.caret_marks(CaretMarks::new(move |text, selection| {
                     if !selection.is_empty() {
@@ -930,7 +982,6 @@ impl State<EditorPane> for EditorPaneState {
             // The lines under what is wrong are drawn under the text: a line moves over what is typed, until the server says it again.
             area = area.underlines(this.problem_lines.underlines());
             // The notes of the server are drawn in the lines: what the text is typed in moves them, and the server is asked again.
-            area = area.inlays(this.hints.inlays());
             // The notes of a problem that is looked at are in place of the counts of the lines they are on.
             let labels = Rc::clone(&this.usages);
             let notes = linked_error::Notes::of(&this.problem_lines, theme);
@@ -940,6 +991,16 @@ impl State<EditorPane> for EditorPaneState {
                     .or_else(|| labels.label_of(line))
             }));
         }
+        if let Some(squares) = &this.squares {
+            // The square of the colors of a line is in the margin (see `gutter_markers`); a press on one opens the picker under it.
+            let frame = Rc::clone(&this.frame);
+            squares.on_open(Rc::new(move |colors, spot| {
+                let (origin, _) = frame.get();
+                let square = aimer::modal::Bounds::new(origin.x + spot.x, origin.y + spot.y, spot.width, spot.height);
+                color_picker_popup::open_for(theme, colors, square);
+            }));
+        }
+        area = area.inlays(this.hints.inlays());
         if let Some(manifest_kind) =
             refractor_cargo::schema::ManifestKind::of_document(&this.document)
         {
@@ -1212,16 +1273,20 @@ impl State<EditorPane> for EditorPaneState {
         // rendered doc comment is not edited, as it is not by any other key.
         // CmdOrCtrl+Alt+Q toggles rendered view for the doc comment block at the caret, and CmdOrCtrl+Alt+Shift+Q toggles all
         // doc comments in the document.
-        let line_comment = this.document.language.line_comment();
+        let language = this.document.language;
+        let comments = BlockComment::has_comment(language);
         let syntax = this.document.syntax.clone();
-        if line_comment.is_some() || syntax.is_some() {
+        if comments || syntax.is_some() {
             let mut shortcuts = Shortcuts::new();
-            if let Some(marker) = line_comment {
-                let (controller, guarded) =
-                    (this.document.controller.clone(), Rc::clone(&this.guarded));
+            if comments {
+                let (controller, guarded, syntax) = (
+                    this.document.controller.clone(),
+                    Rc::clone(&this.guarded),
+                    syntax.clone(),
+                );
                 shortcuts = shortcuts.bind_str(LineComment::SHORTCUT, move || {
                     if !guarded.get() {
-                        LineComment::apply(&controller, marker);
+                        BlockComment::apply_in(&controller, language, syntax.as_ref());
                     }
                 });
             }
@@ -1328,7 +1393,7 @@ fn guard_of(document: &Document, syntax: &SyntaxHighlighter, snapshots: &Snapsho
 /// The buttons before the line numbers: a book/pen on the first line of each doc comment to toggle
 /// rendering, a tickbox on `#[cfg(feature = "...")]` lines in Rust files to check the code with that feature, a play
 /// button on the name of a test or of a module of tests, and a
-/// CPU icon on other `#[cfg(...)]` lines to switch the active rustup target.
+/// CPU icon on other `#[cfg(...)]` lines to switch the active rustup target. After the numbers are the squares of the colors.
 fn gutter_markers(
     this: &StateView<EditorPaneState>,
     theme: CodeTheme,
@@ -1454,7 +1519,13 @@ fn gutter_markers(
             }
         }
     });
-    Some(markers.rules(move |line| linked_error::rule(&joined, line, theme)))
+    let markers = markers.rules(move |line| linked_error::rule(&joined, line, theme));
+    // The other side of the numbers has the colors of the lines, so that a line has room for both its button and its square.
+    let Some(squares) = this.squares.clone() else {
+        return Some(markers);
+    };
+    let (document, snapshots) = (Rc::clone(&this.document), Rc::clone(&this.snapshots));
+    Some(markers.swatches(move |line| squares.square_of(&snapshots.of(&document.controller), line)))
 }
 
 /// The bars beside the lines: the one beside a rendered doc comment, down its whole height, at the comment's indent, and the
@@ -1463,7 +1534,7 @@ fn line_bars(
     this: &StateView<EditorPaneState>,
     mode: ThemeMode,
     font_size: u32,
-    tab_spaces: usize,
+    unit: Rc<IndentUnit>,
 ) -> Option<LineBars> {
     let syntax = this.document.syntax.clone()?;
     let document = Rc::clone(&this.document);
@@ -1472,16 +1543,23 @@ fn line_bars(
     let macro_color = CodeTheme::for_mode(mode).marker.with_alpha(0.7);
     // Prose has no indents to guide.
     let guided = this.document.language != Language::Markdown;
-    let style = GuideStyle {
-        palette: SyntaxPalette::for_mode(mode),
-        unit: tab_spaces.max(1),
-        code_size: font_size as f32,
-    };
+    let palette = SyntaxPalette::for_mode(mode);
     // The block the caret is in, found again only when the text or the caret is not what it was found for.
     let held: RefCell<Option<(u64, Option<Block>)>> = RefCell::new(None);
-    Some(LineBars::many(BAR_WIDTH, move |line, context, bars| {
-        let text = snapshots.of(&document.controller);
-        if guided {
+    let guides = {
+        let (syntax, document, snapshots) =
+            (syntax.clone(), Rc::clone(&document), Rc::clone(&snapshots));
+        // The text and the caret are all that the guides follow, so they are kept while the text is scrolled.
+        move |line: usize, context: &HighlightContext, bars: &mut Vec<LineBar>| {
+            if !guided {
+                return;
+            }
+            let text = snapshots.of(&document.controller);
+            let style = GuideStyle {
+                palette,
+                unit: unit.of(&text),
+                code_size: font_size as f32,
+            };
             // A field that has no focus has no caret, and so no block that holds it.
             let block = context.selection().and_then(|_| {
                 let revision = document.controller.revision();
@@ -1509,6 +1587,10 @@ fn line_bars(
             });
             IndentGuides::bars(&text, line, block.as_ref(), &style, bars);
         }
+    };
+    // These follow which macros are expanded and which comments are rendered, which change with the text as it is.
+    let bars = LineBars::many(BAR_WIDTH, move |line, _context, bars| {
+        let text = snapshots.of(&document.controller);
         // Beside the line numbers, whatever the indent of the macro is.
         if document
             .expansions
@@ -1523,7 +1605,8 @@ fn line_bars(
                 refractor_docs::doc_comments::indent_px(indent, font_size as f32).round() as u32,
             ));
         }
-    }))
+    });
+    Some(bars.steady(guides))
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::notifications::Level;
 use refractor_base::scratch::Scratch;
-use refractor_lsp::fake::{Fake, installed, lsp_with, settle};
+use refractor_lsp::fake::{Fake, installed, lsp_of, lsp_with, settle};
 
 const UNFORMATTED: &str = "fn main(){let x=1;}\n";
 const FORMATTED_4: &str = "fn main() {\n    let x = 1;\n}\n";
@@ -359,4 +359,71 @@ fn a_markdown_file_is_formatted_by_the_editor_itself_at_the_line_width() {
     let (text, outcome) = formatted_with(Formatter::Auto, "c.mdx", "*  a\n");
     assert_eq!(text, "*  a\n");
     assert_eq!(outcome.unwrap_err(), "MDX is not formatted");
+}
+
+#[test]
+fn a_page_is_formatted_with_its_own_indent_and_the_ends_of_its_scripts_are_done_too() {
+    let venus = installed();
+    let scratch = Scratch::new("ws-format-page");
+    let file = scratch.file("a.html", "<b>\n  <script>\n  a()\n// c\n\n  </script>\n</b>");
+    let fake = Fake::new();
+    let lsp = lsp_of(&fake, "vscode-html-language-server");
+    let doc = Document::open(1, &file, notify()).unwrap();
+    lsp.open(&file, &doc.controller, notify());
+    settle(&venus);
+    let _ = fake.requests();
+    fake.answer(
+        1,
+        json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+    );
+    settle(&venus);
+    let _ = fake.requests();
+    format_document(Rc::clone(&doc), lsp, Formatter::Auto, STYLE_4, |result| {
+        assert_eq!(result, Ok(()));
+    });
+    let requests = fake.requests();
+    assert_eq!(requests[0].1["options"]["tabSize"], 2, "the page's, and not the setting's");
+    fake.answer(
+        requests[0].2.unwrap(),
+        json!([{
+            "range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 2}},
+            "newText": "    ",
+        }]),
+    );
+    settle(&venus);
+    assert_eq!(
+        doc.controller.value().text(),
+        "<b>\n  <script>\n    a()\n    // c\n  </script>\n</b>"
+    );
+}
+
+#[test]
+fn a_stylesheet_is_formatted_with_one_blank_line_for_a_gap() {
+    let venus = installed();
+    let scratch = Scratch::new("ws-format-sheet");
+    let file = scratch.file("a.css", "a{}\n\n\n\nb {}\n");
+    let fake = Fake::new();
+    let lsp = lsp_of(&fake, "vscode-css-language-server");
+    let doc = Document::open(1, &file, notify()).unwrap();
+    lsp.open(&file, &doc.controller, notify());
+    settle(&venus);
+    let _ = fake.requests();
+    fake.answer(
+        1,
+        json!({"capabilities": {"textDocumentSync": 2, "positionEncoding": "utf-8"}}),
+    );
+    settle(&venus);
+    let _ = fake.requests();
+    format_document(Rc::clone(&doc), lsp, Formatter::Auto, STYLE_4, |result| {
+        assert_eq!(result, Ok(()));
+    });
+    fake.answer(
+        fake.requests()[0].2.unwrap(),
+        json!([{
+            "range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 1}},
+            "newText": " ",
+        }]),
+    );
+    settle(&venus);
+    assert_eq!(doc.controller.value().text(), "a {}\n\nb {}\n");
 }

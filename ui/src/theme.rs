@@ -73,20 +73,6 @@ impl CodeTheme {
         }
     }
 
-    /// The color of the indent guide at `level`, cycling through [`refractor_text::syntax::SyntaxPalette`]'s rainbow levels
-    /// and interpolating between the dark and light palettes as the theme transitions.
-    pub fn indent_guide(&self, level: usize) -> Color {
-        use refractor_text::syntax::SyntaxPalette;
-
-        let dark_r = f32::from(Self::dark().sidebar.to_rgba().0);
-        let light_r = f32::from(Self::light().sidebar.to_rgba().0);
-        let current_r = f32::from(self.sidebar.to_rgba().0);
-        let t = ((current_r - dark_r) / (light_r - dark_r)).clamp(0.0, 1.0);
-        SyntaxPalette::dark()
-            .rainbow(level)
-            .lerp(SyntaxPalette::light().rainbow(level), t)
-    }
-
     pub fn dark() -> Self {
         Self {
             bar: Color::Rgb(11, 11, 16),

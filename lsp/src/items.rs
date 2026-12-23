@@ -98,7 +98,7 @@ pub fn answer_of(found: Completions, text: &TextSnapshot, encoding: Encoding) ->
                     .into_iter()
                     .map(|(range, text)| (bytes(range), text))
                     .collect(),
-                caret: None,
+                caret: item.caret,
             },
             resolve: item.resolve,
             documentation: item.documentation,
@@ -127,6 +127,7 @@ mod tests {
             sort: None,
             filter: None,
             text: label.to_owned(),
+            caret: None,
             range: None,
             extra: Vec::new(),
             resolve: None,

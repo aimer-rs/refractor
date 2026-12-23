@@ -42,19 +42,17 @@ struct Memo {
     message: String,
     suffix: &'static str,
     expanded: bool,
-    scale: f32,
     fitted: Fitted,
 }
 
 impl Memo {
     fn is_for(
         &self,
-        (message, suffix, expanded, scale): (&String, &'static str, bool, f32),
+        (message, suffix, expanded): (&String, &'static str, bool),
     ) -> bool {
         self.message == *message
             && self.suffix == suffix
             && self.expanded == expanded
-            && self.scale == scale
     }
 }
 
@@ -369,29 +367,27 @@ impl State<ToastCard> for ToastCardState {
         };
         let message = ToastCard::collapse_spaces(&notification.message);
         let fitted = {
-            let key = (&message, suffix, expanded, ctx.scale);
+            let key = (&message, suffix, expanded);
             let mut memo = this.fitted.borrow_mut();
             match memo.as_ref().filter(|memo| memo.is_for(key)) {
                 Some(memo) => memo.fitted.clone(),
                 None => {
-                    let scale = ctx.scale;
                     let measure = |text: &str, width: f32| {
                         let metrics = ctx.canvas.measure_text_metrics_styled(
                             text,
-                            style.font_size as f32 * scale,
-                            width * scale,
+                            style.font_size as f32,
+                            width,
                             style.font_family,
                             style.font_style,
                             style.font_weight.numeric(),
                         );
-                        metrics.height / scale
+                        metrics.height
                     };
                     let fitted = ToastCard::fit_text(&message, suffix, expanded, measure);
                     *memo = Some(Memo {
                         message: message.clone(),
                         suffix,
                         expanded,
-                        scale,
                         fitted: fitted.clone(),
                     });
                     fitted

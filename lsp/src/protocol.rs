@@ -333,17 +333,20 @@ pub fn initialize_params_with_target(root: &Path, process_id: u32, target: Optio
         process_id,
         Some(rust_analyzer_options(target)),
         Some(rust_analyzer_experimental()),
+        false,
     )
 }
 
 /// The parameters of `initialize` for any language server on `root`, with optional server-specific
-/// `initialization_options` and `experimental` client capabilities.
+/// `initialization_options` and `experimental` client capabilities. With `snippets` the server is told that the client
+/// takes them, which it does as [`plain_of_snippet`] says.
 #[allow(deprecated)] // `root_uri` is deprecated for the folders, and servers that are older use it.
 pub fn initialize_params_for(
     root: &Path,
     process_id: u32,
     initialization_options: Option<Value>,
     experimental: Option<Value>,
+    snippets: bool,
 ) -> Value {
     use lsp_types::{
         ClientCapabilities, ClientInfo, GeneralClientCapabilities, InitializeParams,
@@ -444,7 +447,7 @@ pub fn initialize_params_for(
                     .expect("what the client says of signature help is what the protocol has"),
                 completion: Some(lsp_types::CompletionClientCapabilities {
                     completion_item: Some(lsp_types::CompletionItemCapability {
-                        snippet_support: Some(false),
+                        snippet_support: Some(snippets),
                         insert_replace_support: Some(false),
                         // The path that an item is imported from is not part of its name: it is said beside it.
                         label_details_support: Some(true),
@@ -836,6 +839,14 @@ pub enum ItemKind {
     Event,
     Operator,
     TypeParameter,
+    /// The name of an element of HTML. Not one of the protocol's, whose servers call it a property.
+    Tag,
+    /// The name of an attribute of HTML, which its server calls a value.
+    Attribute,
+    /// A class that a stylesheet and a page have in common. The protocol has none.
+    StyleClass,
+    /// An id that a stylesheet and a page have in common. The protocol has none.
+    StyleId,
     /// A crate to depend on. Not one of the protocol's: a manifest offers it.
     Crate,
     /// A crate of the workspace that is open, which is offered before any other.
@@ -857,6 +868,8 @@ pub struct RawItem {
     /// What is put in the text: the edit's text, else the insert text, else the label, with the markup of a
     /// snippet taken out.
     pub text: String,
+    /// Where the caret goes, as a byte of `text`, where a snippet has a stop before its end.
+    pub caret: Option<usize>,
     /// What the text replaces, when the item says. None means the word before the caret.
     pub range: Option<(Position, Position)>,
     /// The other edits that putting the item in asks for, such as the line that imports it.
@@ -987,7 +1000,7 @@ pub fn hover_result(result: Value) -> Result<Option<HoverText>, String> {
             .join("\n\n"),
         HoverContents::Markup(content) => content.value,
     };
-    let markdown = markdown.trim().to_owned();
+    let markdown = without_data_images(markdown).trim().to_owned();
     if markdown.is_empty() {
         return Ok(None);
     }
@@ -997,6 +1010,32 @@ pub fn hover_result(result: Value) -> Result<Option<HoverText>, String> {
             .range
             .map(|range| (from_position(range.start), from_position(range.end))),
     }))
+}
+
+/// `markdown` without the images that are written in it whole, as `![name](data:...)`: badges that a server puts between the
+/// words, each of kilobytes, which are no words and are not drawn.
+fn without_data_images(markdown: String) -> String {
+    const ADDRESS: &str = "](data:";
+    if !markdown.contains(ADDRESS) {
+        return markdown;
+    }
+    let mut out = String::with_capacity(markdown.len());
+    let mut rest = markdown.as_str();
+    while let Some(address) = rest.find(ADDRESS) {
+        let image = rest[..address].rfind("![");
+        let end = rest[address..].find(')').map(|end| address + end + 1);
+        let (Some(image), Some(end)) = (image, end) else {
+            break;
+        };
+        out.push_str(&rest[..image]);
+        rest = &rest[end..];
+        // The blanks that set the image apart from the words after it.
+        if out.is_empty() || out.ends_with([' ', '\n']) {
+            rest = rest.trim_start_matches(' ');
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The parameters of `textDocument/completion` at `at` in the file `path`.
@@ -1042,6 +1081,7 @@ fn documentation_text(doc: Option<lsp_types::Documentation>) -> Option<String> {
         lsp_types::Documentation::String(text) => text,
         lsp_types::Documentation::MarkupContent(content) => content.value,
     };
+    let text = without_data_images(text);
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
@@ -1127,10 +1167,10 @@ fn raw_item(item: lsp_types::CompletionItem) -> RawItem {
             None,
         ),
     };
-    let text = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
+    let (text, caret) = if item.insert_text_format == Some(InsertTextFormat::SNIPPET) {
         plain_of_snippet(&text)
     } else {
-        text
+        (text, None)
     };
     let extra = item
         .additional_text_edits
@@ -1187,33 +1227,65 @@ fn raw_item(item: lsp_types::CompletionItem) -> RawItem {
         sort: item.sort_text,
         filter: item.filter_text,
         text,
+        caret,
         range: range.map(|range| (from_position(range.start), from_position(range.end))),
         extra,
         deprecated,
     }
 }
 
-/// The text that a snippet is when it is typed out: its tab stops are nothing, a placeholder is its default,
-/// a choice is the first of them, and a character that is escaped is itself.
-fn plain_of_snippet(snippet: &str) -> String {
-    fn go(chars: &mut std::iter::Peekable<std::str::Chars>, out: &mut String, inside: bool) {
+/// The text that a snippet is when it is typed out, and where the caret goes in it. The tab stops are nothing, a placeholder is
+/// its default, a choice is the first of them, and a character that is escaped is itself. The caret goes to the first stop
+/// that has nothing in it, or to the last, `$0`, where that is the only one; `None` where that is the end of the text, or
+/// where there is no such stop.
+fn plain_of_snippet(snippet: &str) -> (String, Option<usize>) {
+    /// The text so far, and the stop of the lowest number that is in it, with `$0` after all others.
+    struct Plain {
+        text: String,
+        stop: Option<(u32, usize)>,
+    }
+
+    type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+    impl Plain {
+        fn stop(&mut self, digits: &str) {
+            let number = match digits.parse::<u32>() {
+                Ok(0) => u32::MAX,
+                Ok(number) => number,
+                Err(_) => return,
+            };
+            if self.stop.is_none_or(|(lowest, _)| number < lowest) {
+                self.stop = Some((number, self.text.len()));
+            }
+        }
+    }
+
+    fn digits(chars: &mut Chars) -> String {
+        std::iter::from_fn(|| chars.next_if(char::is_ascii_digit)).collect()
+    }
+
+    fn go(chars: &mut Chars, out: &mut Plain, inside: bool) {
         while let Some(c) = chars.next() {
             match c {
                 '}' if inside => return,
                 '\\' => match chars.peek() {
                     Some(&next) if matches!(next, '$' | '}' | '\\') => {
-                        out.push(next);
+                        out.text.push(next);
                         chars.next();
                     }
-                    _ => out.push(c),
+                    _ => out.text.push(c),
                 },
                 '$' => match chars.peek() {
                     Some(d) if d.is_ascii_digit() => {
-                        while chars.next_if(|d| d.is_ascii_digit()).is_some() {}
+                        let number = digits(chars);
+                        out.stop(&number);
                     }
                     Some(&'{') => {
                         chars.next();
-                        while chars.next_if(|d| d.is_ascii_digit()).is_some() {}
+                        let number = digits(chars);
+                        if chars.peek() == Some(&'}') {
+                            out.stop(&number);
+                        }
                         match chars.peek() {
                             Some(&':') => {
                                 chars.next();
@@ -1226,7 +1298,7 @@ fn plain_of_snippet(snippet: &str) -> String {
                                     if c == ',' || c == '|' {
                                         break;
                                     }
-                                    out.push(c);
+                                    out.text.push(c);
                                     chars.next();
                                 }
                                 for c in chars.by_ref() {
@@ -1251,15 +1323,22 @@ fn plain_of_snippet(snippet: &str) -> String {
                             .is_some()
                         {}
                     }
-                    _ => out.push(c),
+                    _ => out.text.push(c),
                 },
-                _ => out.push(c),
+                _ => out.text.push(c),
             }
         }
     }
-    let mut out = String::with_capacity(snippet.len());
+    let mut out = Plain {
+        text: String::with_capacity(snippet.len()),
+        stop: None,
+    };
     go(&mut snippet.chars().peekable(), &mut out, false);
-    out
+    let caret = out
+        .stop
+        .map(|(_, at)| at)
+        .filter(|&at| at < out.text.len());
+    (out.text, caret)
 }
 
 #[cfg(test)]
@@ -1864,6 +1943,52 @@ mod tests {
             .remove(0)
             .text;
         assert_eq!(plain, "$0 and ${1}");
+    }
+
+    #[test]
+    fn the_caret_goes_to_the_first_empty_stop_of_a_snippet_that_is_not_its_end() {
+        let caret = |text: &str| {
+            let item = completion_result(
+                json!([{"label": "x", "insertTextFormat": 2, "insertText": text}]),
+            )
+            .unwrap()
+            .items
+            .remove(0);
+            item.caret.map(|at| item.text[..at].to_owned())
+        };
+        assert_eq!(caret("class=\"$1\"").as_deref(), Some("class=\""));
+        assert_eq!(caret("color: $0;").as_deref(), Some("color: "));
+        assert_eq!(caret("$0</p>").as_deref(), Some(""));
+        assert_eq!(caret("<a b=\"$2\" c=\"${1}\">$0").as_deref(), Some("<a b=\"\" c=\""));
+        assert_eq!(caret("\u{e9}($1)").as_deref(), Some("\u{e9}("), "a byte, not a character");
+        assert_eq!(caret("done$0"), None, "the end is where it goes anyway");
+        assert_eq!(caret("f(${1:arg})"), None, "a default is not something still to type");
+        assert_eq!(caret(""), None);
+    }
+
+    #[test]
+    fn a_client_says_it_takes_snippets_only_to_a_server_that_needs_it() {
+        for snippets in [true, false] {
+            let params = initialize_params_for(Path::new("/p"), 1, None, None, snippets);
+            assert_eq!(
+                params["capabilities"]["textDocument"]["completion"]["completionItem"]["snippetSupport"],
+                snippets
+            );
+        }
+    }
+
+    #[test]
+    fn the_images_that_are_written_in_the_words_of_a_server_are_left_out() {
+        let clean = |text: &str| without_data_images(text.to_owned());
+        assert_eq!(
+            clean("The color\n\n![Baseline icon](data:image/svg+xml;base64,PHN2Zy==) _Widely available_"),
+            "The color\n\n_Widely available_"
+        );
+        assert_eq!(clean("a ![x](data:1) b ![y](data:2)"), "a b ");
+        assert_eq!(clean("![logo](https://example.org/a.png)"), "![logo](https://example.org/a.png)");
+        assert_eq!(clean("![x](data:cut"), "![x](data:cut", "one that is not closed");
+        assert_eq!(clean("a](data:x)"), "a](data:x)", "and what is none");
+        assert_eq!(clean(""), "");
     }
 
     #[test]

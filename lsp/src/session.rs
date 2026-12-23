@@ -247,6 +247,7 @@ impl Session {
             config.initialization_options.clone()
         };
         let experimental = config.experimental_capabilities.clone();
+        let snippets = config.snippets;
         let mut session = Self {
             config,
             status: Status::Starting,
@@ -288,7 +289,13 @@ impl Session {
         session.outgoing.push(transport::request(
             id,
             protocol::INITIALIZE,
-            protocol::initialize_params_for(root, process_id, initialization_options, experimental),
+            protocol::initialize_params_for(
+                root,
+                process_id,
+                initialization_options,
+                experimental,
+                snippets,
+            ),
         ));
         session
     }
@@ -1435,15 +1442,8 @@ impl Session {
                                         self.target.as_deref(),
                                         &self.features,
                                     )
-                                } else if section.is_some()
-                                    && section == self.config.settings_section.as_deref()
-                                {
-                                    self.config
-                                        .settings
-                                        .clone()
-                                        .unwrap_or(Value::Null)
                                 } else {
-                                    Value::Null
+                                    self.config.section_settings(section)
                                 }
                             })
                             .collect()

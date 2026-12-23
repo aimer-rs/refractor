@@ -284,11 +284,11 @@ pub fn param_hint_layer(
     let text_width = |text: &str, bold: bool| {
         ctx.canvas.measure_text_styled(
             text,
-            FONT_SIZE as f32 * ctx.scale,
+            FONT_SIZE as f32,
             fonts::ui_family(),
             FontStyle::Normal,
             if bold { 700 } else { 400 },
-        ) / ctx.scale
+        )
     };
     let max_params = max_params(help, anchor, extent);
     let layout = plan_layout(help, max_params, &text_width);
@@ -366,8 +366,7 @@ pub fn param_hint_layer(
         .child(
             RichText::new(TextSpan::root(spans))
                 .text_align(text_align)
-                // The text is laid out in device pixels, and a fixed line height is in those too: it is the pitch in logical pixels times the scale.
-                .line_height(LineHeight::Px(ROW_PITCH * ctx.scale))
+                .line_height(LineHeight::Px(ROW_PITCH))
                 .text_style(
                     TextStyle::new()
                         .font_family(fonts::ui_family())

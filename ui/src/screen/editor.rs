@@ -1,6 +1,7 @@
 mod breadcrumb;
 mod cargo_output_panel;
 mod cargo_output_view;
+mod color_picker_popup;
 mod completion_caret;
 mod conflict_banner;
 mod conflict_canvas;
@@ -28,6 +29,7 @@ mod folder_key;
 mod git_conflict_row;
 mod git_log_branches;
 mod git_log_details;
+mod git_log_feed;
 mod git_log_graph;
 mod git_log_panel;
 mod git_panel;
@@ -294,6 +296,9 @@ impl StatelessWidget for EditorScreen {
 
 /// Dismisses the topmost active modal, prompt, find bar, or tree selection on `Escape`.
 fn handle_escape(store: &ProviderHandle<Workspace>) {
+    if color_picker_popup::take_back() {
+        return;
+    }
     if store.read().notifications_open {
         store.update(|space| space.close_notifications());
     } else if store.read().pending_terminal_close().is_some() {

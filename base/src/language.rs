@@ -57,6 +57,30 @@ macro_rules! define_languages {
     };
 }
 
+/// What a comment that is not of one line is written between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockMarks {
+    pub open: &'static str,
+    pub close: &'static str,
+}
+
+impl Language {
+    /// What a comment is written between in a language that has no line comment, where the commenting shortcut can make one.
+    pub const fn block_comment(self) -> Option<BlockMarks> {
+        match self {
+            Self::Css => Some(BlockMarks {
+                open: "/*",
+                close: "*/",
+            }),
+            Self::Html => Some(BlockMarks {
+                open: "<!--",
+                close: "-->",
+            }),
+            _ => None,
+        }
+    }
+}
+
 define_languages! {
     Ada => ("ada", "Ada", Some("--")),
     Agda => ("agda", "Agda", Some("--")),

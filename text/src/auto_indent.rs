@@ -77,7 +77,7 @@ impl AutoIndent {
     }
 
     /// One level of indent, for a line indented as `indent` is.
-    fn level(indent: &str, spaces: usize) -> String {
+    pub(crate) fn level(indent: &str, spaces: usize) -> String {
         if indent.contains('\t') {
             "\t".to_owned()
         } else {
@@ -122,7 +122,7 @@ impl AutoIndent {
 
     /// The bytes of `line_start..limit` that are blanks from the start: the indent of the line. `None` where it is longer
     /// than [`Self::MAX_INDENT`].
-    fn indent_of(text: &TextSnapshot, line_start: usize, limit: usize) -> Option<String> {
+    pub(crate) fn indent_of(text: &TextSnapshot, line_start: usize, limit: usize) -> Option<String> {
         let mut indent = String::new();
         let mut at = line_start;
         while at < limit {

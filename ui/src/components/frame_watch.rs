@@ -110,10 +110,10 @@ impl RawFrameWatch {
         let (x, y) = ctx.canvas.get_transform_translation();
         let size = self.child.computed_size(ctx);
         self.bounds
-            .save(ctx.scale, x, y, size.width, size.height);
+            .save(x, y, size.width, size.height);
         self.frame.set(self.bounds.pos_start_end());
         if let Some(scale) = &self.scale {
-            scale.set(ctx.scale);
+            scale.set(ctx.device_scale);
         }
     }
 }

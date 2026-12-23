@@ -64,7 +64,6 @@ pub struct CommitListItem {
     pub commit: LogCommit,
     pub graph: GraphRow,
     pub formatted_date: String,
-    pub graph_width: f32,
 }
 
 impl CommitListItem {
@@ -73,16 +72,19 @@ impl CommitListItem {
     }
 }
 
-/// Builds one virtualized commit row (just 2 elements: `GestureDetector` + `CustomPaint`).
+/// Builds one virtualized commit row (just 2 elements: `GestureDetector` + `CustomPaint`). `graph_width` is that of the
+/// whole list, so that the subjects line up.
 pub fn commit_list_row(
-    item: &CommitListItem,
+    item: &Rc<CommitListItem>,
+    graph_width: f32,
     selected: bool,
     theme: CodeTheme,
     on_select: Rc<dyn Fn(String)>,
 ) -> impl Widget + use<> {
     let commit_id = item.commit.id.clone();
     let painter = CommitRowPainter {
-        item: item.clone(),
+        item: Rc::clone(item),
+        graph_width,
         selected,
         theme,
     };
@@ -108,7 +110,8 @@ pub fn commit_list_row(
 ///
 /// `CustomPaint` records these commands once per row and replays them while scrolling.
 struct CommitRowPainter {
-    item: CommitListItem,
+    item: Rc<CommitListItem>,
+    graph_width: f32,
     selected: bool,
     theme: CodeTheme,
 }
@@ -127,7 +130,7 @@ impl CanvasPainter for CommitRowPainter {
         }
 
         // 2. Multi-lane graph cell (clipped to `graph_w` so dense graphs never bleed into text).
-        let graph_w = self.item.graph_width.min(w * 0.35);
+        let graph_w = self.graph_width.min(w * 0.35);
         canvas.push_clip(Rect::new(0.0, 0.0, graph_w, h), [0.0; 4]);
         self.paint_graph_cell(canvas, graph_w, h);
         canvas.pop_clip();

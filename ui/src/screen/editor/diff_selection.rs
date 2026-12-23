@@ -721,7 +721,7 @@ impl LayoutElement for RawDiffPointerLayer {
     fn layout(&self, ctx: &BuildContext) -> ResolvedSize {
         let size = self.child.layout(ctx);
         self.bounds
-            .measure(&ctx.canvas, ctx.scale, size.width, size.height);
+            .measure(&ctx.canvas, size.width, size.height);
         size
     }
 
@@ -753,7 +753,7 @@ impl Drawable for RawDiffPointerLayer {
     fn update(&self, ctx: &BuildContext) {
         let size = self.child.computed_size(ctx);
         self.bounds
-            .measure(&ctx.canvas, ctx.scale, size.width, size.height);
+            .measure(&ctx.canvas, size.width, size.height);
         self.child.update(ctx);
     }
 
@@ -768,7 +768,7 @@ impl Drawable for RawDiffPointerLayer {
     fn sync_paint_state(&self, ctx: &BuildContext) -> bool {
         let size = self.child.computed_size(ctx);
         self.bounds
-            .measure(&ctx.canvas, ctx.scale, size.width, size.height);
+            .measure(&ctx.canvas, size.width, size.height);
         if let Some(b) = self.bounds.get_bounds() {
             self.state
                 .viewport_rect

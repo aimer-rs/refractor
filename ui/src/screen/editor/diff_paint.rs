@@ -101,23 +101,23 @@ pub(crate) struct CodeMetrics {
 }
 
 impl CodeMetrics {
-    /// From the code font's `ascent`, `descent` and `line_height` measured at device size, on a
-    /// display of `scale` device pixels to a logical one. `None` for a font that measured nothing.
+    /// From the code font's `ascent`, `descent` and `line_height` measured in logical pixels.
+    /// `None` for a font that measured nothing.
     ///
     /// The baseline is where the text widget sets it (`aimer_text`'s paragraph centres the glyphs
     /// in the row), so a line painted here sits on the device pixels a text area puts the same
     /// line on: guessed from the font size, it was a fraction of a pixel off, and some rows of a
     /// side pane rounded a pixel away from their `Result` row.
-    pub fn from_font(ascent: f32, descent: f32, line_height: f32, scale: f32) -> Option<Self> {
+    pub fn from_font(ascent: f32, descent: f32, line_height: f32) -> Option<Self> {
         let descent = descent.abs();
         let usable = |value: f32| value.is_finite() && value > 0.0;
-        if !(usable(ascent) && usable(line_height) && usable(scale) && descent.is_finite()) {
+        if !(usable(ascent) && usable(line_height) && descent.is_finite()) {
             return None;
         }
         let baseline = ascent + (line_height - ascent - descent).max(0.0) * 0.5;
         Some(Self {
-            line_height: line_height / scale,
-            baseline: baseline / scale,
+            line_height,
+            baseline,
         })
     }
 
@@ -397,12 +397,12 @@ mod tests {
 
     #[test]
     fn a_code_line_sits_in_its_row_where_the_text_widget_sets_it() {
-        // A font that is 23.2 device pixels above its baseline and 6.1 below, in a 31.68 pixel row,
-        // on a 2x display. The text widget centres the glyphs in the row:
+        // A font that is 11.6 pixels above its baseline and 3.05 below, in a 15.84 pixel row.
+        // The text widget centres the glyphs in the row:
         // `baseline = ascent + (height - ascent - descent) / 2`.
-        let metrics = CodeMetrics::from_font(23.2, 6.1, 31.68, 2.0).expect("measured");
+        let metrics = CodeMetrics::from_font(11.6, 3.05, 15.84).expect("measured");
         assert!((metrics.line_height - 15.84).abs() < 1e-4);
-        let baseline = (23.2 + (31.68 - 23.2 - 6.1) * 0.5) / 2.0;
+        let baseline = 11.6 + (15.84 - 11.6 - 3.05) * 0.5;
         assert!(
             (metrics.baseline - baseline).abs() < 1e-4,
             "{} and not {baseline}",
@@ -410,15 +410,15 @@ mod tests {
         );
         // A descent given below zero is the same distance.
         assert_eq!(
-            CodeMetrics::from_font(23.2, -6.1, 31.68, 2.0),
+            CodeMetrics::from_font(11.6, -3.05, 15.84),
             Some(metrics)
         );
         // A row shorter than the glyphs gives them no room above: the ascent is at its top.
-        let tight = CodeMetrics::from_font(23.2, 6.1, 20.0, 1.0).expect("measured");
-        assert!((tight.baseline - 23.2).abs() < 1e-4);
+        let tight = CodeMetrics::from_font(11.6, 3.05, 10.0).expect("measured");
+        assert!((tight.baseline - 11.6).abs() < 1e-4);
         // A font that measured nothing is not a font.
-        assert_eq!(CodeMetrics::from_font(0.0, 0.0, 0.0, 2.0), None);
-        assert_eq!(CodeMetrics::from_font(f32::NAN, 6.1, 31.68, 2.0), None);
-        assert_eq!(CodeMetrics::from_font(23.2, 6.1, 31.68, 0.0), None);
+        assert_eq!(CodeMetrics::from_font(0.0, 0.0, 0.0), None);
+        assert_eq!(CodeMetrics::from_font(f32::NAN, 3.05, 15.84), None);
+        assert_eq!(CodeMetrics::from_font(11.6, 3.05, 0.0), None);
     }
 }

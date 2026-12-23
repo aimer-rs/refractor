@@ -40,9 +40,9 @@ fn a_blank_line_has_the_guides_of_the_block_it_is_in() {
 }
 
 #[test]
-fn a_blank_line_after_an_opener_is_inside_it_and_one_before_a_closer_has_the_closers_level() {
+fn a_blank_line_after_an_opener_is_inside_it_and_one_before_a_closer_is_too() {
     // Between `{` and its first line, and between the last line and `}`.
-    assert_eq!(levels_of("fn f() {\n\n    a;\n\n}\n"), [0, 1, 1, 0, 0, 0]);
+    assert_eq!(levels_of("fn f() {\n\n    a;\n\n}\n"), [0, 1, 1, 1, 0, 0]);
     // Blank lines in a row.
     assert_eq!(levels_of("fn f() {\n\n\n\n    a;\n}"), [0, 1, 1, 1, 1, 0]);
     // The start and the end of the text have nothing around them.
@@ -232,4 +232,29 @@ fn the_bar_of_the_block_the_caret_is_in_is_brighter_and_thicker_and_only_on_the_
             .width(IndentGuides::DIM_WIDTH),
         "a line that is not between its brackets has it dim"
     );
+}
+
+#[test]
+fn a_blank_line_after_a_start_tag_is_inside_the_element_and_one_after_any_other_tag_is_not() {
+    assert_eq!(levels_of("<div>\n\n    <p>\n"), [0, 1, 1, 0]);
+    assert_eq!(levels_of("<div\n    a=\"b\">\n\n        <p>\n"), [0, 1, 2, 2, 0]);
+    assert_eq!(levels_of("<div>\n\n</div>\n"), [0, 1, 0, 0]);
+    for closed in ["</div>", "<b>x</b>", "<br/>", "<!-- a -->", "a =>"] {
+        assert_eq!(levels_of(&format!("{closed}\n\n    <p>")), [0, 0, 1], "{closed}");
+    }
+}
+
+#[test]
+fn a_blank_line_before_a_closing_tag_is_inside_the_element_so_that_its_guide_reaches_the_tag() {
+    assert_eq!(levels_of("<a>\n    <b>\n    </b>\n    \n\n</a>\n"), [0, 1, 1, 1, 1, 0, 0]);
+    assert_eq!(levels_of("<a>\n    <b>\n\n\n    </b>\n</a>"), [0, 1, 2, 2, 1, 0]);
+    // What is not indented in its element has no guide, and nothing goes on after the last tag.
+    assert_eq!(levels_of("<a>\nb\n\n</a>\n\n"), [0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn a_blank_line_before_any_closer_is_inside_the_block() {
+    assert_eq!(levels_of("f(\n    a,\n\n);\n"), [0, 1, 1, 0, 0]);
+    assert_eq!(levels_of("[\n    [\n        1,\n\n\n    ],\n\n]"), [0, 1, 2, 2, 2, 1, 1, 0]);
+    assert_eq!(levels_of("f() {\n\n}\n\n"), [0, 1, 0, 0, 0]);
 }

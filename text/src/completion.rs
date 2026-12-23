@@ -13,6 +13,8 @@ mod menu;
 mod package;
 mod rank;
 pub mod unstable;
+mod web_names;
+mod web_source;
 mod word;
 
 pub use call::Call;
@@ -21,3 +23,6 @@ pub use include::IncludeSource;
 pub use label::Label;
 pub use lsp_source::LspSource;
 pub use menu::{CompletionDoc, Menu, MenuCell};
+pub use web_names::Pages;
+pub(crate) use web_names::script_texts;
+pub use web_source::WebSource;

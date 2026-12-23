@@ -40,6 +40,9 @@ arborium = { version = "2.18.0", default-features = false, features = [
     "lang-toml",
     "lang-rust",
     "lang-regex",
+    "lang-html",
+    "lang-css",
+    "lang-javascript",
 ] }
 lsp-types = "=0.97.0"
 serde = { version = "1.0.229", features = ["derive"] }

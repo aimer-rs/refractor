@@ -1,17 +1,12 @@
-//! Git Log data loading (branches, tags, commit history, ref badges, and filtering) using `git2`.
+//! What the Git Log panel shows of a repository (branches, tags, commits, ref badges) and how commits are filtered. The
+//! history itself is read by [`super::log_walk`].
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use git2::{BranchType, Oid, Sort};
+use git2::{BranchType, Repository};
 use grep_matcher::Matcher;
-use grep_regex::RegexMatcherBuilder;
-
-use super::operations::open_repo;
-
-/// Default maximum commits loaded per git log query so huge repos stay instant in debug builds.
-pub const DEFAULT_LOG_LIMIT: usize = 400;
+use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 
 /// Kind of git reference shown in the branch tree or inline commit ref badges.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,25 +114,18 @@ impl BranchFilter {
     }
 }
 
-/// Snapshot of branches, tags, and commits loaded from a repository.
+/// The branches and tags of a repository, and what is checked out.
 #[derive(Clone, Debug, Default)]
-pub struct GitLogData {
+pub struct LogRefs {
     pub head_oid: Option<String>,
     pub head_branch: Option<String>,
     pub branches: Vec<BranchEntry>,
-    pub commits: Vec<LogCommit>,
-    /// Distinct authors present in `commits`, sorted alphabetically (for the `User ▾` filter).
-    pub authors: Vec<String>,
+    /// The badges of each commit a branch or a tag points to, by commit id.
+    pub(crate) badges: HashMap<String, Vec<RefBadge>>,
 }
 
-/// Loads branches, tags, and up to `limit` commits for `dir` matching `branch_filter`.
-pub fn load_git_log(
-    dir: &Path,
-    branch_filter: &BranchFilter,
-    limit: usize,
-) -> Result<GitLogData, String> {
-    let repo = open_repo(dir)?;
-
+/// Reads the branches, the tags and the badges of `repo`.
+pub(crate) fn load_refs(repo: &Repository) -> LogRefs {
     let (head_oid, head_branch) = match repo.head() {
         Ok(head) => {
             let oid = head
@@ -275,157 +263,121 @@ pub fn load_git_log(
         });
     }
 
-    // 3. Walk commits
-    let mut revwalk = repo.revwalk().map_err(|e| e.to_string())?;
-    // Use `Sort::TIME` (not `Sort::TOPOLOGICAL`) so libgit2 streams the top `limit` commits
-    // lazily via its priority queue instead of walking the entire repository to the root commit.
-    revwalk
-        .set_sorting(Sort::TIME)
-        .map_err(|e| e.to_string())?;
-
-    match branch_filter {
-        BranchFilter::All => {
-            let _ = revwalk.push_head();
-            for b in &branches {
-                if matches!(b.kind, RefKind::Tag) {
-                    continue;
-                }
-                if let Ok(oid) = Oid::from_str(&b.target_oid) {
-                    let _ = revwalk.push(oid);
-                }
-            }
-        }
-        BranchFilter::Head => {
-            let _ = revwalk.push_head();
-        }
-        BranchFilter::Ref { ref_name, .. } => {
-            if revwalk.push_ref(ref_name).is_err() {
-                let _ = revwalk.push_head();
-            }
-        }
-    }
-
-    let mut commits = Vec::new();
-    let mut author_set = HashSet::new();
-
-    for oid_res in revwalk.take(limit) {
-        let Ok(oid) = oid_res else {
-            continue;
-        };
-        let Ok(commit) = repo.find_commit(oid) else {
-            continue;
-        };
-        let id = oid.to_string();
-        let short_id = id.get(..8).unwrap_or(&id).to_owned();
-        let parents = commit
-            .parent_ids()
-            .map(|p| p.to_string())
-            .collect();
-        let raw_msg = commit.message().unwrap_or("");
-        let (subject, body) = split_commit_message(raw_msg);
-        let author = commit.author();
-        let author_name = author.name().unwrap_or("Unknown").to_owned();
-        let author_email = author.email().unwrap_or("").to_owned();
-        author_set.insert(author_name.clone());
-
-        let is_head = head_oid.as_deref() == Some(id.as_str());
-        let refs = refs_by_oid.remove(&id).unwrap_or_default();
-
-        commits.push(LogCommit {
-            id,
-            short_id,
-            parents,
-            subject,
-            body,
-            author_name,
-            author_email,
-            time_seconds: commit.time().seconds(),
-            refs,
-            is_head,
-        });
-    }
-
-    let mut authors: Vec<String> = author_set.into_iter().collect();
-    authors.sort_by_key(|a| a.to_lowercase());
-
-    Ok(GitLogData {
+    LogRefs {
         head_oid,
         head_branch,
         branches,
-        commits,
-        authors,
-    })
+        badges: refs_by_oid,
+    }
 }
 
-/// Filters `commits` by query text/hash (with optional regex and case-sensitivity), author name,
-/// and date preset.
-pub fn filter_commits(
-    commits: &[LogCommit],
-    query: &str,
-    use_regex: bool,
-    case_sensitive: bool,
-    user: Option<&str>,
-    date: DateFilter,
-    now_secs: i64,
-) -> Vec<LogCommit> {
-    let trimmed = query.trim();
-    let cutoff = date.cutoff_seconds(now_secs);
-
-    let regex_matcher = if use_regex && !trimmed.is_empty() {
-        RegexMatcherBuilder::new()
-            .case_insensitive(!case_sensitive)
-            .build(trimmed)
-            .ok()
-    } else {
-        None
-    };
-    let needle_lower = (!use_regex && !case_sensitive).then(|| trimmed.to_lowercase());
-
-    commits
-        .iter()
-        .filter(|c| {
-            if let Some(u) = user
-                && c.author_name != u
-            {
-                return false;
-            }
-            if let Some(min_t) = cutoff
-                && c.time_seconds < min_t
-            {
-                return false;
-            }
-            if trimmed.is_empty() {
-                return true;
-            }
-            if use_regex {
-                let Some(matcher) = regex_matcher.as_ref() else {
-                    return false;
-                };
-                matcher
-                    .is_match(c.subject.as_bytes())
-                    .unwrap_or(false)
-                    || matcher
-                        .is_match(c.id.as_bytes())
-                        .unwrap_or(false)
-                    || matcher
-                        .is_match(c.author_name.as_bytes())
-                        .unwrap_or(false)
-            } else if case_sensitive {
-                c.subject.contains(trimmed)
-                    || c.id.starts_with(trimmed)
-                    || c.short_id.contains(trimmed)
-                    || c.author_name.contains(trimmed)
-            } else {
-                let needle = needle_lower.as_deref().unwrap_or("");
-                c.subject.to_lowercase().contains(needle)
-                    || c.id.to_lowercase().starts_with(needle)
-                    || c.short_id.to_lowercase().contains(needle)
-                    || c.author_name.to_lowercase().contains(needle)
-            }
-        })
-        .cloned()
-        .collect()
+/// What the toolbar of the Git Log panel narrows the history to. The default lets every commit through.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogFilter {
+    /// Looked for in the subject, the author and the commit id.
+    pub query: String,
+    pub use_regex: bool,
+    pub case_sensitive: bool,
+    /// The one author whose commits are shown.
+    pub user: Option<String>,
+    pub date: DateFilter,
 }
+
+impl LogFilter {
+    /// Whether every commit is let through.
+    pub fn is_empty(&self) -> bool {
+        self.query.trim().is_empty() && self.user.is_none() && self.date == DateFilter::Any
+    }
+}
+
+/// The parts of a commit a filter looks at, borrowed so that a commit that is not shown is never copied.
+#[derive(Clone, Copy)]
+pub(crate) struct CommitText<'a> {
+    pub id: &'a str,
+    pub subject: &'a str,
+    pub author: &'a str,
+    pub time_seconds: i64,
+}
+
+/// How the query of a [`LogFilter`] is looked for, prepared once for a whole search.
+enum Needle {
+    Any,
+    Regex(RegexMatcher),
+    /// A regular expression that does not compile, which nothing matches.
+    Invalid,
+    Exact(String),
+    /// In lower case.
+    AnyCase(String),
+}
+
+/// A [`LogFilter`] made ready to be asked of many commits.
+pub(crate) struct CommitMatcher {
+    needle: Needle,
+    user: Option<String>,
+    cutoff: Option<i64>,
+}
+
+impl CommitMatcher {
+    /// `now_secs` is what the date presets count back from.
+    pub fn new(filter: &LogFilter, now_secs: i64) -> Self {
+        let query = filter.query.trim();
+        let needle = if query.is_empty() {
+            Needle::Any
+        } else if filter.use_regex {
+            RegexMatcherBuilder::new()
+                .case_insensitive(!filter.case_sensitive)
+                .build(query)
+                .map_or(Needle::Invalid, Needle::Regex)
+        } else if filter.case_sensitive {
+            Needle::Exact(query.to_owned())
+        } else {
+            Needle::AnyCase(query.to_lowercase())
+        };
+        Self {
+            needle,
+            user: filter.user.clone(),
+            cutoff: filter.date.cutoff_seconds(now_secs),
+        }
+    }
+
+    /// Whether a commit of `time_seconds` is older than the date preset allows.
+    pub fn is_too_old(&self, time_seconds: i64) -> bool {
+        self.cutoff.is_some_and(|cutoff| time_seconds < cutoff)
+    }
+
+    pub fn matches(&self, commit: CommitText) -> bool {
+        if self.is_too_old(commit.time_seconds)
+            || self.user.as_deref().is_some_and(|user| user != commit.author)
+        {
+            return false;
+        }
+        // The short id is the start of the id.
+        let short_id = commit.id.get(..SHORT_ID_LEN).unwrap_or(commit.id);
+        match &self.needle {
+            Needle::Any => true,
+            Needle::Invalid => false,
+            Needle::Regex(regex) => [commit.subject, commit.id, commit.author]
+                .iter()
+                .any(|text| regex.is_match(text.as_bytes()).unwrap_or(false)),
+            Needle::Exact(needle) => {
+                commit.subject.contains(needle)
+                    || commit.id.starts_with(needle)
+                    || short_id.contains(needle)
+                    || commit.author.contains(needle)
+            }
+            // An id is in lower case already.
+            Needle::AnyCase(needle) => {
+                commit.id.starts_with(needle)
+                    || short_id.contains(needle)
+                    || commit.subject.to_lowercase().contains(needle)
+                    || commit.author.to_lowercase().contains(needle)
+            }
+        }
+    }
+}
+
+/// How many characters of a commit id its short form has.
+pub(crate) const SHORT_ID_LEN: usize = 8;
 
 /// Returns current UNIX timestamp in seconds.
 pub fn now_epoch_seconds() -> i64 {
@@ -478,18 +430,53 @@ fn unix_to_ymd_hm(secs: i64) -> (i64, u32, u32, u32, u32) {
     (year, m as u32, d as u32, hour, min)
 }
 
-fn split_commit_message(raw: &str) -> (String, String) {
+/// The subject and the body of a commit message.
+pub(crate) fn split_commit_message(raw: &str) -> (&str, &str) {
     let trimmed = raw.trim();
     match trimmed.split_once('\n') {
-        Some((first, rest)) => (first.trim().to_owned(), rest.trim().to_owned()),
-        None => (trimmed.to_owned(), String::new()),
+        Some((first, rest)) => (first.trim(), rest.trim()),
+        None => (trimmed, ""),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log_walk::tests::read_all;
     use refractor_base::scratch::Scratch;
+    use std::path::Path;
+
+    /// The commits a filter of these parts lets through.
+    fn filter_commits(
+        commits: &[LogCommit],
+        query: &str,
+        use_regex: bool,
+        case_sensitive: bool,
+        user: Option<&str>,
+        date: DateFilter,
+        now_secs: i64,
+    ) -> Vec<LogCommit> {
+        let filter = LogFilter {
+            query: query.to_owned(),
+            use_regex,
+            case_sensitive,
+            user: user.map(str::to_owned),
+            date,
+        };
+        let matcher = CommitMatcher::new(&filter, now_secs);
+        commits
+            .iter()
+            .filter(|commit| {
+                matcher.matches(CommitText {
+                    id: &commit.id,
+                    subject: &commit.subject,
+                    author: &commit.author_name,
+                    time_seconds: commit.time_seconds,
+                })
+            })
+            .cloned()
+            .collect()
+    }
 
     #[test]
     fn loads_branches_commits_and_ref_badges_from_repo() {
@@ -512,7 +499,7 @@ mod tests {
             )
             .expect("commit");
 
-        let data = load_git_log(&scratch.0, &BranchFilter::All, 50).expect("load log");
+        let data = read_all(&scratch.0, BranchFilter::All);
         assert_eq!(data.commits.len(), 1);
         assert_eq!(data.commits[0].id, oid.to_string());
         assert_eq!(data.commits[0].subject, "Initial commit");
@@ -525,7 +512,7 @@ mod tests {
         let commit_obj = repo.find_object(oid, None).expect("commit obj");
         repo.tag_lightweight("v0.1.0", &commit_obj, false)
             .expect("tag");
-        let with_tag = load_git_log(&scratch.0, &BranchFilter::All, 50).expect("load log with tag");
+        let with_tag = read_all(&scratch.0, BranchFilter::All);
         assert!(
             with_tag.commits[0]
                 .refs
@@ -535,6 +522,7 @@ mod tests {
         );
         assert!(
             with_tag
+                .refs
                 .branches
                 .iter()
                 .any(|b| b.kind == RefKind::Tag && b.name == "v0.1.0")

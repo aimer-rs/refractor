@@ -12,14 +12,15 @@ use super::keywords::rust_keywords;
 use super::menu::{CompletionDoc, Menu, MenuCell};
 use super::rank::rank;
 use super::unstable::{self, UnstableStd};
+use super::web_source::AttributeValue;
 use super::word::{Word, WordRules, word_before_with};
-use crate::syntax::SyntaxHighlighter;
+use crate::syntax::{HtmlPlace, SyntaxHighlighter};
 use aimer::events::element::NamedKey;
 use aimer::input::input::TextSnapshot;
 use aimer::input::{TextEditingController, TextEditingValue};
 use aimer::time::Duration;
 use refractor_base::language::Language;
-use refractor_lsp::{Answer, Item, ResolvedItem};
+use refractor_lsp::{Answer, Item, ItemKind, ResolvedItem};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -156,6 +157,8 @@ impl Completer {
         match self.language {
             Language::Toml => WordRules::TOML,
             Language::Rust => WordRules::RUST,
+            Language::Html => WordRules::HTML,
+            Language::Css | Language::Scss => WordRules::CSS,
             _ => WordRules {
                 includes: false,
                 ..WordRules::RUST
@@ -321,16 +324,10 @@ impl Completer {
             self.show_keywords(&word);
             return;
         };
-        // What the items replace begins where the word does. Items whose server range starts elsewhere
-        // (such as postfix snippets that replace the receiver before `.`) cannot be filtered against `word`,
-        // so leave them out rather than discarding the rest of the answer.
         let mut items = answer.items;
-        items.retain(|item| {
-            item.edit
-                .range
-                .as_ref()
-                .is_none_or(|range| range.start == word.start)
-        });
+        let snapshot = self.controller.snapshot();
+        items.retain_mut(|item| Self::begin_at(item, word.start, &snapshot));
+        self.name_web_kinds(word.start, &snapshot, &mut items);
         // The server offers what a toolchain that is not nightly does not allow, and what the file has not asked for.
         if let Some(index) = unstable::installed() {
             self.without_unstable(index, word.start, &mut items);
@@ -353,6 +350,74 @@ impl Completer {
         });
         self.show(&word.text);
         self.choose_again(generation);
+    }
+
+    /// Gives `items`, for the word that starts at `start` of `text`, the kinds that HTML and CSS have and the protocol does not: the
+    /// servers call the name of an element a property, that of an attribute a value, and a class a keyword.
+    fn name_web_kinds(&self, start: usize, text: &TextSnapshot, items: &mut [Item]) {
+        if !matches!(self.language, Language::Html | Language::Css | Language::Scss) {
+            return;
+        }
+        for item in items.iter_mut() {
+            if item.kind == ItemKind::Keyword && item.label.starts_with('.') {
+                item.kind = ItemKind::StyleClass;
+            }
+        }
+        if self.language != Language::Html {
+            return;
+        }
+        let before = |back: usize| start.checked_sub(back).and_then(|at| text.byte_at(at));
+        // The word is the name of an element after the `<` or the `</` of a tag, and that of an attribute in the tag but not in
+        // the quotes of a value. What looks like either in a script or a style is not.
+        let (place, from, to) = match (before(2), before(1)) {
+            (_, Some(b'<')) => (start - 1, ItemKind::Property, ItemKind::Tag),
+            (Some(b'<'), Some(b'/')) => (start - 2, ItemKind::Property, ItemKind::Tag),
+            (_, Some(_)) if AttributeValue::at(text, start).is_none() => {
+                (start - 1, ItemKind::Value, ItemKind::Attribute)
+            }
+            _ => return,
+        };
+        let is_markup = self.syntax.get().is_none_or(|syntax| {
+            syntax.html_place(text, place..place + 1) == HtmlPlace::Markup
+        });
+        if is_markup {
+            for item in items.iter_mut().filter(|item| item.kind == from) {
+                item.kind = to;
+            }
+        }
+    }
+
+    /// Makes what `item` replaces of `text` begin at `start`, where the word does. Whether it could.
+    ///
+    /// A server may count a mark before the word as part of it, as the `:` of `:hover`, the `@` of `@media` and the `/` of `/div`.
+    /// Where the item begins with what is there already, that is left as it is. Any other item that begins elsewhere, such as a
+    /// postfix snippet that replaces the receiver before a `.`, cannot be looked for by the word, and is left out.
+    fn begin_at(item: &mut Item, start: usize, text: &TextSnapshot) -> bool {
+        /// The most bytes of such a mark.
+        const LONGEST_MARK: usize = 8;
+        let Some(range) = item.edit.range.clone() else {
+            return true;
+        };
+        if range.start == start {
+            return true;
+        }
+        if range.start > start || start - range.start > LONGEST_MARK {
+            return false;
+        }
+        let mark = text.slice(range.start..start);
+        let (Some(put), Some(filter)) = (
+            item.edit.text.strip_prefix(mark.as_ref()),
+            item.filter.strip_prefix(mark.as_ref()),
+        ) else {
+            return false;
+        };
+        (item.edit.text, item.filter) = (put.to_owned(), filter.to_owned());
+        item.edit.caret = item
+            .edit
+            .caret
+            .and_then(|at| at.checked_sub(mark.len()));
+        item.edit.range = Some(start..range.end.max(start));
+        true
     }
 
     /// Shows the items of the answer that is kept that fit `word`.
@@ -613,7 +678,9 @@ impl Completer {
         }
         self.accepting.set(false);
         self.close();
-        if inside.is_some() {
+        // So does the name of a property, which is put in with its colon, and has its value to be typed.
+        let value_next = self.rules().after_colon && text.ends_with(": ");
+        if inside.is_some() || value_next {
             let caret = self.controller.value().selection().range().end;
             if let Some(word) = word_before_with(&self.controller.snapshot(), caret, self.rules())
                 .filter(Word::is_completable)
@@ -621,6 +688,15 @@ impl Completer {
                 self.ask(word);
             }
         }
+    }
+
+    /// Makes an edit that is not typing, such as a color that is picked: the menu does not open for the word that it leaves the caret
+    /// after.
+    pub fn without_menu<R>(&self, edit: impl FnOnce() -> R) -> R {
+        let before = self.accepting.replace(true);
+        let made = edit();
+        self.accepting.set(before);
+        made
     }
 
     /// How many lines that begin a file are looked at for the attributes of it.

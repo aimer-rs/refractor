@@ -40,6 +40,26 @@ impl FormatEdit {
         Self { edits, text }
     }
 
+    /// The whole text as it is with the edits made. `None` where they overlap.
+    pub fn formatted(&self) -> Option<String> {
+        let len = self.text.len();
+        let mut sorted: Vec<&(Range<usize>, String)> = self.edits.iter().collect();
+        sorted.sort_by_key(|(range, _)| (range.start, range.end));
+        let mut out = String::with_capacity(len);
+        let mut from = 0;
+        for (range, text) in sorted {
+            let start = range.start.min(len);
+            if start < from {
+                return None;
+            }
+            out.push_str(&self.text.slice(from..start));
+            out.push_str(text);
+            from = range.end.clamp(start, len);
+        }
+        out.push_str(&self.text.slice(from..len));
+        Some(out)
+    }
+
     /// Makes the edits in the text of `controller`, as one edit that one undo takes back, and keeps the caret and the selection
     /// with the text they were in. When the file is already formatted, nothing is changed and no undo step is added. False where
     /// the text changed since the formatting was asked for, or where the edits overlap.

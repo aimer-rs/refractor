@@ -20,3 +20,4 @@ refractor-workspace.workspace = true
 [dev-dependencies]
 refractor-base = { workspace = true, features = ["test-util"] }
 refractor-lsp = { workspace = true, features = ["test-util"] }
+refractor-git = { workspace = true, features = ["test-util"] }

@@ -49,9 +49,14 @@ pub struct WordRules {
     pub hyphen: bool,
     /// What begins a comment, in which nothing is completed.
     pub comment: &'static str,
-    /// Whether the start of a string, and a `/` in one such as in a path, are places to offer completions, and a version
-    /// in one is a word.
-    pub strings: bool,
+    /// What ends the comment, or nothing for one that ends with its line.
+    pub comment_end: &'static str,
+    /// The marks after which there is something to complete before a letter is typed, besides `.` and `::`.
+    pub triggers: &'static [char],
+    /// Whether a `:` and the blanks after it are such a mark too, as before the value of a property.
+    pub after_colon: bool,
+    /// Whether a version in a string is a word.
+    pub versions: bool,
     /// Whether the path in the string of an include macro is completed.
     pub includes: bool,
 }
@@ -60,15 +65,50 @@ impl WordRules {
     pub const RUST: Self = Self {
         hyphen: false,
         comment: "//",
-        strings: false,
+        comment_end: "",
+        triggers: &[],
+        after_colon: false,
+        versions: false,
         includes: true,
     };
     pub const TOML: Self = Self {
         hyphen: true,
         comment: "#",
-        strings: true,
+        comment_end: "",
+        // The start of a string, and a `/` in one, such as in a path.
+        triggers: &['"', '/'],
+        after_colon: false,
+        versions: true,
         includes: false,
     };
+    /// HTML, and the CSS and JavaScript in it: a tag, the end of one, an attribute's value, and what CSS has.
+    pub const HTML: Self = Self {
+        hyphen: true,
+        comment: "<!--",
+        comment_end: "-->",
+        triggers: &['<', '/', '"', '\'', '=', '@', '#'],
+        after_colon: true,
+        versions: false,
+        includes: false,
+    };
+    /// CSS and what is made of it: an at-rule, a pseudo-class, a color or a selector by name, and a value.
+    pub const CSS: Self = Self {
+        hyphen: true,
+        comment: "/*",
+        comment_end: "*/",
+        triggers: &['@', '#', '!'],
+        after_colon: true,
+        versions: false,
+        includes: false,
+    };
+
+    /// Whether `head`, the line before the word, ends in a comment.
+    fn ends_in_comment(&self, head: &str) -> bool {
+        head.rfind(self.comment).is_some_and(|at| {
+            self.comment_end.is_empty()
+                || !head[at + self.comment.len()..].contains(self.comment_end)
+        })
+    }
 }
 
 /// The word before `caret` as Rust has it: see [`word_before_with`].
@@ -100,17 +140,18 @@ pub fn word_before_with(text: &TextSnapshot, caret: usize, rules: WordRules) -> 
     }
     let before = text.slice(from..caret);
     let version = rules
-        .strings
+        .versions
         .then(|| version_start(&before))
         .flatten();
     let at = version.unwrap_or_else(|| word_start(&before, rules));
     let (head, word) = before.split_at(at);
-    if head.contains(rules.comment) {
+    if rules.ends_in_comment(head) {
         return None;
     }
     let triggered = head.ends_with("::")
         || (head.ends_with('.') && !head.ends_with(".."))
-        || rules.strings && head.ends_with(['"', '/']);
+        || head.ends_with(rules.triggers)
+        || rules.after_colon && head.trim_end_matches(' ').ends_with(':');
     Some(Word {
         start: from + at,
         text: word.to_owned(),
@@ -172,6 +213,42 @@ mod tests {
             "after a space there is no word"
         );
         assert_eq!(word(""), (0, String::new(), false), "the empty text");
+    }
+
+    fn in_language(text: &str, rules: WordRules) -> Option<(String, bool)> {
+        word_before_with(&TextSnapshot::from_text(text), text.len(), rules)
+            .map(|word| (word.text, word.triggered))
+    }
+
+    #[test]
+    fn a_word_of_html_has_hyphens_and_is_offered_after_what_begins_a_tag_or_a_value() {
+        let word = |text| in_language(text, WordRules::HTML);
+        let is = |text: &str, triggered| Some((text.to_owned(), triggered));
+        assert_eq!(word("<my-el"), is("my-el", true));
+        assert_eq!(word("<"), is("", true));
+        assert_eq!(word("</"), is("", true));
+        assert_eq!(word("<a aria-la"), is("aria-la", false));
+        assert_eq!(word("<a class=\""), is("", true));
+        assert_eq!(word("<b>"), is("", false), "after a tag there is prose");
+        assert_eq!(word("<a href=\"http://a.b\" cla"), is("cla", false), "an address is no comment");
+        assert_eq!(word("<!-- di"), None);
+        assert_eq!(word("<!-- x --> <di"), is("di", true), "the comment is over");
+        assert_eq!(word("h\u{e9}<di"), is("di", true));
+    }
+
+    #[test]
+    fn a_word_of_css_is_offered_after_a_colon_with_or_without_a_blank() {
+        let word = |text| in_language(text, WordRules::CSS);
+        let is = |text: &str, triggered| Some((text.to_owned(), triggered));
+        assert_eq!(word("  align-con"), is("align-con", false));
+        assert_eq!(word("a { color:"), is("", true));
+        assert_eq!(word("a { color: "), is("", true));
+        assert_eq!(word("@"), is("", true));
+        assert_eq!(word("p::"), is("", true));
+        assert_eq!(word("a { "), is("", false));
+        assert_eq!(word("/* co"), None);
+        assert_eq!(word("/* x */ co"), is("co", false));
+        assert_eq!(word("url(http://a) co"), is("co", false));
     }
 
     #[test]

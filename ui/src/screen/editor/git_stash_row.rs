@@ -260,7 +260,7 @@ impl State<GitStashRow> for GitStashRowState {
                         }
                         _ => {}
                     })
-                    .child(row_shell(0, background, &theme, content).boxed()),
+                    .child(row_shell(0, background, content).boxed()),
             )
     }
 }

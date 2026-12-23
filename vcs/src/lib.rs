@@ -4,6 +4,7 @@ pub mod conflict;
 pub mod diff;
 pub mod log;
 pub mod log_graph;
+pub mod log_walk;
 pub mod merging;
 pub mod operations;
 pub mod prompt;

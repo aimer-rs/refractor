@@ -928,23 +928,22 @@ impl ConflictViewState {
     /// The height of a line of the `Result` text area, which the bands, the bridges and the side
     /// panes must share to stay aligned with its text.
     ///
-    /// The area takes it from the metrics of its font, at the scale of the window, and no ratio of
+    /// The area takes it from the metrics of its font, and no ratio of
     /// the font size guesses that to the last digit: a line off by a tenth of a pixel is a screenful
     /// off after a few hundred lines, and a text taller than its box makes the area scroll inside
     /// itself. So the canvas is asked the question the area asks it.
     /// The height of a row of code, and where its baseline is, as the `Result` text area sets them.
     fn code_metrics(ctx: &BuildContext, font_size: f32) -> CodeMetrics {
-        let scale = ctx.scale.max(1.0);
         let metrics = ctx.canvas.measure_text_metrics_styled(
             "",
             // The area is given the size whole, as `TextStyle` holds it.
-            (font_size as u32) as f32 * scale,
+            (font_size as u32) as f32,
             0.0,
             fonts::code_family(),
             FontStyle::Normal,
             400,
         );
-        CodeMetrics::from_font(metrics.ascent, metrics.descent, metrics.line_height, scale)
+        CodeMetrics::from_font(metrics.ascent, metrics.descent, metrics.line_height)
             .filter(|code| code.line_height >= 1.0)
             .unwrap_or_else(|| {
                 CodeMetrics::estimate((font_size * MERGE_LINE_HEIGHT_RATIO).max(12.0), font_size)

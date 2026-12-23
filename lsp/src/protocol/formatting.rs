@@ -18,13 +18,16 @@ pub fn client_capability() -> Value {
     })
 }
 
-/// The parameters of `textDocument/formatting` for the file `path`, indented with `tab_spaces` spaces.
+/// The parameters of `textDocument/formatting` for the file `path`, indented with `tab_spaces` spaces, and ending with one line break.
 pub fn formatting_params(path: &Path, tab_spaces: usize) -> Value {
     json!({
         "textDocument": {"uri": uri_of(path)},
         "options": {
             "tabSize": tab_spaces,
             "insertSpaces": true,
+            "trimTrailingWhitespace": true,
+            "insertFinalNewline": true,
+            "trimFinalNewlines": true,
         },
     })
 }
@@ -60,6 +63,9 @@ mod tests {
                 "options": {
                     "tabSize": 4,
                     "insertSpaces": true,
+                    "trimTrailingWhitespace": true,
+                    "insertFinalNewline": true,
+                    "trimFinalNewlines": true,
                 },
             })
         );

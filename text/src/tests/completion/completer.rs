@@ -1,5 +1,5 @@
 use super::*;
-use refractor_lsp::{Edit, ItemKind};
+use refractor_lsp::Edit;
 
 type Edits = Option<Vec<(Range<usize>, String)>>;
 
@@ -1713,4 +1713,122 @@ fn a_type_is_completed_without_angle_brackets_where_it_takes_none_or_is_not_used
     assert_eq!(text, "    let v = Vec", "a value is not written with them");
     let (text, _, _) = completed_type("fn f(v: Ve", "<u8>) {}", "Vec", "Vec<T, A>");
     assert_eq!(text, "fn f(v: Vec<u8>) {}", "it has them already");
+}
+
+// --- HTML and CSS, whose servers count the mark before a word as part of it.
+
+/// An item that replaces from `start`, and is put in as `text` with the caret at `caret`.
+fn web_item(label: &str, start: usize, text: &str, caret: Option<usize>) -> Item {
+    let mut item = item(label, start);
+    // The server calls a pseudo-class a function, and the rest what they are.
+    if label.starts_with(':') {
+        item.kind = ItemKind::Function;
+    }
+    item.edit.text = text.to_owned();
+    item.edit.caret = caret;
+    item
+}
+
+/// Types the last letter of `text` in `language`, answers with `items`, and takes the first of them: the text, the caret, and
+/// how often the server was asked.
+fn web_completed(language: Language, text: &str, items: Vec<Item>) -> (String, usize, usize) {
+    let fake = Rc::new(Fake::default());
+    let (before, last) = text.split_at(text.len() - 1);
+    let (completer, controller, _listener) =
+        typing_in(language, before, Some(Rc::clone(&fake) as Rc<dyn Source>));
+    controller.select_bytes(before.len(), before.len());
+    controller.replace_range(before.len()..before.len(), last);
+    fake.answer(Some(Answer {
+        items,
+        incomplete: false,
+    }));
+    completer.accept();
+    let value = controller.value();
+    (
+        value.text().to_string(),
+        value.selection().range().end,
+        fake.asked.get(),
+    )
+}
+
+#[test]
+fn an_item_that_begins_with_the_mark_before_the_word_is_offered_and_does_not_double_it() {
+    let (text, ..) = web_completed(Language::Css, "a:ho", vec![web_item(":hover", 1, ":hover", None)]);
+    assert_eq!(text, "a:hover", "and is not called");
+    let (text, ..) = web_completed(Language::Css, "@me", vec![web_item("@media", 0, "@media", None)]);
+    assert_eq!(text, "@media");
+    let (text, ..) = web_completed(Language::Html, "<b></", vec![web_item("/b", 4, "/b>", None)]);
+    assert_eq!(text, "<b></b>");
+    let (text, ..) = web_completed(Language::Css, "a:ho", vec![web_item("div", 0, "div", None)]);
+    assert_eq!(text, "a:ho", "what is not there already is left out");
+}
+
+#[test]
+fn a_property_and_an_attribute_are_put_in_and_their_value_is_asked_for() {
+    let (text, caret, asked) = web_completed(
+        Language::Css,
+        "a { col",
+        vec![web_item("color", 4, "color: ;", Some(7))],
+    );
+    assert_eq!((text.as_str(), caret, asked), ("a { color: ;", 11, 2));
+    let (text, caret, asked) =
+        web_completed(Language::Css, "a { col", vec![web_item("color", 4, "color: ", None)]);
+    assert_eq!((text.as_str(), caret, asked), ("a { color: ", 11, 2));
+    let (text, caret, asked) = web_completed(
+        Language::Html,
+        "<p cla",
+        vec![web_item("class", 3, "class=\"\"", Some(7))],
+    );
+    assert_eq!((text.as_str(), caret, asked), ("<p class=\"\"", 10, 2));
+}
+
+#[test]
+fn the_name_of_an_element_is_a_tag_in_markup_and_nowhere_else() {
+    let kind_of = |text: &str, label: &str, start: usize, said: ItemKind| {
+        let fake = Rc::new(Fake::default());
+        // What is after the `|`, where the caret is, is there already.
+        let (typed, after) = text.split_once('|').unwrap_or((text, ""));
+        let (before, last) = typed.split_at(typed.len() - 1);
+        let (completer, controller, _listener) = typing_in(
+            Language::Html,
+            &format!("{before}{after}"),
+            Some(Rc::clone(&fake) as Rc<dyn Source>),
+        );
+        completer.set_syntax(
+            SyntaxHighlighter::for_language(
+                Language::Html,
+                crate::syntax::SyntaxPalette::dark(),
+            )
+            .expect("the grammar is built in"),
+        );
+        controller.select_bytes(before.len(), before.len());
+        controller.replace_range(before.len()..before.len(), last);
+        let mut item = web_item(label, start, label, None);
+        item.kind = said;
+        fake.answer(Some(Answer {
+            items: vec![item],
+            incomplete: false,
+        }));
+        completer
+            .menu()
+            .with(|menu| menu.map(|menu| menu.chosen().kind))
+            .expect("it is offered")
+    };
+    let kind = |text: &str, label: &str, start| kind_of(text, label, start, ItemKind::Property);
+    assert_eq!(kind("<sty", "style", 1), ItemKind::Tag);
+    assert_eq!(kind("\u{e9}\n<", "style", 4), ItemKind::Tag);
+    assert_eq!(kind("<b></", "/b", 4), ItemKind::Tag, "a closing one too");
+    assert_eq!(kind("<style>a { col", "color", 11), ItemKind::Property);
+    assert_eq!(kind("<script>a<b|</script>", "bottom", 10), ItemKind::Property, "a comparison");
+    assert_eq!(kind("<p style=\"col", "color", 10), ItemKind::Property);
+
+    let value = |text: &str, label: &str, start| kind_of(text, label, start, ItemKind::Value);
+    assert_eq!(value("<p cla", "class", 3), ItemKind::Attribute);
+    assert_eq!(value("<p id=\"a\" cla", "class", 10), ItemKind::Attribute);
+    assert_eq!(value("<p style=\"display: fl", "flex", 19), ItemKind::Value);
+    assert_eq!(value("<style>a{display: fl|}</style>", "flex", 18), ItemKind::Value);
+    assert_eq!(
+        kind_of("<style>.o|</style>", ".one", 7, ItemKind::Keyword),
+        ItemKind::StyleClass
+    );
 }

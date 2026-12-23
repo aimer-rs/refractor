@@ -16,7 +16,7 @@ use aimer::{
 use refractor_git::GitPrompt;
 use refractor_workspace::workspace::Workspace;
 
-use super::tree_view::{chevron_spacer, row_shell};
+use super::tree_view::{chevron_spacer, row_shell_with_lead};
 use crate::components::icon::{icon, material};
 use crate::file_icons::file_icon;
 use crate::fonts;
@@ -90,7 +90,6 @@ impl StatelessWidget for GitConflictRow {
                     .gaps(LayoutSpacing::all(6))
                     .children(list![
                         chevron_spacer(),
-                        icon(Icons::TRIANGLE_ALERT, 14, theme.warning),
                         material(file_icon(&name), 16),
                         Text::new(name.clone()).text_style(
                             fonts::ui()
@@ -107,7 +106,9 @@ impl StatelessWidget for GitConflictRow {
                             ),
                         ),
                     ]);
-                row_shell(0, background, &theme, content).boxed()
+                // The mark is where the rows of Changes have their box.
+                let mark = icon(Icons::TRIANGLE_ALERT, 15, theme.warning);
+                row_shell_with_lead(mark, 0, background, content).boxed()
             })
     }
 }

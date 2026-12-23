@@ -91,8 +91,7 @@ impl RawWidthWatch {
     /// Tells the child's width under `ctx` if it is not the one told last. Asked where the frame's
     /// context is final (a parent may measure with other constraints before it lays out).
     fn report(&self, ctx: &BuildContext) {
-        // Layout sizes are in device pixels; what is told is in logical ones, as widgets are sized.
-        let width = self.child.computed_size(ctx).width / ctx.scale;
+        let width = self.child.computed_size(ctx).width;
         if self.reported.get() != Some(width) {
             self.reported.set(Some(width));
             (self.on_width)(width);

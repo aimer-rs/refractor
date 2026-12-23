@@ -45,6 +45,8 @@ impl Call {
     pub fn brackets(item: &Item, next: Option<u8>, before_word: &str) -> Option<Brackets> {
         if !matches!(item.kind, ItemKind::Function | ItemKind::Method)
             || item.edit.text.contains('(')
+            // A pseudo-class of CSS, which the server calls a function, is not called.
+            || item.label.starts_with(':')
             || next == Some(b'(')
             || Self::is_import(before_word)
         {

@@ -523,7 +523,7 @@ impl LayoutElement for RawCargoOutputView {
         let size = self.child.layout(ctx);
         let (abs_x, abs_y) = ctx.canvas.get_transform_translation();
         self.bounds
-            .save(ctx.scale, abs_x, abs_y, size.width, size.height);
+            .save(abs_x, abs_y, size.width, size.height);
         self.sync_grid_size(ctx, size);
         size
     }
@@ -547,7 +547,7 @@ impl Drawable for RawCargoOutputView {
         let (abs_x, abs_y) = ctx.canvas.get_transform_translation();
         let size = self.child.computed_size(ctx);
         self.bounds
-            .save(ctx.scale, abs_x, abs_y, size.width, size.height);
+            .save(abs_x, abs_y, size.width, size.height);
         self.sync_grid_size(ctx, size);
         self.child.update(ctx);
     }
@@ -556,7 +556,7 @@ impl Drawable for RawCargoOutputView {
         let (abs_x, abs_y) = ctx.canvas.get_transform_translation();
         let size = self.child.computed_size(ctx);
         self.bounds
-            .save(ctx.scale, abs_x, abs_y, size.width, size.height);
+            .save(abs_x, abs_y, size.width, size.height);
         self.sync_grid_size(ctx, size);
         self.child.sync_paint_geometry(ctx);
         true
@@ -808,5 +808,43 @@ fn indexed_color(ansi: &[[u8; 4]; 16], idx: u8) -> [u8; 4] {
             let gray = 8 + (idx - 232) * 10;
             [gray, gray, gray, 255]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aimer::AimerApp;
+    use aimer::quiver::HeadlessOptions;
+    use aimer::quiver::winit::dpi::PhysicalSize;
+
+    #[test]
+    fn the_grid_fits_the_view_on_a_display_of_any_scale() {
+        let grid = |scale: f64| {
+            let output = CargoOutput::new();
+            let view = CargoOutputView::new(
+                output.clone(),
+                PathBuf::new(),
+                FontFamily::SANS_SERIF,
+                13.0,
+                8.0,
+                TerminalTheme::default(),
+                Color::WHITE,
+                Color::WHITE,
+                |_| {},
+            );
+            let mut app = AimerApp::start_headless_with(
+                view,
+                HeadlessOptions {
+                    size: PhysicalSize::new((800.0 * scale) as u32, (400.0 * scale) as u32),
+                    scale_factor: scale,
+                },
+            );
+            app.pump_frames(3);
+            output.with_terminal_mut(|term| (term.rows(), term.cols()))
+        };
+        let at_one = grid(1.0);
+        assert!(at_one.0 > 5 && at_one.1 > 20, "{at_one:?}");
+        assert_eq!(grid(2.0), at_one);
     }
 }

@@ -27,7 +27,7 @@ use refractor_cargo::source::ManifestSource;
 use refractor_git::{self as git, Change};
 use refractor_lsp::{FileProblems, FlycheckEvent, Lsp, Place, Problem, Summary, Weight};
 use refractor_text::auto_save::AutoSave;
-use refractor_text::completion::{IncludeSource, LspSource};
+use refractor_text::completion::{IncludeSource, LspSource, WebSource};
 use refractor_text::document::Document;
 use refractor_text::file_sync::FileSync;
 use refractor_text::find::FindState;
@@ -695,10 +695,21 @@ impl Workspace {
             .lsp
             .supports(&path)
             .then(|| LspSource::new(self.lsp.clone(), path.clone()));
-        if Language::of_path(&path) == Language::Rust {
+        let language = Language::of_path(&path);
+        if language == Language::Rust {
             document.set_completions(IncludeSource::new(
                 path,
                 document.controller.clone(),
+                server,
+            ));
+        } else if matches!(language, Language::Html | Language::Css) {
+            document.set_completions(WebSource::new(
+                self.root.clone(),
+                path,
+                language,
+                document.controller.clone(),
+                document.syntax.clone(),
+                web_pages::lister(self.root.clone()),
                 server,
             ));
         } else if let Some(server) = server {
@@ -2023,6 +2034,7 @@ mod search_scope;
 mod sudoku_tab;
 mod tabs;
 mod tree_actions;
+mod web_pages;
 pub use self::format::{FormatStyle, format_active_document};
 pub use self::rename::Renamed;
 pub use self::tree_actions::run_tree_action;

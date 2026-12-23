@@ -20,6 +20,9 @@ use refractor_cargo::format::format_toml;
 use refractor_docs::markdown_format::format_markdown;
 use refractor_lsp::{FormatEdit, Lsp, format_external};
 use refractor_text::document::Document;
+use refractor_text::indent_unit::IndentUnit;
+use refractor_text::page_format::PageFormat;
+use refractor_text::sheet_format::SheetFormat;
 
 /// The shape that the user wants formatted text to have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +66,12 @@ pub fn format_document(
         report(Err("the file is read-only".to_owned()));
         return;
     }
+    // A page keeps the indent it has, which is what is typed in it too.
+    let style = FormatStyle {
+        tab_spaces: IndentUnit::new(document.language, style.tab_spaces)
+            .for_format(&document.controller.snapshot()),
+        ..style
+    };
     match formatter {
         Formatter::Lsp => {
             if !lsp.supports(&document.path) {
@@ -75,7 +84,7 @@ pub fn format_document(
             let path = document.path.clone();
             lsp.format(&path, style.tab_spaces, move |edit| match edit {
                 Some(edit) => {
-                    let _ = edit.apply(&document.controller);
+                    let _ = finished(edit, document.language, style).apply(&document.controller);
                     report(Ok(()));
                 }
                 None => report(Err(
@@ -94,12 +103,29 @@ pub fn format_document(
             let path = document.path.clone();
             lsp.format(&path, style.tab_spaces, move |edit| match edit {
                 Some(edit) => {
-                    let _ = edit.apply(&document.controller);
+                    let _ = finished(edit, document.language, style).apply(&document.controller);
                     report(Ok(()));
                 }
                 None => run_formatter(document, style, report),
             });
         }
+    }
+}
+
+/// `edit`, which a language server made, with what it leaves undone in a page or a stylesheet done.
+fn finished(edit: FormatEdit, language: Language, style: FormatStyle) -> FormatEdit {
+    let tidied = match language {
+        Language::Html => edit
+            .formatted()
+            .and_then(|page| PageFormat::tidied(&page, style.tab_spaces)),
+        Language::Css | Language::Scss => edit
+            .formatted()
+            .and_then(|sheet| SheetFormat::tidied(&sheet)),
+        _ => None,
+    };
+    match tidied {
+        Some(text) => FormatEdit::from_formatted(edit.text, &text),
+        None => edit,
     }
 }
 

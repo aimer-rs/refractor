@@ -2,7 +2,8 @@
 //! the caret is in brighter and thicker than the rest.
 //!
 //! A line has a guide for each whole level of its indent, at the column where the level begins. A blank line has those of
-//! the block it is in: the fewer of the lines on either side of it, so a guide runs on through the blank lines of a block
+//! the block it is in: the fewer of the lines on either side of it, or those of the block that the line after it closes, so a
+//! guide runs on through the blank lines of a block
 //! and stops where the block does. The block the caret is in is that of the pair of brackets the caret is beside or inside:
 //! its guide is the one in line with the line that opens it, and runs down the lines between the brackets.
 //!
@@ -77,7 +78,7 @@ impl IndentGuides {
     }
 
     /// The guides of a blank line: the fewer of what the line before it, and the line after it, have, where the line before
-    /// opens a block that the line is in. `0` where either is further than [`Self::LOOKAROUND`] lines away.
+    /// opens a block that the line is in, or the line after closes one that it is in. `0` where either is further than [`Self::LOOKAROUND`] lines away.
     fn between(text: &TextSnapshot, line: usize, unit: usize) -> usize {
         let last = text.line_count().saturating_sub(1);
         let before = (line.saturating_sub(Self::LOOKAROUND)..line.min(last + 1))
@@ -87,18 +88,46 @@ impl IndentGuides {
                     .map(|columns| columns / unit + usize::from(Self::opens(text, at)))
             });
         let after = (line + 1..=(line + Self::LOOKAROUND).min(last))
-            .find_map(|at| Self::indent(text, at, unit).map(|columns| columns / unit));
+            .find_map(|at| {
+                Self::indent(text, at, unit)
+                    .map(|columns| columns / unit + usize::from(Self::closes(text, at)))
+            });
         before.unwrap_or(0).min(after.unwrap_or(0))
     }
 
-    /// Whether `line` ends by opening a block or a list. A comment does not.
+    /// Whether `line` begins with a closer, of brackets or of a tag: what is before it is in the block, down to the closer.
+    fn closes(text: &TextSnapshot, line: usize) -> bool {
+        let mut bytes = doc_comments::line_bytes(text, line)
+            .take(Self::MAX_INDENT)
+            .skip_while(|&at| matches!(text.byte_at(at), Some(b' ' | b'\t')));
+        bytes.next().is_some_and(|at| match text.byte_at(at) {
+            Some(b'}' | b')' | b']') => true,
+            Some(b'<') => text.byte_at(at + 1) == Some(b'/'),
+            _ => false,
+        })
+    }
+
+    /// Whether `line` ends by opening a block or a list, or by a tag that is not a closing one. A comment does not. A tag may hold
+    /// nothing, and is then followed by a line that is no deeper, which is what [`Self::between`] goes by.
     fn opens(text: &TextSnapshot, line: usize) -> bool {
         let bytes = doc_comments::line_bytes(text, line);
         let mut end = bytes.end;
         while end > bytes.start && matches!(text.byte_at(end - 1), Some(b' ' | b'\t')) {
             end -= 1;
         }
-        if end == bytes.start || !matches!(text.byte_at(end - 1), Some(b'{' | b'(' | b'[')) {
+        let opens = end > bytes.start
+            && match text.byte_at(end - 1) {
+                Some(b'{' | b'(' | b'[') => true,
+                Some(b'>') => {
+                    // No further back than an indent is read: a tag that is longer opens all the same.
+                    let from = bytes.start.max(end.saturating_sub(Self::MAX_INDENT));
+                    let tag = (from..end).rev().find(|&at| text.byte_at(at) == Some(b'<'));
+                    !matches!(text.byte_at(end.saturating_sub(2)), Some(b'/' | b'-' | b'='))
+                        && tag.is_none_or(|at| text.byte_at(at + 1) != Some(b'/'))
+                }
+                _ => false,
+            };
+        if !opens {
             return false;
         }
         let mut start = bytes.start;

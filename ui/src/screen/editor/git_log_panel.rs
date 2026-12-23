@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use aimer::events::pointer::PointerButton;
 use aimer::input::TextEditingController;
@@ -26,6 +26,7 @@ use aimer::{
 use super::context_menu;
 use super::git_log_branches::{BRANCHES_PANE_WIDTH, branches_pane};
 use super::git_log_details::{DETAILS_PANE_WIDTH, details_pane};
+use super::git_log_feed::{LogFeed, LogSource, LogView};
 use super::git_log_graph::{COMMIT_ROW_HEIGHT, CommitListItem, commit_list_row};
 use crate::components::icon::icon;
 use crate::components::pad::pad;
@@ -34,11 +35,8 @@ use crate::components::spinner::Spinner;
 use crate::fonts;
 use crate::theme::CodeTheme;
 use refractor_git::diff::commit_changed_files;
-use refractor_git::log::{
-    BranchFilter, DEFAULT_LOG_LIMIT, DateFilter, GitLogData, filter_commits, format_commit_date,
-    load_git_log, now_epoch_seconds,
-};
-use refractor_git::log_graph::compute_graph_layout;
+use refractor_git::log::{BranchFilter, DateFilter, LogFilter};
+use refractor_git::log_walk::LogWalk;
 use refractor_git::operations::ChangedFile;
 use refractor_workspace::workspace::Workspace;
 
@@ -48,31 +46,6 @@ pub const PANEL_MIN: f32 = 160.0;
 pub const PANEL_MAX: f32 = 640.0;
 
 #[derive(Clone)]
-struct LogCache {
-    root: PathBuf,
-    branch_filter: BranchFilter,
-    data: Rc<GitLogData>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct FilterKey {
-    root: PathBuf,
-    branch_filter: BranchFilter,
-    data_gen: u64,
-    commit_query: String,
-    use_regex: bool,
-    case_sensitive: bool,
-    user_filter: Option<String>,
-    date_filter: DateFilter,
-}
-
-struct FilteredCache {
-    key: FilterKey,
-    now_secs: i64,
-    items: Rc<Vec<CommitListItem>>,
-}
-
-#[derive(Clone)]
 struct SelectedFilesCache {
     root: PathBuf,
     commit_id: String,
@@ -80,29 +53,8 @@ struct SelectedFilesCache {
 }
 
 thread_local! {
-    /// Persists the most recently loaded git log across panel close/reopen so reopening shows
-    /// cached commits immediately on frame 1 while refreshing in the background.
-    static PERSISTENT_LOG_CACHE: RefCell<Option<LogCache>> = const { RefCell::new(None) };
     /// Persists the most recently loaded changed-file list across close/reopen.
     static PERSISTENT_FILES_CACHE: RefCell<Option<SelectedFilesCache>> = const { RefCell::new(None) };
-}
-
-fn cached_log_for(root: &Path, branch_filter: &BranchFilter) -> Option<Rc<GitLogData>> {
-    PERSISTENT_LOG_CACHE.with(|cell| {
-        cell.borrow().as_ref().and_then(|c| {
-            (c.root == root && c.branch_filter == *branch_filter).then(|| Rc::clone(&c.data))
-        })
-    })
-}
-
-fn store_cached_log(root: PathBuf, branch_filter: BranchFilter, data: Rc<GitLogData>) {
-    PERSISTENT_LOG_CACHE.with(|cell| {
-        *cell.borrow_mut() = Some(LogCache {
-            root,
-            branch_filter,
-            data,
-        });
-    });
 }
 
 fn cached_files_for(root: &Path, commit_id: &str) -> Option<Vec<ChangedFile>> {
@@ -146,67 +98,62 @@ struct GitLogPanelState {
     selected_commit_id: Option<String>,
     scroll: ScrollController,
     reload_gen: u64,
-    data_gen: u64,
-    log_data: Option<Rc<GitLogData>>,
-    loading_log: bool,
-    log_request_gen: u64,
-    requested_log_key: Rc<RefCell<Option<(PathBuf, BranchFilter, u64)>>>,
-    filtered_cache: Rc<RefCell<Option<FilteredCache>>>,
+    feed: Rc<RefCell<LogFeed>>,
     selected_files: Vec<ChangedFile>,
     files_request_gen: u64,
     requested_files_key: Rc<RefCell<Option<(PathBuf, String)>>>,
 }
 
 impl GitLogPanelState {
-    fn schedule_log_load(
+    /// Takes in what `walk` reads until all that was asked for is there. It holds on to neither the feed nor the walk, so
+    /// closing the panel ends both.
+    fn listen(
+        venus: Rc<Venus>,
         updater: StateUpdater<Self>,
-        root: PathBuf,
-        branch_filter: BranchFilter,
-        request_gen: u64,
+        feed: Weak<RefCell<LogFeed>>,
+        walk: Rc<LogWalk>,
     ) {
-        let Some(venus) = Venus::current() else {
-            return;
-        };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let bg_root = root.clone();
-        let bg_filter = branch_filter.clone();
-        std::thread::spawn(move || {
-            let loaded = load_git_log(&bg_root, &bg_filter, DEFAULT_LOG_LIMIT).unwrap_or_default();
-            let _ = tx.send(loaded);
-        });
+        let walk = Rc::downgrade(&walk);
         let sleeper = venus.clone();
         venus.spawn(async move {
             loop {
-                match rx.try_recv() {
-                    Ok(loaded) => {
-                        let data = Rc::new(loaded);
-                        store_cached_log(root, branch_filter, Rc::clone(&data));
-                        let _ = updater.try_set_state(move |state| {
-                            if state.log_request_gen == request_gen {
-                                state.log_data = Some(data);
-                                state.data_gen = state.data_gen.wrapping_add(1);
-                                state.loading_log = false;
-                            }
-                        });
+                {
+                    let (Some(feed), Some(walk)) = (feed.upgrade(), walk.upgrade()) else {
+                        return;
+                    };
+                    let mut feed = feed.borrow_mut();
+                    let mut changed = false;
+                    while let Some(event) = walk.try_next() {
+                        feed.apply(event);
+                        changed = true;
+                    }
+                    if changed {
+                        // The list may have been scrolled to its end while the page was on its way.
+                        let _ = feed.load_more();
+                        let _ = updater.try_set_state(|_| {});
                         aimer::events::window::request_animation_frame();
-                        break;
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        let _ = sleeper
-                            .sleep(aimer::time::Duration::from_millis(16))
-                            .await;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        let _ = updater.try_set_state(move |state| {
-                            if state.log_request_gen == request_gen {
-                                state.loading_log = false;
-                            }
-                        });
-                        break;
+                    if !walk.is_waiting() {
+                        return;
                     }
                 }
+                let _ = sleeper
+                    .sleep(aimer::time::Duration::from_millis(16))
+                    .await;
             }
         });
+    }
+
+    /// The filter the toolbar is set to. The switches of an empty query change nothing, so they are left out of it.
+    fn filter(&self) -> LogFilter {
+        let query = self.commit_query.trim();
+        LogFilter {
+            use_regex: self.use_regex && !query.is_empty(),
+            case_sensitive: self.case_sensitive && !query.is_empty(),
+            query: query.to_owned(),
+            user: self.user_filter.clone(),
+            date: self.date_filter,
+        }
     }
 
     fn schedule_files_load(
@@ -253,6 +200,7 @@ impl GitLogPanelState {
 
 impl State<GitLogPanel> for GitLogPanelState {
     fn create(_widget: GitLogPanel) -> Self {
+        let scroll = ScrollController::new();
         Self {
             updater: None,
             branch_search_ctrl: TextEditingController::new(),
@@ -269,14 +217,9 @@ impl State<GitLogPanel> for GitLogPanelState {
             collapsed_branch_groups: HashSet::new(),
             collapsed_detail_dirs: HashSet::new(),
             selected_commit_id: None,
-            scroll: ScrollController::new(),
+            feed: Rc::new(RefCell::new(LogFeed::new(scroll.clone()))),
+            scroll,
             reload_gen: 1,
-            data_gen: 0,
-            log_data: None,
-            loading_log: false,
-            log_request_gen: 0,
-            requested_log_key: Rc::default(),
-            filtered_cache: Rc::default(),
             selected_files: Vec::new(),
             files_request_gen: 0,
             requested_files_key: Rc::default(),
@@ -284,6 +227,19 @@ impl State<GitLogPanel> for GitLogPanelState {
     }
 
     fn on_mount(&mut self, updater: StateUpdater<Self>) {
+        // Weak, because the feed holds the controller this is given to.
+        let feed = Rc::downgrade(&self.feed);
+        let on_scroll_updater = updater.clone();
+        self.scroll.on_scroll(move |_: Vec2d| {
+            // Without a `Venus` nobody would take the page in.
+            let Some((venus, shared)) = Venus::current().zip(feed.upgrade()) else {
+                return;
+            };
+            let walk = shared.borrow_mut().load_more();
+            if let Some(walk) = walk {
+                Self::listen(venus, on_scroll_updater.clone(), feed.clone(), walk);
+            }
+        });
         self.updater = Some(updater);
     }
 
@@ -294,114 +250,39 @@ impl State<GitLogPanel> for GitLogPanelState {
         let store = ProviderHandle::<Workspace>::of(ctx);
         let root = ctx.select::<Workspace, PathBuf>(|space| space.root.clone());
 
-        // 1. Trigger an asynchronous git log load whenever root, branch filter, or manual refresh
-        // changes. If a persistent cached snapshot exists for `(root, branch_filter)`, display it
-        // immediately on frame 1 while the background refresh runs.
-        let desired_log_key = (root.clone(), this.branch_filter.clone(), this.reload_gen);
-        let needs_log_fetch = this.requested_log_key.borrow().as_ref() != Some(&desired_log_key);
-        let immediate_cached_log = if this.log_data.is_none() {
-            cached_log_for(&root, &this.branch_filter)
-        } else {
-            None
-        };
-        if needs_log_fetch && let Some(updater) = this.updater.clone() {
-            *this.requested_log_key.borrow_mut() = Some(desired_log_key);
-            let next_gen = this.log_request_gen.wrapping_add(1);
-            let cached_for_state = immediate_cached_log.clone();
-            let show_loading = this.log_data.is_none() && cached_for_state.is_none();
-            let req_root = root.clone();
-            let req_filter = this.branch_filter.clone();
-            updater.try_set_state(move |state| {
-                state.log_request_gen = next_gen;
-                if state.log_data.is_none()
-                    && let Some(data) = cached_for_state
-                {
-                    state.log_data = Some(data);
-                    state.data_gen = state.data_gen.wrapping_add(1);
-                }
-                state.loading_log = show_loading;
-            });
-            GitLogPanelState::schedule_log_load(updater, req_root, req_filter, next_gen);
-        }
-
-        let empty_log = Rc::new(GitLogData::default());
-        let log_data: Rc<GitLogData> = this
-            .log_data
-            .clone()
-            .or(immediate_cached_log)
-            .unwrap_or(empty_log);
-        let is_loading = (this.loading_log || needs_log_fetch) && log_data.commits.is_empty();
-
-        // 2. Recompute filtered commits, graph layout, and formatted dates only when filter inputs
-        // or loaded data change — never on scroll, hover, or commit selection.
-        let filter_key = FilterKey {
-            root: root.clone(),
-            branch_filter: this.branch_filter.clone(),
-            data_gen: this.data_gen,
-            commit_query: this.commit_query.clone(),
-            use_regex: this.use_regex,
-            case_sensitive: this.case_sensitive,
-            user_filter: this.user_filter.clone(),
-            date_filter: this.date_filter,
-        };
-        let (items, now_secs): (Rc<Vec<CommitListItem>>, i64) = {
-            let mut fcache = this.filtered_cache.borrow_mut();
-            let stale = fcache
-                .as_ref()
-                .is_none_or(|c| c.key != filter_key);
-            if stale {
-                let now_secs = now_epoch_seconds();
-                let filtered = filter_commits(
-                    &log_data.commits,
-                    &this.commit_query,
-                    this.use_regex,
-                    this.case_sensitive,
-                    this.user_filter.as_deref(),
-                    this.date_filter,
-                    now_secs,
-                );
-                let graph_rows = compute_graph_layout(&filtered);
-                let max_lanes = graph_rows
-                    .iter()
-                    .map(|r| r.lane_count)
-                    .max()
-                    .unwrap_or(1);
-                let graph_width = CommitListItem::graph_width_for(max_lanes);
-                let list_items: Vec<CommitListItem> = filtered
-                    .into_iter()
-                    .zip(graph_rows)
-                    .map(|(commit, graph)| {
-                        let formatted_date = format_commit_date(commit.time_seconds, now_secs);
-                        CommitListItem {
-                            commit,
-                            graph,
-                            formatted_date,
-                            graph_width,
-                        }
-                    })
-                    .collect();
-                *fcache = Some(FilteredCache {
-                    key: filter_key,
-                    now_secs,
-                    items: Rc::new(list_items),
-                });
+        // 1. Ask for the history the toolbar is set to: a no-op unless something in it changed. The rows are filtered, laid
+        // out and dated as they come, so a rebuild costs the rows on screen and not the history.
+        if let Some((venus, updater)) = Venus::current().zip(this.updater.clone()) {
+            let source = LogSource {
+                root: root.clone(),
+                branch_filter: this.branch_filter.clone(),
+                reload: this.reload_gen,
+            };
+            let walk = this.feed.borrow_mut().show(source, this.filter());
+            if let Some(walk) = walk {
+                GitLogPanelState::listen(venus, updater, Rc::downgrade(&this.feed), walk);
             }
-            let cached = fcache
-                .as_ref()
-                .expect("filtered cache populated");
-            (Rc::clone(&cached.items), cached.now_secs)
-        };
+        }
+        let mut feed = this.feed.borrow_mut();
+        let LogView {
+            refs,
+            authors,
+            items,
+            max_lanes,
+            now_secs,
+        } = feed.view().clone();
 
-        // Resolve selected commit (defaulting to the first visible commit).
+        // 2. Resolve the selected commit (defaulting to the first visible commit).
         let selected_idx = this
             .selected_commit_id
             .as_deref()
-            .and_then(|id| {
-                items
-                    .iter()
-                    .position(|item| item.commit.id == id)
-            })
+            .and_then(|id| feed.index_of(id))
             .or_else(|| (!items.is_empty()).then_some(0));
+        let is_loading = feed.is_waiting() && items.is_empty();
+        let is_searching = feed.is_searching();
+        let scanned = feed.scanned();
+        let error = feed.error().map(str::to_owned);
+        drop(feed);
         let selected_commit = selected_idx.and_then(|i| items.get(i).map(|it| &it.commit));
         let selected_id = selected_commit.map(|c| c.id.clone());
 
@@ -448,7 +329,7 @@ impl State<GitLogPanel> for GitLogPanelState {
         // ── Left Pane: Branches & Tags tree ──
         let left_pane = branches_pane(
             theme,
-            &log_data.branches,
+            &refs.branches,
             &this.branch_filter,
             &this.branch_query,
             this.branch_search_ctrl.clone(),
@@ -477,15 +358,20 @@ impl State<GitLogPanel> for GitLogPanelState {
         );
 
         // ── Center Pane: Filter Bar + Virtualized Column::list() Commit Graph ──
+        // A search starts at its newest commit.
+        let scroll = this.scroll.clone();
         let regex_btn = filter_toggle_btn(".*", this.use_regex, theme, move || {
+            scroll.jump_to(Vec2d::ZERO);
             this.set_state(|state| state.use_regex = !state.use_regex);
         });
+        let scroll = this.scroll.clone();
         let case_btn = filter_toggle_btn("Cc", this.case_sensitive, theme, move || {
+            scroll.jump_to(Vec2d::ZERO);
             this.set_state(|state| state.case_sensitive = !state.case_sensitive);
         });
 
         let branch_dropdown = {
-            let branches = log_data.branches.clone();
+            let refs = Rc::clone(&refs);
             let active_label = this.branch_filter.label().to_owned();
             let active = this.branch_filter != BranchFilter::All;
             let scroll = this.scroll.clone();
@@ -510,7 +396,7 @@ impl State<GitLogPanel> for GitLogPanelState {
                         }
                     }),
                 ];
-                for b in branches.iter().take(20) {
+                for b in refs.branches.iter().take(20) {
                     let ref_name = b.ref_name.clone();
                     let label = b.name.clone();
                     let scroll = scroll.clone();
@@ -533,7 +419,8 @@ impl State<GitLogPanel> for GitLogPanelState {
         };
 
         let user_dropdown = {
-            let authors = log_data.authors.clone();
+            let authors = Rc::clone(&authors);
+            let scroll = this.scroll.clone();
             let label = this
                 .user_filter
                 .as_deref()
@@ -541,13 +428,17 @@ impl State<GitLogPanel> for GitLogPanelState {
                 .to_owned();
             let active = this.user_filter.is_some();
             filter_dropdown_btn(&label, active, theme, move |pos| {
+                let all_scroll = scroll.clone();
                 let mut menu_items = vec![ContextMenuItem::new("All Users").on_select(move || {
+                    all_scroll.jump_to(Vec2d::ZERO);
                     this.set_state(|state| state.user_filter = None);
                 })];
                 for author in authors.iter().take(25) {
                     let a = author.clone();
+                    let scroll = scroll.clone();
                     menu_items.push(ContextMenuItem::new(author.clone()).on_select(move || {
                         let a = a.clone();
+                        scroll.jump_to(Vec2d::ZERO);
                         this.set_state(move |state| state.user_filter = Some(a));
                     }));
                 }
@@ -567,11 +458,14 @@ impl State<GitLogPanel> for GitLogPanelState {
                 this.date_filter.label()
             };
             let active = this.date_filter != DateFilter::Any;
+            let scroll = this.scroll.clone();
             filter_dropdown_btn(label, active, theme, move |pos| {
                 let menu_items: Vec<ContextMenuItem> = DateFilter::ALL
                     .into_iter()
                     .map(|preset| {
+                        let scroll = scroll.clone();
                         ContextMenuItem::new(preset.label()).on_select(move || {
+                            scroll.jump_to(Vec2d::ZERO);
                             this.set_state(move |state| state.date_filter = preset);
                         })
                     })
@@ -605,7 +499,11 @@ impl State<GitLogPanel> for GitLogPanelState {
                                 .background_color(bg)
                                 .border_radius(BorderRadius::all(4)),
                         )
-                        .child(Center::new().child(icon(Icons::REFRESH_CW, 13, theme.muted))),
+                        .child(Center::new().child(if is_searching {
+                            Spinner::new(14).boxed()
+                        } else {
+                            icon(Icons::REFRESH_CW, 13, theme.muted).boxed()
+                        })),
                 )
             });
 
@@ -666,7 +564,11 @@ impl State<GitLogPanel> for GitLogPanelState {
                             .gaps(LayoutSpacing::all(8))
                             .children(list![
                                 Spinner::new(16),
-                                Text::new("Loading git log…")
+                                Text::new(if is_searching {
+                                    format!("Searching… {scanned} commits")
+                                } else {
+                                    "Loading git log…".to_owned()
+                                })
                                     .text_style(fonts::ui().font_size(12).color(theme.muted)),
                             ]),
                     ),
@@ -678,7 +580,11 @@ impl State<GitLogPanel> for GitLogPanelState {
                 .height(Dimension::Percent(100.0))
                 .padding(pad(20, 16, 20, 16))
                 .child(
-                    Text::new("No matching commits")
+                    Text::new(if error.is_some() {
+                        "No commits to show"
+                    } else {
+                        "No matching commits"
+                    })
                         .text_style(fonts::ui().font_size(12).color(theme.muted)),
                 )
                 .boxed()
@@ -690,6 +596,7 @@ impl State<GitLogPanel> for GitLogPanelState {
                 });
             });
             let sel_id = selected_id.clone();
+            let graph_width = CommitListItem::graph_width_for(max_lanes);
             Scrollable::new()
                 .controller(this.scroll.clone())
                 .axis(ScrollAxis::Vertical)
@@ -701,21 +608,36 @@ impl State<GitLogPanel> for GitLogPanelState {
                         .key(|item| Key::from(item.commit.id.clone()))
                         .builder(move |item| {
                             let is_selected = sel_id.as_deref() == Some(item.commit.id.as_str());
-                            commit_list_row(item, is_selected, theme, Rc::clone(&on_select))
+                            commit_list_row(item, graph_width, is_selected, theme, Rc::clone(&on_select))
                         }),
                 )
                 .boxed()
         };
 
+        let mut center_rows: Vec<AnyWidget> = vec![
+            center_toolbar.boxed(),
+            rule::horizontal(theme.divider).boxed(),
+            Expanded::new().child(center_body).boxed(),
+        ];
+        // The list may hold a part of the history, which must not pass for the whole of it.
+        if let Some(error) = error {
+            center_rows.push(
+                Container::new()
+                    .width(Dimension::Percent(100.0))
+                    .color(theme.bar)
+                    .padding(pad(4, 8, 4, 8))
+                    .child(
+                        Text::new(format!("The history could not be read: {error}"))
+                            .text_style(fonts::ui().font_size(11).color(theme.caution)),
+                    )
+                    .boxed(),
+            );
+        }
         let center_pane = Container::new()
             .width(Dimension::Percent(100.0))
             .height(Dimension::Percent(100.0))
             .color(theme.editor)
-            .child(Column::new().children(list![
-                center_toolbar,
-                rule::horizontal(theme.divider),
-                Expanded::new().child(center_body),
-            ]));
+            .child(Column::new().children(center_rows));
 
         // ── Right Pane: Selected Commit Files + Metadata ──
         let right_pane = details_pane(
@@ -928,9 +850,10 @@ mod tests {
     use aimer::quiver::winit::dpi::PhysicalSize;
     use aimer::style::AnimatedTheme;
     use aimer::time::{Duration, Instant};
-    use refractor_git::log::{LogCommit, RefBadge, RefKind};
+    use refractor_git::log::{LogCommit, RefBadge, RefKind, format_commit_date};
+    use refractor_git::log_graph::compute_graph_layout;
 
-    fn synthetic_items(count: usize) -> Rc<Vec<CommitListItem>> {
+    fn synthetic_items(count: usize) -> (Rc<Vec<Rc<CommitListItem>>>, f32) {
         let commits: Vec<LogCommit> = (0..count)
             .map(|i| {
                 let id = format!("{i:040x}");
@@ -981,23 +904,30 @@ mod tests {
             .max()
             .unwrap_or(1);
         let graph_width = CommitListItem::graph_width_for(max_lanes);
-        Rc::new(
-            commits
-                .into_iter()
-                .zip(graph)
-                .map(|(commit, graph)| CommitListItem {
+        let items = commits
+            .into_iter()
+            .zip(graph)
+            .map(|(commit, graph)| {
+                Rc::new(CommitListItem {
                     formatted_date: format_commit_date(commit.time_seconds, 1_700_000_100),
                     commit,
                     graph,
-                    graph_width,
                 })
-                .collect(),
-        )
+            })
+            .collect();
+        (Rc::new(items), graph_width)
     }
 
     #[test]
     fn bench_git_log_list_scroll_frames() {
-        let items = synthetic_items(400);
+        // One page, and a long history scrolled to its end: a frame should cost the same.
+        for count in [400, 50_000] {
+            scroll_frames(count);
+        }
+    }
+
+    fn scroll_frames(count: usize) {
+        let (items, graph_width) = synthetic_items(count);
         let scroll = ScrollController::new();
         let theme = CodeTheme::dark();
         let on_select: Rc<dyn Fn(String)> = Rc::new(|_| {});
@@ -1016,7 +946,13 @@ mod tests {
                             .item_extent(COMMIT_ROW_HEIGHT)
                             .key(|item| Key::from(item.commit.id.clone()))
                             .builder(move |item| {
-                                commit_list_row(item, false, theme, Rc::clone(&on_select))
+                                commit_list_row(
+                                    item,
+                                    graph_width,
+                                    false,
+                                    theme,
+                                    Rc::clone(&on_select),
+                                )
                             }),
                     ),
             );
@@ -1042,7 +978,7 @@ mod tests {
         let elapsed = start.elapsed();
         let stats = aimer::quiver::frame_stats::frame_breakdown();
         eprintln!(
-            "[BASELINE] 30 scroll steps over 400 commits: total={:.2}ms ({:.2}ms/frame) | frame_stats build_avg={:.2}ms (n={}) encode_avg={:.2}ms",
+            "[BASELINE] 30 scroll steps over {count} commits: total={:.2}ms ({:.2}ms/frame) | frame_stats build_avg={:.2}ms (n={}) encode_avg={:.2}ms",
             elapsed.as_secs_f64() * 1000.0,
             elapsed.as_secs_f64() * 1000.0 / steps as f64,
             stats.build.average().as_secs_f64() * 1000.0,
@@ -1052,24 +988,9 @@ mod tests {
     }
 
     #[test]
-    fn persistent_caches_retain_log_and_files_by_root_and_key() {
+    fn persistent_cache_retains_files_by_root_and_key() {
         let root_a = PathBuf::from("/tmp/repo-a");
         let root_b = PathBuf::from("/tmp/repo-b");
-        let data = Rc::new(GitLogData {
-            head_oid: Some("abc".into()),
-            head_branch: Some("main".into()),
-            branches: Vec::new(),
-            commits: Vec::new(),
-            authors: vec!["Alice".into()],
-        });
-
-        store_cached_log(root_a.clone(), BranchFilter::All, Rc::clone(&data));
-        let hit =
-            cached_log_for(&root_a, &BranchFilter::All).expect("cache hit for same root/filter");
-        assert!(Rc::ptr_eq(&hit, &data));
-        assert!(cached_log_for(&root_a, &BranchFilter::Head).is_none());
-        assert!(cached_log_for(&root_b, &BranchFilter::All).is_none());
-
         store_cached_files(root_a.clone(), "deadbeef".into(), Vec::new());
         assert!(cached_files_for(&root_a, "deadbeef").is_some());
         assert!(cached_files_for(&root_a, "cafebabe").is_none());

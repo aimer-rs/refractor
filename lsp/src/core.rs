@@ -1748,6 +1748,115 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// The HTML and the CSS server of VS Code complete a word, say what a name is and find a mistake, as they are set up. It runs the
+    /// programs: `cargo nextest run --run-ignored only real_web_servers`.
+    #[test]
+    #[ignore = "runs vscode-html-language-server and vscode-css-language-server"]
+    fn real_web_servers_complete_say_what_a_name_is_and_find_a_mistake() {
+        let page = "<!DOCTYPE html>\n<html><body>\n<p cla></p>\n<input type=\"\">\n<style>a { col }</style>\n<script>const thing = { alpha: 1 }; thing.al; let = ;</script>\n</body></html>\n";
+        let sheet = ".z { top: ; }\n.x:ho {}\n.y { color: re; }\n@me\na { col }\n";
+        for (id, name, text, words) in [
+            (
+                "vscode-html-language-server",
+                "index.html",
+                page,
+                &[("<p cla", "class"), ("type=\"", "checkbox"), ("{ col", "color"), ("thing.al", "alpha")][..],
+            ),
+            (
+                "vscode-css-language-server",
+                "a.css",
+                sheet,
+                &[("{ col", "color"), (":ho", ":hover"), ("@me", "@media"), ("color: re", "red")][..],
+            ),
+        ] {
+            let folder = std::env::temp_dir().join(format!("refractor-{id}-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join(name);
+            std::fs::write(&file, text).unwrap();
+            let config = ServerConfig::defaults()
+                .into_iter()
+                .find(|config| config.id == id)
+                .expect("a built-in server");
+            let starter: Starter = Box::new(move |root| {
+                Server::spawn(id, &["--stdio".to_owned()], root)
+                    .map(|server| Box::new(server) as Box<dyn Link>)
+            });
+            let mut core = Core::new_with_config(folder.clone(), config, starter);
+            let controller = TextEditingController::with_text(text);
+            core.track(file.clone(), controller.clone());
+            assert!(core.sync().started.is_some());
+            let deadline = aimer::time::Instant::now() + Duration::from_secs(10);
+            let wait = |core: &mut Core, done: &mut dyn FnMut(&mut Core) -> bool| {
+                while !done(core) {
+                    assert!(aimer::time::Instant::now() < deadline, "{id} said nothing: {:?}", core.summary(&file));
+                    core.receive();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            wait(&mut core, &mut |core| core.summary(&file).status == Some(Status::Ready));
+            for (before, label) in words {
+                let at = text.find(before).unwrap() + before.len();
+                let started = std::time::Instant::now();
+                controller.select_bytes(at, at);
+                let asked = core.complete(&file).expect("a ready server is asked");
+                let mut answer = None;
+                wait(&mut core, &mut |core| {
+                    answer = core
+                        .take_answers()
+                        .into_iter()
+                        .find(|(id, _)| *id == asked)
+                        .and_then(|(_, answer)| answer);
+                    answer.is_some()
+                });
+                let items = answer.unwrap().items;
+                println!("{label}: {} items in {:?}", items.len(), started.elapsed());
+                assert!(items.iter().any(|item| item.label == *label), "{label} in {id}");
+                assert!(items.iter().all(|item| {
+                    !item.documentation.as_deref().unwrap_or("").contains("data:image")
+                }));
+            }
+            let name = text.find("body").or_else(|| text.find("color")).unwrap() + 1;
+            let asked = core.hover(&file, name).expect("a ready server is asked");
+            let mut said = None;
+            wait(&mut core, &mut |core| {
+                said = core.take_hovers().into_iter().find(|(id, _)| *id == asked);
+                said.is_some()
+            });
+            let words = said.unwrap().1.expect("something is said of it").markdown;
+            println!("{words}");
+            assert!(!words.contains("data:image"));
+            wait(&mut core, &mut |core| core.summary(&file).errors > 0);
+            println!("{id}: {:?}", core.summary(&file));
+            // Formatting puts blanks into a script, takes none away, and leaves one blank line of a gap.
+            if id == "vscode-html-language-server" {
+                controller.set_text("<html>\n<body>\n<p>a</p>\n\n\n\n<script>\nconst n = 42,m=1;\nfor(let i=0;i<n;i++) { go({a: 1}) }\n</script>\n</body>\n</html>\n");
+                core.mark_dirty(&file);
+                let asked = core
+                    .ask(crate::protocol::FORMATTING, crate::protocol::formatting_params(&file, 2))
+                    .expect("a ready server is asked");
+                let mut reply = None;
+                wait(&mut core, &mut |core| {
+                    reply = core.take_replies().into_iter().find(|(id, _)| *id == asked);
+                    reply.is_some()
+                });
+                let edits = crate::protocol::formatting_edits(&reply.unwrap().1.expect("it is formatted")).unwrap();
+                let text = controller.snapshot();
+                let edits = edits
+                    .into_iter()
+                    .map(|((from, to), new)| {
+                        let byte = |place| core.byte_of(&text, place);
+                        (byte(from)..byte(to), new)
+                    })
+                    .collect();
+                assert_eq!(
+                    crate::FormatEdit { edits, text }.formatted().as_deref(),
+                    Some("<html>\n\n  <body>\n    <p>a</p>\n\n    <script>\n      const n = 42, m = 1;\n      for (let i = 0; i < n; i++) { go({ a: 1 }) }\n    </script>\n  </body>\n\n</html>\n")
+                );
+            }
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+    }
+
     /// With the real rust-analyzer, which is what this is all for: a file with a mistake in it gets an
     /// error, and the error goes when the mistake is mended. Not run with the others, for it needs the
     /// program and takes a few seconds: `cargo nextest run --run-ignored only real_rust_analyzer`.

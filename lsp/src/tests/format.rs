@@ -52,7 +52,10 @@ fn formatting_a_file_asks_the_server_with_the_tab_width_and_gives_the_edits_as_b
         told[0].1,
         json!({
             "textDocument": {"uri": "file:///project/src/main.rs"},
-            "options": {"tabSize": 2, "insertSpaces": true},
+            "options": {
+                "tabSize": 2, "insertSpaces": true, "trimTrailingWhitespace": true,
+                "insertFinalNewline": true, "trimFinalNewlines": true,
+            },
         })
     );
     assert_eq!(id, told[0].2);

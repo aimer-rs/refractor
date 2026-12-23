@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use refractor_base::settings::{FilePatternMapping, LspServerSetting, Settings};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::protocol;
 
@@ -32,6 +32,12 @@ pub struct ServerConfig {
     pub settings_section: Option<String>,
     /// Static settings returned for [`settings_section`](Self::settings_section).
     pub settings: Option<Value>,
+    /// Settings of the other sections the server asks for, answered where [`settings_section`](Self::settings_section)
+    /// is not the one that is asked: a server that has several, and fails on one that is not there.
+    pub sections: Vec<(String, Value)>,
+    /// Whether the server is told that the client takes snippets. Some offer no completion to a client that does not. An
+    /// item is still put in as plain text, with the caret at its first stop.
+    pub snippets: bool,
     /// Whether this server is `rust-analyzer`, enabling Cargo target overrides and
     /// `rust-analyzer/reloadWorkspace`.
     pub rust_analyzer: bool,
@@ -63,6 +69,8 @@ impl ServerConfig {
             experimental_capabilities: None,
             settings_section: None,
             settings: None,
+            sections: Vec::new(),
+            snippets: false,
             rust_analyzer: false,
         }
     }
@@ -87,6 +95,36 @@ impl ServerConfig {
     pub fn with_initialization_options(mut self, options: Value) -> Self {
         self.initialization_options = Some(options);
         self
+    }
+
+    /// Adds the settings of a section that the server asks for.
+    pub fn with_section(mut self, section: impl Into<String>, settings: Value) -> Self {
+        self.sections.push((section.into(), settings));
+        self
+    }
+
+    /// Tells the server that the client takes snippets.
+    pub fn with_snippets(mut self) -> Self {
+        self.snippets = true;
+        self
+    }
+
+    /// What is answered when the server asks for the settings of `section`: what the user wrote for it, else what is
+    /// built in, else nothing.
+    pub fn section_settings(&self, section: Option<&str>) -> Value {
+        let Some(section) = section else {
+            return Value::Null;
+        };
+        let own = (self.settings_section.as_deref() == Some(section))
+            .then(|| self.settings.clone())
+            .flatten();
+        own.or_else(|| {
+            self.sections
+                .iter()
+                .find(|(name, _)| name == section)
+                .map(|(_, settings)| settings.clone())
+        })
+        .unwrap_or(Value::Null)
     }
 
     /// Whether this server handles the file at `path`, matched case-insensitively by extension.
@@ -126,6 +164,8 @@ impl ServerConfig {
             experimental_capabilities: Some(protocol::rust_analyzer_experimental()),
             settings_section: Some("rust-analyzer".to_owned()),
             settings: None,
+            sections: Vec::new(),
+            snippets: false,
             rust_analyzer: true,
         }
     }
@@ -250,6 +290,8 @@ impl ServerConfig {
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| is_ra.then(|| "rust-analyzer".to_owned())),
             settings: parsed_settings,
+            sections: Vec::new(),
+            snippets: false,
             rust_analyzer: is_ra,
         }
     }
@@ -267,11 +309,17 @@ impl ServerConfig {
             })
             .collect();
         for user in settings.lsp_servers() {
-            let cfg = Self::from_setting(user);
+            let mut cfg = Self::from_setting(user);
             if let Some(existing) = configs
                 .iter_mut()
                 .find(|item| item.id.eq_ignore_ascii_case(&cfg.id))
             {
+                // What the server needs to work is not something the settings say, and is not lost by changing another thing.
+                cfg.snippets = existing.snippets;
+                cfg.sections = std::mem::take(&mut existing.sections);
+                if cfg.initialization_options.is_none() {
+                    cfg.initialization_options = existing.initialization_options.take();
+                }
                 *existing = cfg;
             } else {
                 configs.push(cfg);
@@ -327,7 +375,83 @@ impl ServerConfig {
                 "lua",
             )
             .with_settings("Lua", None),
+            Self::vscode_html(),
+            Self::vscode_css(),
         ]
+    }
+
+    /// The HTML server of VS Code, which knows the CSS and the JavaScript that is written in a page too.
+    fn vscode_html() -> Self {
+        Self::new(
+            "vscode-html-language-server",
+            "vscode-html-language-server",
+            &["--stdio"],
+            &["html", "htm"],
+            "html",
+        )
+        .with_snippets()
+        .with_initialization_options(json!({
+            "provideFormatter": true,
+            "embeddedLanguages": {"css": true, "javascript": true},
+        }))
+        // It asks for these four at once, and says nothing of a page where one of them is missing.
+        .with_section(
+            "html",
+            json!({
+                "validate": {"scripts": true, "styles": true},
+                "suggest": {"html5": true},
+                // A gap is one blank line, however many there were.
+                "format": {
+                    "wrapLineLength": 120,
+                    "indentInnerHtml": true,
+                    "contentUnformatted": "pre,code,textarea",
+                    "preserveNewLines": true,
+                    "maxPreserveNewLines": 1,
+                },
+            }),
+        )
+        .with_section("css", Self::stylesheet_settings())
+        .with_section("javascript", json!({"validate": {"enable": true}, "format": Self::script_format()}))
+        .with_section(
+            "js/ts",
+            json!({"implicitProjectConfig": {"strictNullChecks": false, "experimentalDecorators": false}}),
+        )
+    }
+
+    /// How a script in a page is formatted. The server takes what is not said for `false`, and takes away the blanks that are there:
+    /// `a = b` becomes `a=b`.
+    fn script_format() -> Value {
+        json!({
+            "insertSpaceAfterCommaDelimiter": true,
+            "insertSpaceAfterSemicolonInForStatements": true,
+            "insertSpaceBeforeAndAfterBinaryOperators": true,
+            "insertSpaceAfterKeywordsInControlFlowStatements": true,
+            "insertSpaceAfterFunctionKeywordForAnonymousFunctions": true,
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces": true,
+            "insertSpaceAfterOpeningAndBeforeClosingEmptyBraces": true,
+        })
+    }
+
+    /// The CSS server of VS Code, which knows SCSS and Less too.
+    fn vscode_css() -> Self {
+        Self::new(
+            "vscode-css-language-server",
+            "vscode-css-language-server",
+            &["--stdio"],
+            &["css", "scss", "less"],
+            "css",
+        )
+        .with_language_ids(&[("css", "css"), ("scss", "scss"), ("less", "less")])
+        .with_snippets()
+        .with_initialization_options(json!({"provideFormatter": true}))
+        .with_section("css", Self::stylesheet_settings())
+        .with_section("scss", Self::stylesheet_settings())
+        .with_section("less", Self::stylesheet_settings())
+    }
+
+    /// The settings of a stylesheet: it is checked, with the server's own choice of what is wrong.
+    fn stylesheet_settings() -> Value {
+        json!({"validate": true, "lint": {}, "suggest": {}, "format": {}})
     }
 }
 
@@ -384,12 +508,69 @@ mod tests {
                 "{} should not send rust-analyzer experimental capabilities",
                 cfg.id
             );
+            let options = cfg
+                .initialization_options
+                .unwrap_or(Value::Null);
             assert!(
-                cfg.initialization_options.is_none(),
+                ["cargo", "checkOnSave", "lens"]
+                    .iter()
+                    .all(|key| options.get(key).is_none()),
                 "{} should not send rust-analyzer initializationOptions",
                 cfg.id
             );
         }
+    }
+
+    fn built_in(id: &str) -> ServerConfig {
+        ServerConfig::defaults()
+            .into_iter()
+            .find(|cfg| cfg.id == id)
+            .expect("a built-in server")
+    }
+
+    #[test]
+    fn html_and_css_have_their_servers_and_each_file_its_language() {
+        let html = built_in("vscode-html-language-server");
+        assert_eq!(html.language_id(Path::new("/site/index.HTM")), "html");
+        assert!(html.matches_path(Path::new("/site/index.html")));
+        assert!(!html.matches_path(Path::new("/site/style.css")));
+        let css = built_in("vscode-css-language-server");
+        for (file, language) in [("a.css", "css"), ("a.scss", "scss"), ("a.less", "less")] {
+            assert!(css.matches_path(Path::new(file)));
+            assert_eq!(css.language_id(Path::new(file)), language);
+        }
+        assert!(html.snippets && css.snippets, "they complete nothing without");
+        assert!(!built_in("rust-analyzer").snippets);
+    }
+
+    #[test]
+    fn each_section_that_is_asked_for_is_answered_and_what_the_user_wrote_is_before_what_is_built_in() {
+        let mut html = built_in("vscode-html-language-server");
+        for section in ["css", "html", "javascript", "js/ts"] {
+            assert!(html.section_settings(Some(section)).is_object(), "{section}");
+        }
+        assert_eq!(html.section_settings(Some("other")), Value::Null);
+        assert_eq!(html.section_settings(None), Value::Null);
+        html = html.with_settings("html", Some(json!({"mine": 1})));
+        assert_eq!(html.section_settings(Some("html")), json!({"mine": 1}));
+        html = html.with_settings("html", None);
+        assert!(html.section_settings(Some("html")).get("validate").is_some());
+    }
+
+    #[test]
+    fn a_built_in_server_that_the_user_changes_keeps_what_it_needs_to_work() {
+        let mut settings = Settings::default();
+        let mut mine = built_in("vscode-css-language-server").to_setting();
+        mine.command = "/mine/css".into();
+        settings.add_lsp_server(mine);
+        let css = ServerConfig::from_settings(&settings)
+            .into_iter()
+            .find(|cfg| cfg.id == "vscode-css-language-server")
+            .expect("the server");
+        assert_eq!(css.program, "/mine/css");
+        assert!(css.snippets);
+        assert!(css.section_settings(Some("css")).is_object());
+        assert!(css.initialization_options.is_some());
     }
 
     #[test]

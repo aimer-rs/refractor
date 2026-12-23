@@ -8,10 +8,13 @@
 
 mod brackets;
 mod cache;
+mod embedded;
 mod grammar;
+mod html_place;
 mod macros;
 mod palette;
 mod returns;
+mod tag_pairs;
 mod test_items;
 mod type_name;
 
@@ -25,8 +28,10 @@ use std::sync::Arc;
 
 use self::brackets::Brackets;
 use self::cache::{HighlightCache, clip};
+use self::embedded::EmbeddedParts;
 use self::grammar::CompiledGrammar;
 use self::returns::EarlyReturns;
+use self::tag_pairs::TagPairs;
 use self::test_items::TestItems;
 use self::type_name::TypeName;
 
@@ -40,6 +45,7 @@ use arborium::tree_sitter::{
 };
 
 pub use self::brackets::Pair;
+pub use self::html_place::HtmlPlace;
 pub use self::macros::{MacroKind, MacroSite};
 pub use self::palette::SyntaxPalette;
 pub use self::test_items::{TestItem, TestKind};
@@ -128,14 +134,16 @@ impl SyntaxHighlighter {
                 });
             }
         }
-        collect_injected_captures_str(
-            &grammar,
-            tree.root_node(),
-            source,
-            0..source.len(),
-            &palette,
-            &mut found,
-        );
+        if grammar.injections.is_some() {
+            EmbeddedParts::new().collect(
+                &grammar,
+                tree.root_node(),
+                &TextSnapshot::from_text(source),
+                0..source.len(),
+                &palette,
+                &mut found,
+            );
+        }
         flatten(found)
     }
 
@@ -163,6 +171,7 @@ impl SyntaxHighlighter {
                 tree: None,
                 text: TextSnapshot::new(),
                 incremental_parses: 0,
+                embedded: EmbeddedParts::new(),
                 cache: None,
                 queried_bytes: 0,
                 docs,
@@ -465,6 +474,22 @@ impl SyntaxHighlighter {
             .unwrap_or(false)
     }
 
+    /// What the bytes `at` of `text`, a page of HTML, are in. A text that is not parsed is all markup.
+    pub fn html_place(&self, text: &TextSnapshot, at: Range<usize>) -> HtmlPlace {
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| Some(HtmlPlace::of(tree, at)))
+            .unwrap_or(HtmlPlace::Markup)
+    }
+
+    /// Where the start tag begins of the innermost element of `text`, a page of HTML, that is not closed before the byte `at`: of
+    /// those called `name`, where one is given. `None` where there is none.
+    pub fn open_tag_before(&self, text: &TextSnapshot, at: usize, name: Option<&str>) -> Option<usize> {
+        self.engine
+            .borrow_mut()
+            .with_tree(text, |tree| TagPairs::open_before(tree, text, at, name))
+    }
+
     /// The use of a macro that the byte `at` of `text` is in. `None` where it is in none, or where the text is not parsed.
     pub fn macro_at(&self, text: &TextSnapshot, at: usize) -> Option<MacroSite> {
         self.engine
@@ -472,19 +497,20 @@ impl SyntaxHighlighter {
             .with_tree(text, |tree| MacroSite::find(tree, text, at))
     }
 
-    /// The pair of brackets that the caret at `at` is beside, as the parse of `text` has it: a bracket before it, or else
-    /// one after it. `None` where it is beside none, or where the text is not parsed.
+    /// The pair that the caret at `at` is beside, as the parse of `text` has it: a bracket before it, or else one after it, or
+    /// the two tags of an element where it is in one of them. `None` where it is beside none, or where the text
+    /// is not parsed.
     pub fn pair_beside(&self, text: &TextSnapshot, at: usize) -> Option<Pair> {
         self.engine
             .borrow_mut()
-            .with_tree(text, |tree| Brackets::adjacent(tree, at.min(text.len())))
+            .pair(text, at, Brackets::adjacent, TagPairs::adjacent)
     }
 
-    /// The innermost pair of brackets that holds the caret at `at`.
+    /// The innermost pair, of brackets or of the tags of an element, that holds the caret at `at`.
     pub fn pair_around(&self, text: &TextSnapshot, at: usize) -> Option<Pair> {
         self.engine
             .borrow_mut()
-            .with_tree(text, |tree| Brackets::enclosing(tree, at.min(text.len())))
+            .pair(text, at, Brackets::enclosing, TagPairs::enclosing)
     }
 
     /// The byte offset of the opening `(` of the innermost function or macro call whose argument list holds `at`,
@@ -535,202 +561,36 @@ impl SyntaxHighlighter {
     }
 }
 
-/// Maximum byte length of a single injected region (such as `<script>` or `<style>` in HTML,
-/// Svelte, or Vue) that is parsed for embedded syntax highlighting.
-const MAX_INJECTION_BYTES: usize = 512 * 1024;
-
-/// Runs `grammar`'s injections query over `region` of `text` and appends captures from any
-/// embedded language (e.g. TypeScript/JavaScript/CSS inside HTML, Svelte, or Vue) to `found`.
-fn collect_injected_captures(
-    grammar: &CompiledGrammar,
-    root: Node,
-    text: &TextSnapshot,
-    region: Range<usize>,
-    palette: &SyntaxPalette,
-    found: &mut Vec<Capture>,
-) {
-    let Some(inj) = &grammar.injections else {
-        return;
-    };
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(region.clone());
-    let mut matches = cursor.matches(&inj.query, root, |node: Node| {
-        text.chunks(node.byte_range())
-    });
-    let mut injections: Vec<(Range<usize>, AppLanguage)> = Vec::new();
-    while let Some(matched) = matches.next() {
-        let mut content_range = None;
-        let mut lang_name: Option<String> = None;
-        for prop in inj
-            .query
-            .property_settings(matched.pattern_index)
-        {
-            if prop.key.as_ref() == "injection.language"
-                && let Some(value) = &prop.value
-            {
-                lang_name = Some(value.to_string());
-            }
-        }
-        for capture in matched.captures {
-            if Some(capture.index) == inj.content_idx {
-                content_range = Some(capture.node.byte_range());
-            } else if Some(capture.index) == inj.language_idx && lang_name.is_none() {
-                lang_name = Some(
-                    text.slice(capture.node.byte_range())
-                        .into_owned(),
-                );
-            }
-        }
-        if let (Some(range), Some(name)) = (content_range, lang_name)
-            && !range.is_empty()
-            && range.len() <= MAX_INJECTION_BYTES
-            && let Some(target_lang) = AppLanguage::from_name(&name)
-            && target_lang != grammar.app_language
-        {
-            // Later injection patterns override earlier ones for the same range (e.g. `<script lang="ts">`
-            // overrides the default `<script>` -> `javascript` rule in Svelte/Vue).
-            if let Some(existing) = injections.iter_mut().find(|(r, _)| *r == range) {
-                existing.1 = target_lang;
-            } else {
-                injections.push((range, target_lang));
-            }
-        }
-    }
-    if injections.is_empty() {
-        return;
-    }
-    let pattern_base = grammar.query.pattern_count() + 1;
-    let mut parser = Parser::new();
-    for (range, target_lang) in injections {
-        let Some(sub_grammar) = grammar::compiled(target_lang) else {
-            continue;
-        };
-        if parser
-            .set_language(&sub_grammar.language)
-            .is_err()
-        {
-            continue;
-        }
-        let slice = text.slice(range.clone());
-        let Some(sub_tree) = parser.parse(slice.as_ref(), None) else {
-            continue;
-        };
-        let sub_styles = capture_styles(&sub_grammar.query, palette);
-        let local_start = region.start.saturating_sub(range.start);
-        let local_end = region
-            .end
-            .saturating_sub(range.start)
-            .min(slice.len());
-        if local_start >= local_end {
-            continue;
-        }
-        let mut sub_cursor = QueryCursor::new();
-        sub_cursor.set_byte_range(local_start..local_end);
-        let mut sub_captures =
-            sub_cursor.captures(&sub_grammar.query, sub_tree.root_node(), slice.as_bytes());
-        while let Some((matched, index)) = sub_captures.next() {
-            let capture = matched.captures[*index];
-            if let Some(Some(style)) = sub_styles.get(capture.index as usize) {
-                found.push(Capture {
-                    range: (range.start + capture.node.start_byte())
-                        ..(range.start + capture.node.end_byte()),
-                    style: style.clone(),
-                    pattern: pattern_base + matched.pattern_index,
-                });
-            }
-        }
-    }
+/// Whether `node`, a leaf, is of a kind that names something. A string and a comment are leaves of their own kinds, and a
+/// keyword has no named kind at all, so none of them is in this list.
+fn names_something(node: &Node) -> bool {
+    matches!(
+        node.kind(),
+        "identifier"
+            | "type_identifier"
+            | "field_identifier"
+            | "shorthand_field_identifier"
+            | "property_identifier"
+            | "shorthand_property_identifier"
+            // Those of HTML, and those of CSS.
+            | "tag_name"
+            | "attribute_name"
+            | "property_name"
+            | "feature_name"
+            | "class_name"
+            | "id_name"
+            | "plain_value"
+            | "at_keyword"
+            | "@media"
+            | "@import"
+            | "@keyframes"
+            | "@supports"
+    )
 }
 
-/// Runs `grammar`'s injections query over `source` (for one-shot highlighting such as diffs).
-fn collect_injected_captures_str(
-    grammar: &CompiledGrammar,
-    root: Node,
-    source: &str,
-    region: Range<usize>,
-    palette: &SyntaxPalette,
-    found: &mut Vec<Capture>,
-) {
-    let Some(inj) = &grammar.injections else {
-        return;
-    };
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(region.clone());
-    let mut matches = cursor.matches(&inj.query, root, source.as_bytes());
-    let mut injections: Vec<(Range<usize>, AppLanguage)> = Vec::new();
-    while let Some(matched) = matches.next() {
-        let mut content_range = None;
-        let mut lang_name: Option<String> = None;
-        for prop in inj
-            .query
-            .property_settings(matched.pattern_index)
-        {
-            if prop.key.as_ref() == "injection.language"
-                && let Some(value) = &prop.value
-            {
-                lang_name = Some(value.to_string());
-            }
-        }
-        for capture in matched.captures {
-            if Some(capture.index) == inj.content_idx {
-                content_range = Some(capture.node.byte_range());
-            } else if Some(capture.index) == inj.language_idx
-                && lang_name.is_none()
-                && let Ok(name) = capture.node.utf8_text(source.as_bytes())
-            {
-                lang_name = Some(name.to_owned());
-            }
-        }
-        if let (Some(range), Some(name)) = (content_range, lang_name)
-            && !range.is_empty()
-            && range.len() <= MAX_INJECTION_BYTES
-            && let Some(target_lang) = AppLanguage::from_name(&name)
-            && target_lang != grammar.app_language
-        {
-            if let Some(existing) = injections.iter_mut().find(|(r, _)| *r == range) {
-                existing.1 = target_lang;
-            } else {
-                injections.push((range, target_lang));
-            }
-        }
-    }
-    if injections.is_empty() {
-        return;
-    }
-    let pattern_base = grammar.query.pattern_count() + 1;
-    let mut parser = Parser::new();
-    for (range, target_lang) in injections {
-        let Some(sub_grammar) = grammar::compiled(target_lang) else {
-            continue;
-        };
-        if parser
-            .set_language(&sub_grammar.language)
-            .is_err()
-        {
-            continue;
-        }
-        let Some(slice) = source.get(range.clone()) else {
-            continue;
-        };
-        let Some(sub_tree) = parser.parse(slice, None) else {
-            continue;
-        };
-        let sub_styles = capture_styles(&sub_grammar.query, palette);
-        let mut sub_cursor = QueryCursor::new();
-        let mut sub_captures =
-            sub_cursor.captures(&sub_grammar.query, sub_tree.root_node(), slice.as_bytes());
-        while let Some((matched, index)) = sub_captures.next() {
-            let capture = matched.captures[*index];
-            if let Some(Some(style)) = sub_styles.get(capture.index as usize) {
-                found.push(Capture {
-                    range: (range.start + capture.node.start_byte())
-                        ..(range.start + capture.node.end_byte()),
-                    style: style.clone(),
-                    pattern: pattern_base + matched.pattern_index,
-                });
-            }
-        }
-    }
+/// The grammar of `language`, to parse a text that is not shown. `None` where there is none.
+pub(crate) fn raw_language(language: AppLanguage) -> Option<arborium::tree_sitter::Language> {
+    grammar::compiled(language).map(|grammar| grammar.language.clone())
 }
 
 /// The style `palette` gives each capture of `query`, by the index of the capture.
@@ -753,6 +613,8 @@ struct Engine {
     /// The text `tree` is the parse of.
     text: TextSnapshot,
     incremental_parses: usize,
+    /// The parses of what is written in other languages in `text`.
+    embedded: EmbeddedParts,
     /// The highlight of the part of the text that was asked for, moved over the edits since.
     cache: Option<HighlightCache>,
     /// How many bytes of the text were asked tree-sitter about, which is what the cache is for.
@@ -885,7 +747,7 @@ impl Engine {
                 });
             }
         }
-        collect_injected_captures(
+        self.embedded.collect(
             &self.grammar,
             tree.root_node(),
             text,
@@ -988,17 +850,67 @@ impl Engine {
             .as_ref()?
             .root_node()
             .descendant_for_byte_range(at, at + 1)?;
-        // The leaf the byte is in, and only the kinds of leaf that name something. A string and a comment are leaves of
-        // their own kinds, and a keyword has no named kind at all, so none of them is in this list.
-        matches!(
-            node.kind(),
-            "identifier"
-                | "type_identifier"
-                | "field_identifier"
-                | "shorthand_field_identifier"
-                | "property_identifier"
-        )
-        .then(|| node.byte_range())
+        if node.kind() == "raw_text" {
+            let (stretch, language) = Self::stretch_at(self.tree.as_ref()?, at)?;
+            return self.embedded.name_at(text, &stretch, language, at);
+        }
+        names_something(&node).then(|| node.byte_range())
+    }
+
+    /// The script or the style of a page that the byte `at` is in, which has a parse of its own, and its language.
+    fn stretch_at(tree: &Tree, at: usize) -> Option<(Range<usize>, AppLanguage)> {
+        let language = match HtmlPlace::of(tree, at..at + 1) {
+            HtmlPlace::Script => AppLanguage::Javascript,
+            HtmlPlace::Style => AppLanguage::Css,
+            HtmlPlace::Markup | HtmlPlace::Comment => return None,
+        };
+        let node = tree
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)?;
+        Some((node.byte_range(), language))
+    }
+
+    /// The pair that `brackets` and `tags` find for the caret at `at`: of the two, the one that begins last, which is the inner.
+    fn pair(
+        &mut self,
+        text: &TextSnapshot,
+        at: usize,
+        brackets: fn(&Tree, usize) -> Option<Pair>,
+        tags: fn(&Tree, usize) -> Option<Pair>,
+    ) -> Option<Pair> {
+        if text.len() > MAX_HIGHLIGHTED_BYTES {
+            return None;
+        }
+        self.sync(text);
+        let tree = self.tree.as_ref()?;
+        let at = at.min(text.len());
+        let language = self.grammar.app_language;
+        if language != AppLanguage::Html {
+            let tag = (language == AppLanguage::Javascript)
+                .then(|| tags(tree, at))
+                .flatten();
+            return brackets(tree, at)
+                .into_iter()
+                .chain(tag)
+                .max_by_key(|pair| pair.open.start);
+        }
+        // The brackets of a page are those of its scripts and styles: the caret may be at the end of one, or at its start.
+        let stretch = at
+            .checked_sub(1)
+            .and_then(|before| Self::stretch_at(tree, before))
+            .or_else(|| Self::stretch_at(tree, at));
+        stretch
+            .and_then(|(stretch, language)| {
+                let inner = self.embedded.tree(text, &stretch, language)?;
+                let pair = brackets(inner, at - stretch.start)?;
+                let moved = |range: Range<usize>| stretch.start + range.start..stretch.start + range.end;
+                Some(Pair {
+                    open: moved(pair.open),
+                    close: moved(pair.close),
+                    depth: pair.depth,
+                })
+            })
+            .or_else(|| tags(tree, at))
     }
 
     fn keyword_at(&mut self, text: &TextSnapshot, at: usize) -> Option<Range<usize>> {
@@ -1052,10 +964,11 @@ impl Engine {
                     old_end_position: point_at(&self.text, old.end),
                     new_end_position: point_at(text, new.end),
                 });
+                self.embedded.edited(&self.text, text, &old, &new);
                 reuse = true;
                 edit = Some((old, new));
             }
-            _ => {}
+            _ => self.embedded.clear(),
         }
         let previous = if reuse { self.tree.as_ref() } else { None };
         let parsed = self.parser.parse_with_options(
@@ -1232,3 +1145,7 @@ fn with_brackets(
 #[cfg(test)]
 #[path = "tests/syntax.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/syntax_web.rs"]
+mod web_tests;

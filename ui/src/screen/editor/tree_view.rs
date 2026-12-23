@@ -1,5 +1,5 @@
 //! Shared collapsible tree-view primitives used by both the sidebar file tree and the Git changes tree:
-//! animated vertical expand/collapse clipping, rotating disclosure chevrons, and per-level colored indent guides.
+//! animated vertical expand/collapse clipping, rotating disclosure chevrons, and the indented row.
 
 use crate::components::icon::icon;
 use crate::components::pad::pad;
@@ -8,13 +8,14 @@ use aimer::animation::{AnimInstant, AnimationController, RotationTransition, cur
 use aimer::decoration::Decoration;
 use aimer::events::element::ElementEvent;
 use aimer::events::window::request_animation_frame;
-use aimer::style::BorderRadius;
+use aimer::style::{BorderRadius, LayoutSpacing};
 use aimer::time::Duration;
 use aimer::{
     AnyElement, AnyWidget, BoxAlignment, BuildContext, Color, Container, Dimension, Drawable,
     Element, EventElement, EventResult, EventTreeRole, Expanded, Icons, InteractionBounds,
     InteractionDisagreement, InteractionSource, LayoutElement, NumberExt, Rebuildable,
-    ResolvedSize, Row as Line, SizedBox, Vec2d, VisitorElement, Widget, mark_paint_damage_full,
+    ResolvedSize, Row as Line, SizedBox, Vec2d, VisitorElement, Widget, list,
+    mark_paint_damage_full,
 };
 use std::cell::Cell;
 
@@ -24,8 +25,8 @@ pub(super) const INDENT: u32 = 12;
 pub(super) const ROW_HEIGHT: u32 = 24;
 /// Duration of the folder expand/collapse reveal and chevron rotation animations.
 pub(super) const COLLAPSE_DURATION: Duration = Duration::from_millis(250);
-/// Opacity applied to each colored vertical indent guide bar.
-pub(super) const GUIDE_ALPHA: f32 = 0.05;
+/// How wide the chevron of a folder is, and the room a file leaves for it, in logical pixels.
+const CHEVRON_WIDTH: u32 = 14;
 
 /// Animation controllers paired for a collapsible tree folder: the rotating chevron and the vertical reveal body.
 pub(super) struct FolderAnimation {
@@ -66,20 +67,9 @@ impl FolderAnimation {
     }
 }
 
-/// Colors for the vertical indent guide bars of a row at `depth`.
-pub(super) fn guide_colors_for_depth(depth: usize, theme: &CodeTheme) -> Vec<Color> {
-    (0..depth)
-        .map(|level| {
-            theme
-                .indent_guide(level)
-                .with_alpha(GUIDE_ALPHA)
-        })
-        .collect()
-}
-
 /// The rotating disclosure chevron for a tree folder row.
 pub(super) fn chevron(controller: AnimationController, theme: &CodeTheme) -> AnyWidget {
-    Container::new().width(14).height(14).box_child(
+    Container::new().width(CHEVRON_WIDTH).height(14).box_child(
         RotationTransition::new(controller, icon(Icons::CHEVRON_DOWN, 14, theme.muted))
             .turn_range(0.0, -0.25),
     )
@@ -87,22 +77,46 @@ pub(super) fn chevron(controller: AnimationController, theme: &CodeTheme) -> Any
 
 /// Horizontal spacer matching [`chevron`]'s width for file rows.
 pub(super) fn chevron_spacer() -> AnyWidget {
-    SizedBox::new().width(14).notype()
+    SizedBox::new().width(CHEVRON_WIDTH).notype()
 }
 
-/// Standard rounded tree-row container with per-level colored vertical indent guides at `depth`.
+/// Standard rounded tree-row container, its `content` indented to `depth`.
 pub(super) fn row_shell<T: Widget + 'static>(
     depth: usize,
     background: Color,
-    theme: &CodeTheme,
     content: T,
 ) -> impl Widget + 'static {
     Container::new()
         .height(ROW_HEIGHT)
         .width(Dimension::Percent(100.0))
-        .padding(pad(0, 14, 0, 8 + (ROW_HEIGHT * depth as u32)))
+        .padding(pad(0, 14, 0, 8 + INDENT * depth as u32))
         .decoration([BorderRadius::all(4.px()).notype(), background.notype()])
         .child(content)
+}
+
+/// A [`row_shell`] with `lead` before the indent, so what the rows lead with is in one column whatever their depth.
+pub(super) fn row_shell_with_lead<L: Widget + 'static, T: Widget + 'static>(
+    lead: L,
+    depth: usize,
+    background: Color,
+    content: T,
+) -> impl Widget + 'static {
+    row_shell(
+        0,
+        background,
+        Line::new()
+            .vertical_alignment(BoxAlignment::Center)
+            .gaps(LayoutSpacing::all(6))
+            .children(list![
+                lead,
+                Expanded::new().child(
+                    Container::new()
+                        .width(Dimension::Percent(100.0))
+                        .padding(pad(0, 0, 0, INDENT * depth as u32))
+                        .child(content),
+                ),
+            ]),
+    )
 }
 
 #[inline]
@@ -219,10 +233,6 @@ impl AnimatedCollapseElement {
     }
 
     fn update_bounds(&self, ctx: &BuildContext, size: ResolvedSize) {
-        let scale = ctx.scale;
-        if !scale.is_finite() || scale <= 0.0 {
-            return;
-        }
         let width = size.width.max(0.0);
         let height = size.height.max(0.0);
         if !width.is_finite() || !height.is_finite() {
@@ -230,7 +240,7 @@ impl AnimatedCollapseElement {
         }
         let (start_x, start_y) = ctx.canvas.get_transform_translation();
         self.bounds
-            .save(scale, start_x, start_y, width, height);
+            .save(start_x, start_y, width, height);
     }
 }
 
@@ -315,16 +325,11 @@ impl Drawable for AnimatedCollapseElement {
             width: nonnegative_extent(natural.width),
             height: collapsed_height(natural.height, self.progress()),
         };
-        let scale = if ctx.scale.is_finite() && ctx.scale > 0.0 {
-            ctx.scale
-        } else {
-            1.0
-        };
         Some(aimer::canvas::Rect::new(
             0.0,
             0.0,
-            size.width / scale,
-            size.height / scale,
+            size.width,
+            size.height,
         ))
     }
 

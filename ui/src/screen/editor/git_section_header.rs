@@ -97,13 +97,8 @@ impl State<GitSectionHeader> for GitSectionHeaderState {
         } else {
             Icons::CHEVRON_RIGHT
         };
-        let mut items: Vec<AnyWidget> = vec![
-            Button::new()
-                .no_decor()
-                .on_press(move || toggle())
-                .build(move |_| icon(chevron, 14, theme.muted))
-                .boxed(),
-        ];
+        let mut items: Vec<AnyWidget> = Vec::with_capacity(3);
+        // The box comes first: it heads the column of those of the rows.
         if let Some(check) = &this.check {
             let (all, on_press) = (check.all, Rc::clone(&check.on_press));
             items.push(
@@ -117,13 +112,20 @@ impl State<GitSectionHeader> for GitSectionHeaderState {
                             } else {
                                 Icons::SQUARE
                             },
-                            16,
+                            15,
                             if all { theme.marker } else { theme.muted },
                         )
                     })
                     .boxed(),
             );
         }
+        items.push(
+            Button::new()
+                .no_decor()
+                .on_press(move || toggle())
+                .build(move |_| icon(chevron, 14, theme.muted))
+                .boxed(),
+        );
         let toggle = Rc::clone(&this.on_toggle);
         let title = this.title.clone();
         items.push(
@@ -152,12 +154,12 @@ impl State<GitSectionHeader> for GitSectionHeaderState {
             .child(
                 Container::new()
                     .width(Dimension::Percent(100.0))
-                    .padding(pad(4, 10, 4, 6))
+                    .padding(pad(4, 10, 4, 8))
                     .decoration(BoxDecoration::new().background_color(background))
                     .child(
                         Row::new()
                             .vertical_alignment(BoxAlignment::Center)
-                            .gaps(LayoutSpacing::all(4))
+                            .gaps(LayoutSpacing::all(6))
                             .children(items),
                     ),
             )

@@ -128,6 +128,17 @@ pub fn lsp_with(fake: &Fake) -> Lsp {
     Lsp::with_starter(PathBuf::from("/project"), starter, false)
 }
 
+/// As [`lsp_with`], for the built-in server called `id`.
+pub fn lsp_of(fake: &Fake, id: &str) -> Lsp {
+    let fake = fake.clone();
+    let starter: Starter = Box::new(move |_| Ok(Box::new(fake.clone()) as Box<dyn Link>));
+    let config = crate::ServerConfig::defaults()
+        .into_iter()
+        .find(|config| config.id == id)
+        .expect("a built-in server");
+    Lsp::with_servers(PathBuf::from("/project"), vec![(config, starter)], false)
+}
+
 pub fn installed() -> Rc<Venus> {
     let venus = Venus::new();
     venus.install();

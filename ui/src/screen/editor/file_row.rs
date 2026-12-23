@@ -446,7 +446,7 @@ impl FileRow {
                             .child(DragDim {
                                 path: row.path.clone(),
                                 child: ChildBuilder::from_widget(row_shell(
-                                    row.depth, background, &theme, content,
+                                    row.depth, background, content,
                                 )),
                             })
                     })
@@ -546,7 +546,6 @@ impl FileRow {
 mod tests {
     use super::*;
     use crate::components::pad::pad;
-    use crate::screen::editor::tree_view::{GUIDE_ALPHA, guide_colors_for_depth};
     use aimer::quiver::HeadlessOptions;
     use aimer::quiver::winit::dpi::{PhysicalPosition, PhysicalSize};
     use aimer::quiver::winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
@@ -793,21 +792,6 @@ mod tests {
         assert!(src_children[1].children.is_empty());
         assert_eq!(tree[1].row.name, "Cargo.toml");
         assert!(tree[1].children.is_empty());
-    }
-
-    #[test]
-    fn indent_guide_colors_match_each_indent_level() {
-        let theme = CodeTheme::dark();
-        assert!(guide_colors_for_depth(0, &theme).is_empty());
-        let colors = guide_colors_for_depth(3, &theme);
-        assert_eq!(
-            colors,
-            vec![
-                theme.indent_guide(0).with_alpha(GUIDE_ALPHA),
-                theme.indent_guide(1).with_alpha(GUIDE_ALPHA),
-                theme.indent_guide(2).with_alpha(GUIDE_ALPHA),
-            ]
-        );
     }
 
     #[test]

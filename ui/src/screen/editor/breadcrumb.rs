@@ -364,11 +364,11 @@ fn first_shown(widths: &[f32], more: f32, room: f32) -> usize {
 pub(super) fn text_width(ctx: &BuildContext, text: &str, size: u32) -> f32 {
     ctx.canvas.measure_text_styled(
         text,
-        size as f32 * ctx.scale,
+        size as f32,
         fonts::ui_family(),
         FontStyle::Normal,
         400,
-    ) / ctx.scale
+    )
 }
 
 /// What a click on a folder or the file does: shows it in the file tree.

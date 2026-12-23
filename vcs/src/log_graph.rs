@@ -1,8 +1,6 @@
 //! Multi-lane commit graph layout (lane assignment, branch/merge edges, and color indices) for
 //! the Git Log panel.
 
-use std::collections::HashSet;
-
 use super::log::LogCommit;
 
 /// One curved or straight edge connecting a commit row to a parent lane below it.
@@ -40,17 +38,19 @@ struct ActiveLane {
     color_idx: usize,
 }
 
-/// Assigns lanes and edges for `commits` (expected in topological / newest-first order).
-///
-/// Parents outside `commits` (e.g. when a search/author/date filter hides intermediate commits,
-/// or beyond the loaded limit) are omitted from active lanes so dangling lanes never accumulate.
-pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
-    let visible_ids: HashSet<&str> = commits.iter().map(|c| c.id.as_str()).collect();
-    let mut active: Vec<Option<ActiveLane>> = Vec::new();
-    let mut next_color: usize = 0;
-    let mut rows = Vec::with_capacity(commits.len());
+/// Assigns lanes and edges to commits one at a time, newest first, so that a history read in pages is laid out in one piece:
+/// a row never changes once it is made, and the next page goes on from the lanes the last one left open.
+#[derive(Default)]
+pub struct GraphLayout {
+    active: Vec<Option<ActiveLane>>,
+    next_color: usize,
+}
 
-    for commit in commits {
+impl GraphLayout {
+    /// The row of `commit`. `visible_parents` are those of its parents that have a row further down, in the order the commit
+    /// names them. One that has none (a filter hides it) must be left out, or its lane would stay open to the end.
+    pub fn push(&mut self, commit: &LogCommit, visible_parents: &[&str]) -> GraphRow {
+        let Self { active, next_color } = self;
         // Find all active lanes expecting this commit.
         let matching_lanes: Vec<usize> = active
             .iter()
@@ -88,8 +88,8 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
                     active.push(None);
                     active.len() - 1
                 });
-            let color = next_color;
-            next_color = next_color.wrapping_add(1);
+            let color = *next_color;
+            *next_color = next_color.wrapping_add(1);
             (slot, color, Vec::new())
         };
 
@@ -108,14 +108,6 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
             }
         }
 
-        // Assign only parents that are present in `commits` to outgoing lanes so filtered
-        // results never accumulate dangling zombie lanes.
-        let visible_parents: Vec<&String> = commit
-            .parents
-            .iter()
-            .filter(|p| visible_ids.contains(p.as_str()))
-            .collect();
-
         let mut edges_out = Vec::new();
         if visible_parents.is_empty() {
             active[lane] = None;
@@ -130,7 +122,7 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
                     (idx != lane
                         && slot
                             .as_ref()
-                            .is_some_and(|l| l.expected_oid == *first_parent))
+                            .is_some_and(|l| l.expected_oid == first_parent))
                     .then_some(idx)
                 })
             {
@@ -142,7 +134,7 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
                 active[lane] = None;
             } else {
                 active[lane] = Some(ActiveLane {
-                    expected_oid: first_parent.clone(),
+                    expected_oid: first_parent.to_owned(),
                     color_idx,
                 });
                 edges_out.push(GraphEdge {
@@ -160,7 +152,7 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
                         .enumerate()
                         .find_map(|(idx, slot)| {
                             slot.as_ref().and_then(|l| {
-                                (l.expected_oid == **parent_oid).then_some((idx, l.color_idx))
+                                (l.expected_oid == *parent_oid).then_some((idx, l.color_idx))
                             })
                         })
                 {
@@ -177,10 +169,10 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
                             active.push(None);
                             active.len() - 1
                         });
-                    let p_color = next_color;
-                    next_color = next_color.wrapping_add(1);
+                    let p_color = *next_color;
+                    *next_color = next_color.wrapping_add(1);
                     active[p_lane] = Some(ActiveLane {
-                        expected_oid: (*parent_oid).clone(),
+                        expected_oid: (*parent_oid).to_owned(),
                         color_idx: p_color,
                     });
                     edges_out.push(GraphEdge {
@@ -215,7 +207,7 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
                     .unwrap_or(0),
             );
 
-        rows.push(GraphRow {
+        GraphRow {
             lane,
             color_idx,
             is_head: commit.is_head,
@@ -223,10 +215,27 @@ pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
             edges_in,
             edges_out,
             lane_count: max_used,
-        });
+        }
     }
+}
 
-    rows
+/// The rows of `commits`, newest first, as the whole of what is shown.
+#[cfg(any(test, feature = "test-util"))]
+pub fn compute_graph_layout(commits: &[LogCommit]) -> Vec<GraphRow> {
+    let visible: std::collections::HashSet<&str> = commits.iter().map(|c| c.id.as_str()).collect();
+    let mut layout = GraphLayout::default();
+    commits
+        .iter()
+        .map(|commit| {
+            let parents: Vec<&str> = commit
+                .parents
+                .iter()
+                .map(String::as_str)
+                .filter(|parent| visible.contains(parent))
+                .collect();
+            layout.push(commit, &parents)
+        })
+        .collect()
 }
 
 #[cfg(test)]
